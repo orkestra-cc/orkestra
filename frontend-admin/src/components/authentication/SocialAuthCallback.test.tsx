@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route, useLocation } from 'react-router';
 import { screen, waitFor } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { renderWithProviders } from 'test/render';
 import { server } from 'test/server';
 import { url } from 'test/handlers';
 import SocialAuthCallback from './SocialAuthCallback';
+import { __setSessionRetryDelaysForTests } from 'store/api/authApi';
 import { DEFAULT_POST_LOGIN } from 'utils/returnTo';
 import {
   OAUTH_RETURN_TO_KEY,
@@ -80,6 +81,7 @@ const renderCallback = (search: string, hash = '') =>
 
 describe('SocialAuthCallback', () => {
   beforeEach(() => sessionStorage.clear());
+  afterEach(() => __setSessionRetryDelaysForTests());
 
   it('scrubs the URL before the session request resolves, then lands on the default page', async () => {
     const session = deferredSession();
@@ -230,12 +232,16 @@ describe('SocialAuthCallback', () => {
     expect(screen.queryByTestId('dashboard-location')).toBeNull();
   });
 
-  it('keeps the bootstrap state and offers retry when the session endpoint is unavailable', async () => {
+  it('keeps the bootstrap state and offers retry when the session endpoint stays unavailable', async () => {
+    // getSession retries a 503 on its own (authApi.sessionRetry.test.ts);
+    // the manual retry is what is left once every automatic attempt failed.
+    __setSessionRetryDelaysForTests([1, 1, 1]);
+    const automaticAttempts = 4;
     let calls = 0;
     server.use(
       http.get(url('/v1/auth/session'), () => {
         calls++;
-        return calls === 1
+        return calls <= automaticAttempts
           ? HttpResponse.json(
               { code: 'session_enforcement_unavailable' },
               { status: 503 }
@@ -250,6 +256,6 @@ describe('SocialAuthCallback', () => {
     expect(await screen.findByTestId('dashboard-location')).toHaveTextContent(
       DEFAULT_POST_LOGIN
     );
-    expect(calls).toBe(2);
+    expect(calls).toBe(automaticAttempts + 1);
   });
 });
