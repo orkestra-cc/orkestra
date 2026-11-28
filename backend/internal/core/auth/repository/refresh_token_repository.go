@@ -211,10 +211,17 @@ func (r *refreshTokenRepository) GetByToken(ctx context.Context, tokenHash strin
 // so replay detection can see rotated rows that GetByToken would hide.
 func (r *refreshTokenRepository) GetByTokenAny(ctx context.Context, tokenHash string) (*models.RefreshTokenDoc, error) {
 	filter := bson.M{"token": tokenHash}
+	// The hash is not unique: a refresh token minted before the jti claim
+	// could equal its predecessor (two rotations in one second), leaving the
+	// rotated predecessor and its active successor under one hash. The
+	// browser holds the successor, so the active row answers first and,
+	// among equals, the newest. Without the order Mongo returned the
+	// predecessor and an ordinary refresh became a replay.
+	opts := options.FindOne().SetSort(bson.D{{Key: "isRevoked", Value: 1}, {Key: "issuedAt", Value: -1}, {Key: "_id", Value: -1}})
 
 	var result models.RefreshTokenDoc
 	//tenantscope:allow Refresh-token state is audience-tier scoped, not org scoped; this repository is bound to one tier collection.
-	err := r.collection.FindOne(ctx, filter).Decode(&result)
+	err := r.collection.FindOne(ctx, filter, opts).Decode(&result)
 	if err != nil {
 		if err == mongo.ErrNoDocuments {
 			return nil, nil
