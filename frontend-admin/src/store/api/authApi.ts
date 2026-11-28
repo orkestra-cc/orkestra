@@ -226,6 +226,37 @@ export interface SelfSessionsResponse {
   currentDevice?: string;
 }
 
+// Waits between attempts of GET /v1/auth/session when the answer is
+// transient (see isTransientSessionFailure). Production never changes it.
+export const SESSION_RETRY_DELAYS_MS: readonly number[] = [500, 1500, 3000];
+let sessionRetryDelaysMs: readonly number[] = SESSION_RETRY_DELAYS_MS;
+
+// TEST-ONLY: nothing outside `authApi.*.test.ts` may call it. With no
+// argument it restores the production delays.
+export function __setSessionRetryDelaysForTests(
+  delays: readonly number[] = SESSION_RETRY_DELAYS_MS
+): void {
+  sessionRetryDelaysMs = delays;
+}
+
+// A failure that says nothing about the session: the request never got an
+// answer (network, timeout), the edge answered for an origin it could not
+// reach (502/522/524, often an HTML page that fails to parse), or the
+// backend reported an outage (503 — ADR-0017 gives it its own status so
+// clients retry) or a rate limit. 401/403 are verdicts and are not here.
+function isTransientSessionFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { status, originalStatus } = error as {
+    status?: number | string;
+    originalStatus?: number;
+  };
+  if (status === 'FETCH_ERROR' || status === 'TIMEOUT_ERROR') return true;
+  const code = status === 'PARSING_ERROR' ? originalStatus : status;
+  return (
+    typeof code === 'number' && (code >= 500 || code === 408 || code === 429)
+  );
+}
+
 // Auth API slice
 export const authApi = baseApi.injectEndpoints({
   endpoints: builder => ({
@@ -712,10 +743,17 @@ export const authApi = baseApi.injectEndpoints({
     }),
 
     // Get session after OAuth callback - retrieves access token using refresh token from cookie
+    // Transient failures are retried (see SESSION_RETRY_DELAYS_MS); only a
+    // 401/403 is a verdict that the operator is signed out.
     getSession: builder.query<SessionResponse | null, void>({
       providesTags: ['Auth'],
       queryFn: async (_arg, api, _extraOptions, baseQuery) => {
-        const result = await baseQuery('v1/auth/session');
+        let result = await baseQuery('v1/auth/session');
+        for (const delay of sessionRetryDelaysMs) {
+          if (!isTransientSessionFailure(result.error)) break;
+          await new Promise(resolve => setTimeout(resolve, delay));
+          result = await baseQuery('v1/auth/session');
+        }
 
         // Handle 401/403 as expected unauthenticated state, not an error.
         // 401 now means "cookie present but refresh rejected" (expired,
