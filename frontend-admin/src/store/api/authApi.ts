@@ -229,14 +229,21 @@ export interface SelfSessionsResponse {
 // Waits between attempts of GET /v1/auth/session when the answer is
 // transient (see isTransientSessionFailure). Production never changes it.
 export const SESSION_RETRY_DELAYS_MS: readonly number[] = [500, 1500, 3000];
+// No retry starts once this much time has passed since the first attempt.
+// The attempts alone do not bound the wait: an edge 524 arrives only after
+// the edge's own timeout (~100 s), and the base query has none of its own.
+export const SESSION_RETRY_DEADLINE_MS = 12_000;
 let sessionRetryDelaysMs: readonly number[] = SESSION_RETRY_DELAYS_MS;
+let sessionRetryDeadlineMs = SESSION_RETRY_DEADLINE_MS;
 
 // TEST-ONLY: nothing outside `authApi.*.test.ts` may call it. With no
-// argument it restores the production delays.
+// argument it restores the production values.
 export function __setSessionRetryDelaysForTests(
-  delays: readonly number[] = SESSION_RETRY_DELAYS_MS
+  delays: readonly number[] = SESSION_RETRY_DELAYS_MS,
+  deadlineMs: number = SESSION_RETRY_DEADLINE_MS
 ): void {
   sessionRetryDelaysMs = delays;
+  sessionRetryDeadlineMs = deadlineMs;
 }
 
 // A failure that says nothing about the session: the request never got an
@@ -748,9 +755,12 @@ export const authApi = baseApi.injectEndpoints({
     getSession: builder.query<SessionResponse | null, void>({
       providesTags: ['Auth'],
       queryFn: async (_arg, api, _extraOptions, baseQuery) => {
+        const startedAt = Date.now();
         let result = await baseQuery('v1/auth/session');
         for (const delay of sessionRetryDelaysMs) {
           if (!isTransientSessionFailure(result.error)) break;
+          if (api.signal.aborted) break;
+          if (Date.now() - startedAt + delay > sessionRetryDeadlineMs) break;
           await new Promise(resolve => setTimeout(resolve, delay));
           result = await baseQuery('v1/auth/session');
         }

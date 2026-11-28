@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from 'test/server';
 import { setupStore } from 'test/render';
-import { baseApi } from './baseApi';
 import { authApi, __setSessionRetryDelaysForTests } from './authApi';
 
 vi.mock('react-toastify', () => ({
@@ -40,7 +39,6 @@ const answerSequence = (answers: Array<() => Response>) => {
 describe('getSession bootstrap retries transient failures', () => {
   beforeEach(() => {
     __setSessionRetryDelaysForTests([5, 5, 5]);
-    setupStore().dispatch(baseApi.util.resetApiState());
   });
   afterEach(() => {
     __setSessionRetryDelaysForTests();
@@ -93,6 +91,28 @@ describe('getSession bootstrap retries transient failures', () => {
 
     expect(calls()).toBe(1);
     expect(result.data).toBeNull();
+  });
+
+  it('stops retrying once the overall deadline has passed', async () => {
+    // An edge 524 arrives only after the edge's own timeout (~100 s), so
+    // the number of attempts alone does not bound how long the operator
+    // watches the loader: the deadline does.
+    __setSessionRetryDelaysForTests([20, 20, 20], 1);
+    const calls = answerSequence([
+      () =>
+        HttpResponse.json(
+          { code: 'refresh_lookup_unavailable' },
+          { status: 503 }
+        )
+    ]);
+    const store = setupStore();
+
+    const result = await store.dispatch(
+      authApi.endpoints.getSession.initiate()
+    );
+
+    expect(calls()).toBe(1);
+    expect(result.error).toBeDefined();
   });
 
   it('gives up after the last retry and reports the error', async () => {
