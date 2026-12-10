@@ -303,4 +303,19 @@ describe('useTenantBootstrap', () => {
     await waitFor(() => expect(resolved(store)).toBe(true));
     expect(store.getState().tenant.currentOrgId).toBeNull();
   });
+
+  // The backend answers {"memberships": null} — not [] — for an operator who
+  // belongs to no org: that is an answer too, and must end the wait.
+  it('resolves the tenant permissions for a user with no org (null list)', async () => {
+    stubTenantEndpoints();
+    server.use(
+      http.get('*/v1/tenants', () => HttpResponse.json({ memberships: null }))
+    );
+    const { store } = renderWithProviders(<Probe />, {
+      preloadedState: { auth: loadingAuth }
+    });
+    signIn(store);
+    await waitFor(() => expect(resolved(store)).toBe(true));
+    expect(store.getState().tenant.currentOrgId).toBeNull();
+  });
 });

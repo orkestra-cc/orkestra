@@ -106,8 +106,10 @@ export function useTenantBootstrap() {
       }
       return;
     }
-    if (membershipsData?.memberships) {
-      dispatch(setMemberships(membershipsData.memberships));
+    // The backend sends {"memberships": null} for a user who belongs to no
+    // org: an answer, not a missing one — it must mark the memberships known.
+    if (membershipsData) {
+      dispatch(setMemberships(membershipsData.memberships ?? []));
     }
   }, [isAuthenticated, isAuthLoading, membershipsData, dispatch]);
 
