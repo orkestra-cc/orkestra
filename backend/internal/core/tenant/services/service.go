@@ -44,7 +44,52 @@ type Service struct {
 	// (tests, config service missing) resolves per-tier via ProvisioningMode's
 	// fail-closed (internal) / fail-open (external) defaults — see that method.
 	provisioningMode ProvisioningModeResolver
+	// roleValidator answers whether a role name may be carried by a
+	// membership. Wired by the authz module (IsAssignableTenantRole); nil
+	// (authz disabled, unit tests) skips the check, like the other hooks.
+	roleValidator TenantRoleValidator
 }
+
+// TenantRoleValidator reports whether roleName is a role a tenant membership
+// may carry (the authz module answers: an active, non-platform role of the
+// global catalog). (false, nil) means "not a tenant role"; an error means the
+// question could not be answered.
+type TenantRoleValidator func(ctx context.Context, roleName string) (bool, error)
+
+// SetTenantRoleValidator wires the role-name check used by CreateInvite,
+// AcceptInvite, AttachMember and SetMemberRoles.
+func (s *Service) SetTenantRoleValidator(fn TenantRoleValidator) { s.roleValidator = fn }
+
+// checkTenantRole returns ErrTenantRoleInvalid unless the validator accepts
+// roleName. A validator failure is returned as is: "could not check" is not
+// "invalid". Nil validator: no check (see roleValidator).
+func (s *Service) checkTenantRole(ctx context.Context, roleName string) error {
+	if s.roleValidator == nil {
+		return nil
+	}
+	ok, err := s.roleValidator(ctx, roleName)
+	if err != nil {
+		return fmt.Errorf("tenant: validate role %q: %w", roleName, err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrTenantRoleInvalid, roleName)
+	}
+	return nil
+}
+
+// ErrTenantRoleInvalid is returned when an invite, an attach or a role change
+// names something that is not an assignable tenant role (a platform role
+// such as super_admin, free text, or more than one role on an invite).
+// Handlers map it to 422 tenant.role_invalid.
+var ErrTenantRoleInvalid = errors.New("tenant: not an assignable tenant role")
+
+// ErrInviteEmailMismatch is returned by AcceptInvite when the caller's email
+// is not the address the invite was issued to. Handlers map it to 403
+// tenant.invite_email_mismatch.
+var ErrInviteEmailMismatch = errors.New("tenant: the invite was issued to another email")
+
+// ErrInviteInput is returned by CreateInvite when the invite names no email.
+var ErrInviteInput = errors.New("tenant: an invite requires an email")
 
 // ProvisioningModeResolver returns the configured provisioning mode for a tenant
 // tier. Implemented as a closure over ModuleConfigService so admin edits at
@@ -1590,6 +1635,11 @@ func (s *Service) RemoveMember(ctx context.Context, tenantUUID, userUUID string)
 // repository.ErrNotFound when the user is not a member of the tenant. Nil
 // hooks (authz disabled / tests) fall back to a denorm-only update.
 func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID string, roles []string) error {
+	for _, r := range roles {
+		if err := s.checkTenantRole(ctx, r); err != nil {
+			return err
+		}
+	}
 	if _, err := s.repo.GetMembership(ctx, userUUID, tenantUUID); err != nil {
 		return err
 	}
@@ -1633,6 +1683,9 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleName string, isOwner bool) (*models.TenantMembership, error) {
 	if strings.TrimSpace(tenantUUID) == "" || strings.TrimSpace(userUUID) == "" || strings.TrimSpace(roleName) == "" {
 		return nil, ErrAttachInput
+	}
+	if err := s.checkTenantRole(ctx, roleName); err != nil {
+		return nil, err
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, tenantUUID)
 	if err != nil {
@@ -1689,7 +1742,26 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 // CreateInvite generates a single-use invite token, persists only its hash,
 // and returns the raw token exactly once on the struct's transient Token
 // field. Callers must relay the raw token to the invitee immediately.
+//
+// An invite carries exactly one role, which must be an assignable tenant
+// role (ErrTenantRoleInvalid otherwise): AcceptInvite binds that role, so a
+// platform role or free text would either fail at acceptance or, as before
+// this check, leave a membership whose label no binding backs.
 func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string, input models.InviteInput) (*models.TenantInvite, error) {
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	if email == "" {
+		return nil, ErrInviteInput
+	}
+	if len(input.Roles) != 1 {
+		return nil, fmt.Errorf("%w: an invite carries exactly one role, got %d", ErrTenantRoleInvalid, len(input.Roles))
+	}
+	role := strings.TrimSpace(input.Roles[0])
+	if role == "" {
+		return nil, fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+	}
+	if err := s.checkTenantRole(ctx, role); err != nil {
+		return nil, err
+	}
 	raw, hash, err := generateInviteToken()
 	if err != nil {
 		return nil, fmt.Errorf("tenant: generate invite token: %w", err)
@@ -1697,8 +1769,8 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 	inv := &models.TenantInvite{
 		UUID:       uuid.Must(uuid.NewV7()).String(),
 		TenantUUID: tenantUUID,
-		Email:      strings.ToLower(strings.TrimSpace(input.Email)),
-		Roles:      input.Roles,
+		Email:      email,
+		Roles:      []string{role},
 		Token:      raw, // transient: returned once, not persisted
 		TokenHash:  hash,
 		InvitedBy:  invitedBy,
@@ -1730,7 +1802,16 @@ func (s *Service) RevokeInvite(ctx context.Context, tenantUUID, inviteUUID strin
 	return s.repo.DeleteInvite(ctx, tenantUUID, inviteUUID)
 }
 
-func (s *Service) AcceptInvite(ctx context.Context, userUUID, token string) (*models.Tenant, error) {
+// AcceptInvite redeems an invite token for the calling user. The caller must
+// be the person invited (userEmail equal to the invite's email, case
+// ignored: ErrInviteEmailMismatch otherwise), the invite's single role must
+// still be an assignable tenant role (ErrTenantRoleInvalid — catches pending
+// invites written before CreateInvite checked it), and the caller must not
+// already be a member (ErrMembershipExists). The membership is created with
+// the tenant's kind and the role is bound through the OwnerRoleBinder hook,
+// exactly like AttachMember; a bind failure rolls the membership back and
+// leaves the invite pending.
+func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token string) (*models.Tenant, error) {
 	inv, err := s.repo.GetInviteByTokenHash(ctx, hashInviteToken(token))
 	if err != nil {
 		return nil, err
@@ -1741,20 +1822,53 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, token string) (*mo
 	if time.Now().After(inv.ExpiresAt) {
 		return nil, errors.New("invite expired")
 	}
+	email := strings.ToLower(strings.TrimSpace(userEmail))
+	if email == "" || email != strings.ToLower(strings.TrimSpace(inv.Email)) {
+		return nil, ErrInviteEmailMismatch
+	}
+	if len(inv.Roles) != 1 {
+		return nil, fmt.Errorf("%w: the invite carries %d roles", ErrTenantRoleInvalid, len(inv.Roles))
+	}
+	role := strings.TrimSpace(inv.Roles[0])
+	if role == "" {
+		return nil, fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+	}
+	if err := s.checkTenantRole(ctx, role); err != nil {
+		return nil, err
+	}
+	t, err := s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
+	if err != nil {
+		return nil, err
+	}
+	if t.DeletedAt != nil {
+		return nil, repository.ErrNotFound
+	}
+	if existing, err := s.repo.GetMembership(ctx, userUUID, inv.TenantUUID); err == nil && existing != nil {
+		return nil, ErrMembershipExists
+	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, err
+	}
 	membership := &models.TenantMembership{
 		UUID:       uuid.Must(uuid.NewV7()).String(),
 		UserUUID:   userUUID,
 		TenantUUID: inv.TenantUUID,
-		Roles:      inv.Roles,
+		TenantKind: t.Kind,
+		Roles:      []string{role},
 		InvitedBy:  inv.InvitedBy,
 	}
 	if err := s.repo.CreateMembership(ctx, membership); err != nil {
 		return nil, err
 	}
+	if s.bindOwner != nil {
+		if err := s.bindOwner(ctx, userUUID, inv.TenantUUID, role); err != nil {
+			_ = s.repo.DeleteMembership(ctx, userUUID, inv.TenantUUID)
+			return nil, fmt.Errorf("tenant: bind role on invite accept: %w", err)
+		}
+	}
 	if err := s.repo.MarkInviteAccepted(ctx, inv.UUID); err != nil {
 		return nil, err
 	}
-	return s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
+	return t, nil
 }
 
 // PrimaryOwnerUUID returns the tenant's owner of record (OwnerUserUUID), or

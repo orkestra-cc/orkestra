@@ -311,6 +311,17 @@ const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 // and by the authz binding route. 403.
 const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
 
+// TenantRoleInvalid signals that an invite, a member attach or a member role
+// change named something that is not an assignable tenant role: a platform
+// role such as super_admin, free text, or (on an invite) more than one role.
+// A membership may only carry a role a binding can back. 422.
+const TenantRoleInvalid = "tenant.role_invalid"
+
+// TenantInviteEmailMismatch signals that the caller redeeming a tenant invite
+// is not the person it was issued to (their email differs from the invite's).
+// 403.
+const TenantInviteEmailMismatch = "tenant.invite_email_mismatch"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

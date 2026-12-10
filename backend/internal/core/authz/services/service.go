@@ -1359,6 +1359,30 @@ func (s *Service) GetRoleByName(ctx context.Context, tenantID, name string) (*mo
 	return s.repo.GetRoleByName(ctx, tenantID, name)
 }
 
+// IsAssignableTenantRole reports whether a membership may carry roleName:
+// an active role of the global catalog that is not one of the six platform
+// system roles — in practice the seeded org_* roles. Tenant custom roles are
+// not listed here: the tenant module binds by name against the global
+// catalog only (see the OwnerRoleBinder hook in module.go). Wired into the
+// tenant module as its role validator, so an invite, an attach or a role
+// change can no longer stamp a label like "super_admin" on a membership
+// that no binding backs. An unknown name is (false, nil); only a lookup
+// failure is an error.
+func (s *Service) IsAssignableTenantRole(ctx context.Context, roleName string) (bool, error) {
+	roleName = strings.TrimSpace(roleName)
+	if roleName == "" {
+		return false, nil
+	}
+	role, err := s.GetRoleByName(ctx, "", roleName)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return role.IsActive && !isPlatformSystemRole(role), nil
+}
+
 func (s *Service) ListRoles(ctx context.Context, tenantID string) ([]models.Role, error) {
 	if err := s.ensureSeeded(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("authz ensureSeeded failed",

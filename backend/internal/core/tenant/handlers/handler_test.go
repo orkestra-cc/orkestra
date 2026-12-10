@@ -37,7 +37,7 @@ type fakeTenantSvc struct {
 	createInviteFn           func(ctx context.Context, tenantUUID, invitedBy string, input models.InviteInput) (*models.TenantInvite, error)
 	listInvitesFn            func(ctx context.Context, tenantUUID string, onlyPending bool) ([]models.TenantInvite, error)
 	revokeInviteFn           func(ctx context.Context, tenantUUID, inviteUUID string) error
-	acceptInviteFn           func(ctx context.Context, userUUID, token string) (*models.Tenant, error)
+	acceptInviteFn           func(ctx context.Context, userUUID, userEmail, token string) (*models.Tenant, error)
 	listAllTenantsFilteredFn func(ctx context.Context, filter repository.TenantListFilter) ([]services.TenantAdminView, error)
 	listDivisionsFn          func(ctx context.Context, parentUUID string) ([]models.Tenant, error)
 	createDivisionFn         func(ctx context.Context, parentUUID, ownerUUID, name, slug string) (*models.Tenant, error)
@@ -141,9 +141,9 @@ func (f *fakeTenantSvc) RevokeInvite(ctx context.Context, t, inv string) error {
 	}
 	panic("unused: RevokeInvite")
 }
-func (f *fakeTenantSvc) AcceptInvite(ctx context.Context, u, tok string) (*models.Tenant, error) {
+func (f *fakeTenantSvc) AcceptInvite(ctx context.Context, u, email, tok string) (*models.Tenant, error) {
 	if f.acceptInviteFn != nil {
-		return f.acceptInviteFn(ctx, u, tok)
+		return f.acceptInviteFn(ctx, u, email, tok)
 	}
 	panic("unused: AcceptInvite")
 }
@@ -1248,14 +1248,14 @@ func TestAcceptInvite(t *testing.T) {
 	t.Run("happy", func(t *testing.T) {
 		t.Parallel()
 		svc := &fakeTenantSvc{
-			acceptInviteFn: func(_ context.Context, u, tok string) (*models.Tenant, error) {
+			acceptInviteFn: func(_ context.Context, u, _ string, tok string) (*models.Tenant, error) {
 				if u != "u1" || tok != "raw-token" {
 					t.Errorf("got (%q, %q)", u, tok)
 				}
 				return &models.Tenant{UUID: "t-1"}, nil
 			},
 		}
-		h := New(svc, nil)
+		h := New(svc, operatorRegistry(map[string]*iface.User{"u1": {UUID: "u1", Email: "u1@x.test"}}))
 		out, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "raw-token"}})
 		if err != nil {
 			t.Fatalf("err = %v", err)
@@ -1267,11 +1267,11 @@ func TestAcceptInvite(t *testing.T) {
 	t.Run("svc error → 500", func(t *testing.T) {
 		t.Parallel()
 		svc := &fakeTenantSvc{
-			acceptInviteFn: func(context.Context, string, string) (*models.Tenant, error) {
+			acceptInviteFn: func(context.Context, string, string, string) (*models.Tenant, error) {
 				return nil, errors.New("invite expired")
 			},
 		}
-		h := New(svc, nil)
+		h := New(svc, operatorRegistry(map[string]*iface.User{"u1": {UUID: "u1", Email: "u1@x.test"}}))
 		_, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "t"}})
 		assertStatus(t, err, 500)
 	})

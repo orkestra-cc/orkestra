@@ -292,6 +292,10 @@ func (m *Module) Init(deps *module.Dependencies) error {
 		// binding of tenant.OwnerUserUUID unless the actor administers every
 		// tenant (system.tenants.admin).
 		svc.SetTenantOwnerLookup(tenantConcrete.PrimaryOwnerUUID)
+		// Role-name validator: an invite, an attach or a member role change
+		// may only name an active, non-platform role of the global catalog —
+		// the roles the OwnerRoleBinder above can actually bind.
+		tenantConcrete.SetTenantRoleValidator(svc.IsAssignableTenantRole)
 	}
 	return nil
 }

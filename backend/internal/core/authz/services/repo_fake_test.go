@@ -148,7 +148,7 @@ func (r *fakeRepo) GetRoleByName(_ context.Context, tenantID, name string) (*mod
 			return &out, nil
 		}
 	}
-	return nil, errors.New("fakeRepo: role not found by name")
+	return nil, fmt.Errorf("fakeRepo: role %q not found by name: %w", name, repository.ErrNotFound)
 }
 
 func (r *fakeRepo) GetRoleByUUID(_ context.Context, uuid string) (*models.Role, error) {
