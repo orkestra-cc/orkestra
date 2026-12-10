@@ -687,6 +687,14 @@ func (m *AuthMiddleware) tryImpersonationBypass(
 	if m.authz == nil || m.tenant == nil {
 		return ctx, "", impersonationBypassDenied
 	}
+	// Impersonating is the use of system.tenants.admin, and a PIN session
+	// never uses a system.* key — the rule RequirePermission and
+	// RequireSystemPermission apply. HasPermission alone would not: it
+	// reads the system role from the user record, so a PIN session whose
+	// user was later made administrator would pass.
+	if pinSessionForbidden(ctx, "system.tenants.admin") {
+		return ctx, "", impersonationBypassDenied
+	}
 	allowed, err := m.authz.HasPermission(ctx, claims.UserUUID, "", "system.tenants.admin")
 	if err != nil || !allowed {
 		return ctx, "", impersonationBypassDenied

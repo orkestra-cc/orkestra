@@ -166,10 +166,35 @@ func TestSetUserContext_WriteWithOtherTenantHeaderNeverLandsInHomeTenant(t *test
 	}
 }
 
+// TestSetUserContext_PINSessionNeverImpersonates: a PIN session never uses
+// a system.* key (pinSessionForbidden, applied by RequirePermission and
+// RequireSystemPermission), and the impersonation bypass is the use of
+// system.tenants.admin. PIN is for operator/guest only, but authz reads the
+// system role from the user record, not the token: a PIN session whose
+// user was later made administrator must still get 403, not the tenant.
+func TestSetUserContext_PINSessionNeverImpersonates(t *testing.T) {
+	for _, member := range []bool{true, false} {
+		claims := operatorClaims("u-pin", "administrator", member)
+		claims.AMR = []string{"pin"}
+		got := runSetUserContext(t, claims, true, http.MethodGet, otherTenant)
+		if want := (tenantOutcome{status: http.StatusForbidden}); got != want {
+			t.Fatalf("member=%v: got %+v, want %+v", member, got, want)
+		}
+	}
+}
+
 // TestSetUserContext_PinnedAudiencesIgnoreTheHeader: client-portal and
-// service-account tokens are pinned by their issuer to one tenant. No header
-// moves them, member or not, and none of them reaches the impersonation
-// bypass — not even when the subject would hold system.tenants.admin.
+// service-account tokens resolve their acting tenant whatever header they
+// send, member or not, and none of them reaches the impersonation bypass —
+// not even when the subject would hold system.tenants.admin.
+//
+// For client-portal tokens that is the design: the issuer pins them to one
+// tenant. Service-account tokens are NOT issuer-pinned — they are minted
+// like operator tokens, with every membership and ActingTenantID = the
+// fallback — so a service account sending another tenant's header is still
+// served its fallback tenant silently. A known residual, left
+// unchanged on purpose: refusing it (403) would change what live
+// integrations receive, which is a product decision.
 func TestSetUserContext_PinnedAudiencesIgnoreTheHeader(t *testing.T) {
 	for _, aud := range []string{authServices.AudienceClient, authServices.AudienceService} {
 		for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
