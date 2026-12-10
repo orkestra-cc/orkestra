@@ -49,6 +49,7 @@ type fakeTenantSvc struct {
 	defaultTenantUUIDFn      func(ctx context.Context) (string, error)
 	transferDefaultTenantFn  func(ctx context.Context, tenantUUID, actorUUID string) error
 	primaryOwnerUUIDFn       func(ctx context.Context, tenantUUID string) (string, error)
+	canRemoveMemberFn        func(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
 }
 
 func (f *fakeTenantSvc) GetTenant(ctx context.Context, t string) (*iface.Tenant, error) {
@@ -221,6 +222,15 @@ func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string)
 		return f.primaryOwnerUUIDFn(ctx, tenantUUID)
 	}
 	panic("unused: PrimaryOwnerUUID")
+}
+
+// CanRemoveMember defaults to yes: only the tests of the cascade rule on the
+// member route set it.
+func (f *fakeTenantSvc) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
+	if f.canRemoveMemberFn != nil {
+		return f.canRemoveMemberFn(ctx, actor, tenantUUID, targetUUID)
+	}
+	return true, nil
 }
 func (f *fakeTenantSvc) TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error {
 	if f.transferDefaultTenantFn != nil {

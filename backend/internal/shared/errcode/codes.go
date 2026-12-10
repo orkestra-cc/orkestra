@@ -311,6 +311,14 @@ const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 // and by the authz binding route. 403.
 const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
 
+// TenantMemberNotRemovable signals that a caller tried to remove from a
+// tenant a member holding a tenant role the caller could not grant: the
+// cascade rule read backwards (an org_admin cannot remove an org_owner).
+// A member may always remove themselves; a platform tenant administrator
+// (system.tenants.admin) may remove anyone. Emitted by the tenant member
+// route. 403.
+const TenantMemberNotRemovable = "tenant.member_not_removable"
+
 // TenantRoleInvalid signals that an invite, a member attach or a member role
 // change named something that is not an assignable tenant role: a platform
 // role such as super_admin, free text, or (on an invite) more than one role.

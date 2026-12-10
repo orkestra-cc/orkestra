@@ -300,6 +300,10 @@ func (m *Module) Init(deps *module.Dependencies) error {
 		// which skips the cascade rule, so the tenant module asks here
 		// whether the inviter could have granted the role directly.
 		tenantConcrete.SetTenantRoleGrantCheck(svc.CanGrantTenantRole)
+		// Removal check: the member route refuses removing a member whose
+		// tenant role the actor could not grant (the cascade rule read
+		// backwards), so an org_admin cannot evict an org_owner.
+		tenantConcrete.SetTenantMemberRemoveCheck(svc.CanRemoveTenantMember)
 	}
 	return nil
 }

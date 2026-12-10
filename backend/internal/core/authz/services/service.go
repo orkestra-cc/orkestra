@@ -1485,6 +1485,65 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 	return true, nil
 }
 
+// CanRemoveTenantMember reports whether actor may take target out of
+// tenantID: the cascade rule read backwards. The actor's effective
+// permissions in the tenant must cover every role target holds there through
+// a tenant-scoped binding, so whoever could not grant a member's role cannot
+// remove that member either — without it an org_admin, who cannot grant
+// org_owner, could still evict an org_owner. Exemptions: a member may always
+// remove themselves, and a platform tenant administrator
+// (system.tenants.admin) may remove anyone. Inactive roles are checked too
+// (re-activating one would hand its permissions back); a binding whose role
+// no longer exists confers nothing and is skipped. Each role is weighed by
+// what it can confer in the tenant, as GetEffectivePermissions reads a
+// tenant-scoped binding: platform-only keys and "*" are dropped first, so
+// stale data cannot make a member unremovable. An empty actor or the
+// "system" sentinel is (false, nil).
+func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, target string) (bool, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || actor == granterSystem || tenantID == "" {
+		return false, nil
+	}
+	if actor == strings.TrimSpace(target) {
+		return true, nil
+	}
+	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+		return true, nil
+	}
+	bindings, err := s.repo.ListActiveBindingsForUser(ctx, target, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: load member bindings: %w", err)
+	}
+	if len(bindings) == 0 {
+		return true, nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	systemKeys := s.systemPermissionSnapshot()
+	for _, b := range bindings {
+		role, err := s.repo.GetRoleByUUID(ctx, b.RoleUUID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				continue
+			}
+			return false, err
+		}
+		conferred := &models.Role{Permissions: filter(role.Permissions, func(p string) bool {
+			_, isSystem := systemKeys[p]
+			return p != "*" && !isSystem
+		})}
+		if err := validateBindingCascade(conferred, perms); err != nil {
+			if errors.Is(err, ErrInsufficientPermissionsToGrant) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (s *Service) ListRoles(ctx context.Context, tenantID string) ([]models.Role, error) {
 	if err := s.ensureSeeded(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("authz ensureSeeded failed",

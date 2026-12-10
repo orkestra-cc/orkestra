@@ -187,6 +187,7 @@
     "tenant": {
       "slug_already_in_use": "An organization with this slug already exists.",
       "primary_owner_protected": "Only a platform administrator can remove the tenant's primary owner or revoke their org_owner role.",
+      "member_not_removable": "You cannot remove a member whose tenant role carries permissions you do not hold.",
       "role_invalid": "The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing).",
       "invite_email_mismatch": "This invite was issued to another email address.",
       "owner_flag_requires_owner_role": "Only a member with the org_owner role can be marked as owner.",

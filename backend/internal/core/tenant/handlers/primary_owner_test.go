@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/orkestra/backend/internal/shared/errcode"
@@ -69,5 +70,46 @@ func TestRemoveMemberScoped_PrimaryOwnerAllowedForPlatformAdmin(t *testing.T) {
 	}
 	if len(removed) != 1 {
 		t.Fatalf("removed = %v, want the owner removed", removed)
+	}
+}
+
+// An org_admin holds tenant.member.remove but cannot grant org_owner, and
+// used to remove an org_owner who is not the primary owner (204). The member
+// route now asks whether the actor could grant the target's role, and refuses
+// with its own code when not.
+func TestRemoveMemberScoped_RefusedWhenActorCannotGrantTargetRole(t *testing.T) {
+	t.Parallel()
+	var removed []string
+	svc := ownerSvc(&removed)
+	var asked [3]string
+	svc.canRemoveMemberFn = func(_ context.Context, actor, tenant, target string) (bool, error) {
+		asked = [3]string{actor, tenant, target}
+		return false, nil
+	}
+	h := New(svc, authzRegistry(false))
+	_, err := h.removeMemberScoped(scopedCtx("u-admin", "t-1"), &removeMemberInput{TenantID: "t-1", UserUUID: "u-co-owner"})
+	assertStatus(t, err, 403)
+	assertErrorCode(t, err, errcode.TenantMemberNotRemovable)
+	if len(removed) != 0 {
+		t.Fatalf("RemoveMember was called for %v", removed)
+	}
+	if asked != [3]string{"u-admin", "t-1", "u-co-owner"} {
+		t.Fatalf("CanRemoveMember asked %v", asked)
+	}
+}
+
+// A failing check is not a yes: the removal does not happen.
+func TestRemoveMemberScoped_CheckFailureFailsClosed(t *testing.T) {
+	t.Parallel()
+	var removed []string
+	svc := ownerSvc(&removed)
+	svc.canRemoveMemberFn = func(context.Context, string, string, string) (bool, error) {
+		return false, errors.New("mongo down")
+	}
+	h := New(svc, authzRegistry(false))
+	_, err := h.removeMemberScoped(scopedCtx("u-admin", "t-1"), &removeMemberInput{TenantID: "t-1", UserUUID: "u-co-owner"})
+	assertStatus(t, err, 500)
+	if len(removed) != 0 {
+		t.Fatalf("RemoveMember was called for %v", removed)
 	}
 }

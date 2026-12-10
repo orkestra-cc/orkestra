@@ -52,6 +52,33 @@ type Service struct {
 	// authz cascade rule). Wired by the authz module (CanGrantTenantRole);
 	// nil (authz disabled, unit tests) skips the check.
 	grantCheck TenantRoleGrantCheck
+	// removeCheck answers whether an actor may remove a member: the cascade
+	// rule read backwards. Wired by the authz module
+	// (CanRemoveTenantMember); nil (authz disabled, unit tests) skips the
+	// check, like grantCheck.
+	removeCheck TenantMemberRemoveCheck
+}
+
+// TenantMemberRemoveCheck reports whether actor may remove targetUUID from
+// tenantUUID: whether actor could grant every tenant role target holds
+// there.
+type TenantMemberRemoveCheck func(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
+
+// SetTenantMemberRemoveCheck wires the check CanRemoveMember asks.
+func (s *Service) SetTenantMemberRemoveCheck(fn TenantMemberRemoveCheck) { s.removeCheck = fn }
+
+// CanRemoveMember reports whether actor may remove targetUUID from
+// tenantUUID through the member surface (see TenantMemberRemoveCheck). Nil
+// check: yes.
+func (s *Service) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
+	if s.removeCheck == nil {
+		return true, nil
+	}
+	ok, err := s.removeCheck(ctx, actor, tenantUUID, targetUUID)
+	if err != nil {
+		return false, fmt.Errorf("tenant: check member removal: %w", err)
+	}
+	return ok, nil
 }
 
 // TenantRoleGrantCheck reports whether actor may grant roleName inside

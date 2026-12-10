@@ -57,6 +57,9 @@ type tenantSvc interface {
 	TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error
 	// PrimaryOwnerUUID backs the primary-owner guard on the member route.
 	PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error)
+	// CanRemoveMember backs the cascade guard on the member route: whether
+	// the actor could grant every tenant role the target holds.
+	CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
 }
 
 type Handler struct {
@@ -473,8 +476,11 @@ func (h *Handler) updatePlanScoped(ctx context.Context, in *updatePlanInput) (*t
 // removeMemberScoped refuses removing the tenant's primary owner: the route
 // is gated by tenant.member.remove, which every org_owner and org_admin
 // holds, so without this check a co-owner could evict the owner of record.
-// A platform tenant administrator (system.tenants.admin) keeps the power the
-// /v1/admin/tenants surface already gives them.
+// It then refuses removing a member whose tenant role the caller could not
+// grant (the cascade rule read backwards): without it an org_admin, who
+// cannot grant org_owner, could evict an org_owner. A member may always
+// remove themselves. A platform tenant administrator (system.tenants.admin)
+// keeps the power the /v1/admin/tenants surface already gives them.
 func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput) (*struct{}, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
@@ -486,6 +492,15 @@ func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput)
 	if owner != "" && owner == in.UserUUID && !h.callerIsTenantAdmin(ctx) {
 		return nil, errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
 			"The tenant's primary owner can only be removed by a platform administrator.")
+	}
+	actor, _ := ctxauth.GetUserUUID(ctx)
+	allowed, err := h.svc.CanRemoveMember(ctx, actor, in.TenantID, in.UserUUID)
+	if err != nil {
+		return nil, tenantInternalError(ctx, "remove the tenant member", err)
+	}
+	if !allowed {
+		return nil, errcode.Forbidden(errcode.TenantMemberNotRemovable,
+			"You cannot remove a member whose tenant role carries permissions you do not hold.")
 	}
 	return h.removeMember(ctx, in)
 }
