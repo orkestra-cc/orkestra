@@ -77,8 +77,6 @@ func tenantInternalError(ctx context.Context, operation string, err error) error
 	return huma.Error500InternalServerError("Unable to " + operation + ". The failure has been logged.")
 }
 
-// tenantRoleInvalidError is the shared answer when a membership write names
-// something that is not an assignable tenant role (services.ErrTenantRoleInvalid).
 // roleNotGrantableError answers an invite whose role carries permissions the
 // inviter does not hold (services.ErrRoleNotGrantable).
 func roleNotGrantableError() error {
@@ -86,6 +84,8 @@ func roleNotGrantableError() error {
 		"The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant.")
 }
 
+// tenantRoleInvalidError is the shared answer when a membership write names
+// something that is not an assignable tenant role (services.ErrTenantRoleInvalid).
 func tenantRoleInvalidError() error {
 	return errcode.UnprocessableEntity(errcode.TenantRoleInvalid,
 		"The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing); platform roles and free text are not accepted.")

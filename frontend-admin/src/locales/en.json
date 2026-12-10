@@ -190,7 +190,7 @@
       "role_invalid": "The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing).",
       "invite_email_mismatch": "This invite was issued to another email address.",
       "owner_flag_requires_owner_role": "Only a member with the org_owner role can be marked as owner.",
-      "role_not_grantable": "You cannot invite with this role: it carries permissions you do not hold in this tenant.",
+      "role_not_grantable": "The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant.",
       "invite_expired": "This invite has expired.",
       "invite_already_accepted": "This invite has already been used."
     },
