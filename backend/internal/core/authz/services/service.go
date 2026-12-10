@@ -134,9 +134,6 @@ const (
 	permTenantsAdmin    = "system.tenants.admin"
 )
 
-// SetTenantOwnerLookup wires the primary-owner lookup used by DeleteBinding.
-func (s *Service) SetTenantOwnerLookup(fn TenantOwnerLookup) { s.lookupTenantOwner = fn }
-
 // granterSystem is the sentinel value handlers pass when a binding is
 // platform-issued rather than user-initiated (e.g. the OwnerRoleBinder
 // hook in tenant.CreateTenant). System grants bypass the cascade check
@@ -418,6 +415,9 @@ func roleElevatesPrivilege(roleName string) bool {
 	}
 	return false
 }
+
+// SetTenantOwnerLookup wires the primary-owner lookup used by DeleteBinding.
+func (s *Service) SetTenantOwnerLookup(fn TenantOwnerLookup) { s.lookupTenantOwner = fn }
 
 // SetSessionRiskLookup wires the sid → risk-score resolver. Called
 // post-InitAll from main.go after the auth module has constructed its
