@@ -79,9 +79,16 @@ func tenantInternalError(ctx context.Context, operation string, err error) error
 
 // tenantRoleInvalidError is the shared answer when a membership write names
 // something that is not an assignable tenant role (services.ErrTenantRoleInvalid).
+// roleNotGrantableError answers an invite whose role carries permissions the
+// inviter does not hold (services.ErrRoleNotGrantable).
+func roleNotGrantableError() error {
+	return errcode.Forbidden(errcode.TenantRoleNotGrantable,
+		"The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant.")
+}
+
 func tenantRoleInvalidError() error {
 	return errcode.UnprocessableEntity(errcode.TenantRoleInvalid,
-		"The role must be one tenant role (org_owner, org_admin, org_member, org_viewer, org_billing); platform roles and free text are not accepted.")
+		"The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing); platform roles and free text are not accepted.")
 }
 
 // New wires a handler to the tenant service. The registry is optional;
@@ -769,6 +776,8 @@ func (h *Handler) createInvite(ctx context.Context, in *inviteInput) (*inviteOut
 		switch {
 		case errors.Is(err, services.ErrTenantRoleInvalid):
 			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrRoleNotGrantable):
+			return nil, roleNotGrantableError()
 		case errors.Is(err, services.ErrInviteInput):
 			return nil, huma.Error400BadRequest("email is required")
 		default:
@@ -804,6 +813,12 @@ func (h *Handler) acceptInvite(ctx context.Context, in *acceptInviteInput) (*ten
 				"This invite was issued to another email address.")
 		case errors.Is(err, services.ErrTenantRoleInvalid):
 			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrRoleNotGrantable):
+			return nil, roleNotGrantableError()
+		case errors.Is(err, services.ErrInviteExpired):
+			return nil, errcode.New(http.StatusGone, errcode.TenantInviteExpired, "This invite has expired.")
+		case errors.Is(err, services.ErrInviteAlreadyAccepted):
+			return nil, errcode.Conflict(errcode.TenantInviteAlreadyAccepted, "This invite has already been used.")
 		case errors.Is(err, services.ErrMembershipExists):
 			return nil, huma.Error409Conflict("you are already a member of this tenant")
 		case errors.Is(err, repository.ErrNotFound):

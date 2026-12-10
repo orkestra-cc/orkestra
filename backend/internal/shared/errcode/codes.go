@@ -328,6 +328,22 @@ const TenantInviteEmailMismatch = "tenant.invite_email_mismatch"
 // from org_owner turns it off. 422.
 const TenantOwnerFlagRequiresOwnerRole = "tenant.owner_flag_requires_owner_role"
 
+// TenantRoleNotGrantable signals that an invite names a tenant role carrying
+// permissions the inviter does not hold in that tenant. Accepting an invite
+// binds its role as the platform granter, so the authz cascade rule ("you
+// cannot grant what you do not hold") is checked against the inviter, at
+// creation and again at acceptance. A platform tenant administrator
+// (system.tenants.admin) may invite with any tenant role. 403.
+const TenantRoleNotGrantable = "tenant.role_not_grantable"
+
+// TenantInviteExpired signals that a tenant invite token is past its expiry.
+// 410.
+const TenantInviteExpired = "tenant.invite_expired"
+
+// TenantInviteAlreadyAccepted signals that a tenant invite token was already
+// redeemed. 409.
+const TenantInviteAlreadyAccepted = "tenant.invite_already_accepted"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

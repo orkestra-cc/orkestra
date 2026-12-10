@@ -48,7 +48,32 @@ type Service struct {
 	// membership. Wired by the authz module (IsAssignableTenantRole); nil
 	// (authz disabled, unit tests) skips the check, like the other hooks.
 	roleValidator TenantRoleValidator
+	// grantCheck answers whether an inviter may grant a tenant role (the
+	// authz cascade rule). Wired by the authz module (CanGrantTenantRole);
+	// nil (authz disabled, unit tests) skips the check.
+	grantCheck TenantRoleGrantCheck
 }
+
+// TenantRoleGrantCheck reports whether actor may grant roleName inside
+// tenantUUID — the cascade rule authz applies to a direct binding.
+type TenantRoleGrantCheck func(ctx context.Context, actor, tenantUUID, roleName string) (bool, error)
+
+// SetTenantRoleGrantCheck wires the inviter check used by CreateInvite and
+// AcceptInvite.
+func (s *Service) SetTenantRoleGrantCheck(fn TenantRoleGrantCheck) { s.grantCheck = fn }
+
+// ErrRoleNotGrantable is returned when an invite names a role carrying
+// permissions the inviter does not hold. Accepting an invite binds its role
+// as the platform granter, so the cascade rule is checked against the
+// inviter instead. Handlers map it to 403 tenant.role_not_grantable.
+var ErrRoleNotGrantable = errors.New("tenant: the inviter cannot grant this role")
+
+// ErrInviteExpired and ErrInviteAlreadyAccepted are AcceptInvite's answers
+// for a token that is past its expiry or already redeemed (410 / 409).
+var (
+	ErrInviteExpired         = errors.New("tenant: invite expired")
+	ErrInviteAlreadyAccepted = errors.New("tenant: invite already accepted")
+)
 
 // TenantRoleValidator reports whether roleName is a role a tenant membership
 // may carry (the authz module answers: an active, non-platform role of the
@@ -59,6 +84,23 @@ type TenantRoleValidator func(ctx context.Context, roleName string) (bool, error
 // SetTenantRoleValidator wires the role-name check used by CreateInvite,
 // AcceptInvite, AttachMember and SetMemberRoles.
 func (s *Service) SetTenantRoleValidator(fn TenantRoleValidator) { s.roleValidator = fn }
+
+// checkInviterCanGrant returns ErrRoleNotGrantable unless the grant check
+// says actor may grant roleName in tenantUUID. A check failure is returned
+// as is. Nil check: no check (see grantCheck).
+func (s *Service) checkInviterCanGrant(ctx context.Context, actor, tenantUUID, roleName string) error {
+	if s.grantCheck == nil {
+		return nil
+	}
+	ok, err := s.grantCheck(ctx, actor, tenantUUID, roleName)
+	if err != nil {
+		return fmt.Errorf("tenant: check inviter grant for %q: %w", roleName, err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrRoleNotGrantable, roleName)
+	}
+	return nil
+}
 
 // checkTenantRole returns ErrTenantRoleInvalid unless the validator accepts
 // roleName. A validator failure is returned as is: "could not check" is not
@@ -1644,6 +1686,11 @@ func (s *Service) RemoveMember(ctx context.Context, tenantUUID, userUUID string)
 // repository.ErrNotFound when the user is not a member of the tenant. Nil
 // hooks (authz disabled / tests) fall back to a denorm-only update.
 func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID string, roles []string) error {
+	trimmed := make([]string, 0, len(roles))
+	for _, r := range roles {
+		trimmed = append(trimmed, strings.TrimSpace(r))
+	}
+	roles = trimmed
 	for _, r := range roles {
 		if err := s.checkTenantRole(ctx, r); err != nil {
 			return err
@@ -1694,6 +1741,7 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 // The tenant lookup happens before the membership write so a missing tenant
 // 404s cleanly without a half-attached row.
 func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleName string, isOwner bool) (*models.TenantMembership, error) {
+	roleName = strings.TrimSpace(roleName)
 	if strings.TrimSpace(tenantUUID) == "" || strings.TrimSpace(userUUID) == "" || strings.TrimSpace(roleName) == "" {
 		return nil, ErrAttachInput
 	}
@@ -1778,6 +1826,9 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 	if err := s.checkTenantRole(ctx, role); err != nil {
 		return nil, err
 	}
+	if err := s.checkInviterCanGrant(ctx, invitedBy, tenantUUID, role); err != nil {
+		return nil, err
+	}
 	raw, hash, err := generateInviteToken()
 	if err != nil {
 		return nil, fmt.Errorf("tenant: generate invite token: %w", err)
@@ -1833,10 +1884,10 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 		return nil, err
 	}
 	if inv.AcceptedAt != nil {
-		return nil, errors.New("invite already accepted")
+		return nil, ErrInviteAlreadyAccepted
 	}
 	if time.Now().After(inv.ExpiresAt) {
-		return nil, errors.New("invite expired")
+		return nil, ErrInviteExpired
 	}
 	email := strings.ToLower(strings.TrimSpace(userEmail))
 	if email == "" || email != strings.ToLower(strings.TrimSpace(inv.Email)) {
@@ -1850,6 +1901,13 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 		return nil, fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
 	}
 	if err := s.checkTenantRole(ctx, role); err != nil {
+		return nil, err
+	}
+	// The role is bound below as the platform granter, which skips the
+	// authz cascade rule: check it against the inviter instead, again at
+	// acceptance so an invite from before the check, or from somebody who
+	// has since lost the permissions, cannot grant more than they could.
+	if err := s.checkInviterCanGrant(ctx, inv.InvitedBy, inv.TenantUUID, role); err != nil {
 		return nil, err
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
@@ -1873,6 +1931,10 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 		InvitedBy:  inv.InvitedBy,
 	}
 	if err := s.repo.CreateMembership(ctx, membership); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			// A concurrent accept won the race for the same (user, tenant).
+			return nil, ErrMembershipExists
+		}
 		return nil, err
 	}
 	if s.bindOwner != nil {
@@ -1884,6 +1946,18 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	if err := s.repo.MarkInviteAccepted(ctx, inv.UUID); err != nil {
 		return nil, err
 	}
+	s.emitAudit(ctx, iface.AuditEvent{
+		TenantID:     inv.TenantUUID,
+		ActorUserID:  userUUID,
+		Action:       "tenant.member.invite_accepted",
+		ResourceType: "tenant_membership",
+		ResourceID:   membership.UUID,
+		Metadata: map[string]any{
+			"inviteUUID": inv.UUID,
+			"role":       role,
+			"invitedBy":  inv.InvitedBy,
+		},
+	})
 	return t, nil
 }
 

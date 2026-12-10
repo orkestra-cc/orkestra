@@ -1383,6 +1383,43 @@ func (s *Service) IsAssignableTenantRole(ctx context.Context, roleName string) (
 	return role.IsActive && !isPlatformSystemRole(role), nil
 }
 
+// CanGrantTenantRole reports whether actor may hand roleName (a role of the
+// global catalog) to somebody in tenantID: the same cascade rule
+// CreateBinding applies — the actor's effective permissions in that tenant
+// must cover every permission the role carries — with one exemption, a
+// platform tenant administrator (system.tenants.admin, the gate of the
+// /v1/admin/tenants surface), who may grant any tenant role. The tenant
+// module checks it on invites: accepting an invite binds the role as the
+// "system" granter, which skips the cascade, so the check has to happen
+// against the inviter. An empty actor or an unknown role is (false, nil).
+func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleName string) (bool, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || actor == granterSystem || tenantID == "" {
+		return false, nil
+	}
+	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+		return true, nil
+	}
+	role, err := s.GetRoleByName(ctx, "", strings.TrimSpace(roleName))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: resolve granter perms: %w", err)
+	}
+	if err := validateBindingCascade(role, perms); err != nil {
+		if errors.Is(err, ErrInsufficientPermissionsToGrant) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Service) ListRoles(ctx context.Context, tenantID string) ([]models.Role, error) {
 	if err := s.ensureSeeded(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("authz ensureSeeded failed",
@@ -1677,8 +1714,9 @@ func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor strin
 // authz.binding.delete — could strip the primary owner of their role from
 // inside the tenant; the console only hid the button.
 //
-// Only the global catalog's org_owner row counts (a tenant custom role that
-// happens to be called org_owner cannot exist: system names are reserved).
+// Only the global catalog's org_owner row counts: a tenant custom role that
+// happens to be named org_owner is not the owner role, grants only what its
+// own permission list says, and is not protected.
 // A binding that is not found falls through, so the repo answers its usual
 // ErrNotFound. A lookup that cannot name the owner fails closed for an
 // org_owner binding only: every other revocation never consults it. A nil

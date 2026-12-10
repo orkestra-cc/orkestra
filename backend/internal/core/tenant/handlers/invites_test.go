@@ -150,3 +150,39 @@ func TestAttachMemberAdmin_OwnerFlagWithoutOrgOwnerIs422(t *testing.T) {
 	assertStatus(t, err, 422)
 	assertErrorCode(t, err, errcode.TenantOwnerFlagRequiresOwnerRole)
 }
+
+func TestCreateInvite_UngrantableRoleIs403(t *testing.T) {
+	t.Parallel()
+	svc := &fakeTenantSvc{createInviteFn: func(context.Context, string, string, models.InviteInput) (*models.TenantInvite, error) {
+		return nil, fmt.Errorf("%w: %q", services.ErrRoleNotGrantable, "org_owner")
+	}}
+	h := New(svc, nil)
+	_, err := h.createInvite(authedCtx("u1"), &inviteInput{TenantID: "t-1"})
+	assertStatus(t, err, 403)
+	assertErrorCode(t, err, errcode.TenantRoleNotGrantable)
+}
+
+func TestAcceptInvite_InviteStateMapping(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+		code string
+	}{
+		{"not grantable", services.ErrRoleNotGrantable, 403, errcode.TenantRoleNotGrantable},
+		{"expired", services.ErrInviteExpired, 410, errcode.TenantInviteExpired},
+		{"already accepted", services.ErrInviteAlreadyAccepted, 409, errcode.TenantInviteAlreadyAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := &fakeTenantSvc{acceptInviteFn: func(context.Context, string, string, string) (*models.Tenant, error) {
+				return nil, tc.err
+			}}
+			h := New(svc, operatorRegistry(map[string]*iface.User{"u1": {UUID: "u1", Email: "bob@x.test"}}))
+			_, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "tok"}})
+			assertStatus(t, err, tc.want)
+			assertErrorCode(t, err, tc.code)
+		})
+	}
+}

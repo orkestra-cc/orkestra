@@ -97,3 +97,23 @@ func TestAttachMember_OwnerFlagRequiresOrgOwner(t *testing.T) {
 		t.Fatalf("err = %v, want ErrOwnerFlagRequiresOwnerRole", err)
 	}
 }
+
+// An invite may only offer a role the inviter could grant directly: an
+// org_admin inviting somebody as org_owner is refused, because accepting the
+// invite binds the role as the platform ("system") granter.
+func TestCreateInvite_RefusesRoleTheInviterCannotGrant(t *testing.T) {
+	t.Parallel()
+	s := newValidatingService()
+	var asked []string
+	s.SetTenantRoleGrantCheck(func(_ context.Context, actor, tenant, role string) (bool, error) {
+		asked = append(asked, actor+"/"+tenant+"/"+role)
+		return role != "org_owner", nil
+	})
+	_, err := s.CreateInvite(context.Background(), "t-1", "u-admin", models.InviteInput{Email: "a@b.test", Roles: []string{"org_owner"}})
+	if !errors.Is(err, ErrRoleNotGrantable) {
+		t.Fatalf("err = %v, want ErrRoleNotGrantable", err)
+	}
+	if len(asked) != 1 || asked[0] != "u-admin/t-1/org_owner" {
+		t.Fatalf("grant check calls = %v", asked)
+	}
+}
