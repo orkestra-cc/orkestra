@@ -613,3 +613,74 @@ func TestGetEffectivePermissions_Rule2b_InactiveOrMissingSeededRoleConveysNothin
 		t.Errorf("a wildcard in a seeded row must not be conveyed by rule 2b")
 	}
 }
+
+// ===== Platform user directory: operator and guest do not read it =====
+
+// userDirectoryCatalog is the slice of the catalog the user-directory
+// decision touches: the user module's keys (user.read gates every GET of
+// /v1/users and /v1/admin/client-users), a self-service key and another
+// module's read key that operator and guest must keep.
+func userDirectoryCatalog() []iface.PermissionSpec {
+	return []iface.PermissionSpec{
+		{Key: "user.read", Module: "user"},
+		{Key: "user.create", Module: "user"},
+		{Key: "user.update", Module: "user"},
+		{Key: "user.self", Module: "user"},
+		{Key: "crm.contact.read", Module: "crm"},
+	}
+}
+
+func TestSeedSystemRoles_OperatorAndGuestDoNotReadTheUserDirectory(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup(""))
+	if err := svc.RegisterPermissions(context.Background(), userDirectoryCatalog()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"operator", "guest"} {
+		perms := repo.roleByName(name).Permissions
+		if permKeysContain(perms, "user.read") {
+			t.Errorf("%s must not hold user.read (the platform user directory), got %v", name, perms)
+		}
+		if !permKeysContain(perms, "crm.contact.read") {
+			t.Errorf("%s must keep the other read keys, got %v", name, perms)
+		}
+	}
+	if !permKeysContain(repo.roleByName("operator").Permissions, "user.self") {
+		t.Errorf("operator must keep user.self")
+	}
+	// Unchanged: every other platform role and the tenant read roles.
+	for _, name := range []string{"administrator", "developer", "manager", "org_owner", "org_admin", "org_member", "org_viewer"} {
+		if !permKeysContain(repo.roleByName(name).Permissions, "user.read") {
+			t.Errorf("%s must keep user.read", name)
+		}
+	}
+}
+
+// A database seeded before the decision carries user.read on the
+// operator and guest rows. The seed runs at every boot and rewrites the
+// rows, so after a restart rule 2b no longer conveys the key.
+func TestGetEffectivePermissions_OperatorAndGuestLoseUserReadAfterReseed(t *testing.T) {
+	for _, role := range []string{"operator", "guest"} {
+		t.Run(role, func(t *testing.T) {
+			svc, repo := newTier1Service(t, staticRoleLookup(role))
+			if err := svc.RegisterPermissions(context.Background(), userDirectoryCatalog()); err != nil {
+				t.Fatal(err)
+			}
+			seedPlatformRole(repo, role, []string{"user.read", "crm.contact.read"})
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "user.read"); !ok {
+				t.Fatalf("precondition: the old seeded row conveys user.read")
+			}
+			if err := svc.SeedSystemRoles(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "user.read"); ok {
+				t.Errorf("%s must not hold user.read at global scope after the reseed", role)
+			}
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "crm.contact.read"); !ok {
+				t.Errorf("%s must keep crm.contact.read at global scope", role)
+			}
+		})
+	}
+}

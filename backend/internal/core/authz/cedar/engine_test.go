@@ -887,27 +887,31 @@ func TestPlatformManagerGlobalScope(t *testing.T) {
 	}
 }
 
+// Operator and guest keep their read (and, for operator, self-service)
+// keys at global scope, except user.read: the platform user directory
+// (/v1/users, /v1/admin/client-users) is not theirs to read (personal
+// data).
 func TestPlatformOperatorAndGuestGlobalScope(t *testing.T) {
 	e := newTestEngine(t, "production")
 	global := Resource{}
 
 	op := Principal{UserUUID: "u1", SystemRole: "operator"}
-	for _, action := range []string{"user.read", "user.self", "user.avatar.self"} {
+	for _, action := range []string{"crm.contact.read", "user.self", "user.avatar.self"} {
 		if d := e.IsAuthorized(op, action, global); !d.Allowed {
 			t.Errorf("operator at global scope should be allowed %s: %+v", action, d)
 		}
 	}
-	for _, action := range []string{"user.create", "user.update", "user.delete", "system.users.admin"} {
+	for _, action := range []string{"user.read", "user.create", "user.update", "user.delete", "system.users.admin"} {
 		if d := e.IsAuthorized(op, action, global); d.Allowed {
 			t.Errorf("operator at global scope must NOT be allowed %s: %+v", action, d)
 		}
 	}
 
 	guest := Principal{UserUUID: "u2", SystemRole: "guest"}
-	if d := e.IsAuthorized(guest, "user.read", global); !d.Allowed {
-		t.Errorf("guest at global scope should read users: %+v", d)
+	if d := e.IsAuthorized(guest, "crm.contact.read", global); !d.Allowed {
+		t.Errorf("guest at global scope should keep the other read keys: %+v", d)
 	}
-	for _, action := range []string{"user.self", "user.create", "user.update", "user.delete"} {
+	for _, action := range []string{"user.read", "user.self", "user.create", "user.update", "user.delete"} {
 		if d := e.IsAuthorized(guest, action, global); d.Allowed {
 			t.Errorf("guest at global scope must NOT be allowed %s: %+v", action, d)
 		}
@@ -922,8 +926,8 @@ func TestUserKeysPerPlatformRole(t *testing.T) {
 		"super_admin":   {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
 		"administrator": {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
 		"manager":       {"user.read": true, "user.create": true, "user.update": true, "user.delete": false},
-		"operator":      {"user.read": true, "user.create": false, "user.update": false, "user.delete": false},
-		"guest":         {"user.read": true, "user.create": false, "user.update": false, "user.delete": false},
+		"operator":      {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
+		"guest":         {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
 	}
 	for role, actions := range want {
 		p := Principal{UserUUID: "u-" + role, SystemRole: role, MFAEnrolled: true}

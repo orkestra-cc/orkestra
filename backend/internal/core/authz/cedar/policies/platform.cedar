@@ -75,6 +75,10 @@ permit (
 // of System:true keys under other modules (auth.service_accounts.*,
 // notification.template.manage, llm.*.admin) diverge here in shadow logs
 // only, and none of them is enforced through Cedar.
+//
+// operator and guest do not read the platform user directory: user.read
+// is excluded from their suffix permits below, as SeedSystemRoles leaves
+// it off their rows (user.cedar names who does hold it).
 
 // manager: read + create + update, no delete, no admin — global scope.
 @id("platform.manager.global_no_delete_no_admin")
@@ -91,7 +95,7 @@ permit (
     context.action_suffix != "admin"
 };
 
-// operator: read + self-service — global scope.
+// operator: read + self-service — global scope, without user.read.
 @id("platform.operator.global_read_self")
 permit (
     principal,
@@ -101,6 +105,7 @@ permit (
     principal has system_role && principal.system_role == "operator" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    action != Action::"user.read" &&
     context has action_suffix && (
         context.action_suffix == "read" ||
         context.action_suffix == "self"
@@ -121,7 +126,7 @@ permit (
     context has scope && context.scope == "global"
 };
 
-// guest: read-only — global scope.
+// guest: read-only — global scope, without user.read.
 @id("platform.guest.global_read_only")
 permit (
     principal,
@@ -131,5 +136,6 @@ permit (
     principal has system_role && principal.system_role == "guest" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    action != Action::"user.read" &&
     context has action_suffix && context.action_suffix == "read"
 };

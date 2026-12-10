@@ -836,7 +836,8 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// Rule 2b: at GLOBAL scope (tenantID == ""), the seeded platform role
 	// named by the user's system role conveys its permission set — the
 	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin;
-	// operator: .read/.self; guest: .read; administrator: every key;
+	// operator: .read/.self; guest: .read — both without user.read, see
+	// platformUserDirectoryKey; administrator: every key;
 	// developer: every key, or read-only in production). Until this rule a
 	// platform manager/operator/guest held NOTHING from their role: the
 	// seeded rows existed but nobody was bound to them, and a global binding
@@ -1014,6 +1015,18 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 
 // --- System role seeding ---
 
+// platformUserDirectoryKey gates every read of the platform user
+// directory: GET /v1/users*, /v1/admin/client-users*, another user's
+// profile sections and PIN state — operators and Tier-2 users alike, with
+// their email addresses. It is not a System key: the manager runs the
+// operators through it (rule 2b), and the org_* rows keep it, inert at
+// tenant scope. But operator and guest do not get it from the ".read"
+// suffix rule: the directory is personal data, not part of the read-only
+// view of the platform. The seeded rows are rewritten at every boot, so a
+// database seeded before the decision loses the key on the next restart.
+// platform.cedar and user.cedar mirror it.
+const platformUserDirectoryKey = "user.read"
+
 // SeedSystemRoles creates the six default system roles on first boot. They
 // have tenantId="" and IsSystem=true. Permission lists are derived from the
 // permissions catalog that modules have registered by the time this runs.
@@ -1026,8 +1039,8 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 //	  administrator — all permissions, cannot elevate peers to admin
 //	  developer     — all permissions in dev/staging; .read/.view/.self in prod
 //	  manager       — read/create/update, no delete, no admin
-//	  operator      — read + self-service
-//	  guest         — read-only
+//	  operator      — read + self-service, except the user directory
+//	  guest         — read-only, except the user directory
 //
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
 //	  org_owner   — every non-system permission within the tenant
@@ -1055,7 +1068,11 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	// auth.pin_login has a neutral suffix, so it is
 	// granted by name: field staff on the operator role sign in with a PIN
 	// by default, and an administrator revokes it per user through roles.
+	// The platform user directory is withheld (platformUserDirectoryKey).
 	operator := filter(allKeys, func(p string) bool {
+		if p == platformUserDirectoryKey {
+			return false
+		}
 		return p == "auth.pin_login" || strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".self")
 	})
 
@@ -1067,9 +1084,9 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return true
 	})
 
-	// Guest: read-only
+	// Guest: read-only, without the platform user directory (as operator).
 	guest := filter(allKeys, func(p string) bool {
-		return strings.HasSuffix(p, ".read")
+		return p != platformUserDirectoryKey && strings.HasSuffix(p, ".read")
 	})
 
 	// Developer role is environment-gated (D9 of the Org-scoped RBAC plan):
