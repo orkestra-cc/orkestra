@@ -445,10 +445,16 @@ backend-logscope:
 # parse, "Reachable vulnerability IDs: <none>", target passes. That is exactly
 # what happens when govulncheck is built against a different Go than the one on
 # PATH: it fails to load packages and writes nothing but its config header.
+#
+# The JSON goes to a file of this run only (mktemp, removed on exit). A fixed
+# /tmp/govuln.json let two gates admitted together on one host truncate each
+# other's output mid-scan, and the progress check then refused it as invalid.
 backend-vulncheck:
 	@cd backend && { \
+	  govuln_json=$$(mktemp "$${TMPDIR:-/tmp}/govuln.XXXXXX") || { echo "::error::cannot create a temporary file for the govulncheck output"; exit 1; }; \
+	  trap '[ -n "$$govuln_json" ] && rm -f -- "$$govuln_json"' EXIT; \
 	  set +e; \
-	  govulncheck -format=json ./... > /tmp/govuln.json; \
+	  govulncheck -format=json ./... > "$$govuln_json"; \
 	  scan_status=$$?; \
 	  set -e; \
 	  if [ $$scan_status -ne 0 ]; then \
@@ -457,12 +463,12 @@ backend-vulncheck:
 	    echo "    go install golang.org/x/vuln/cmd/govulncheck@latest"; \
 	    exit 1; \
 	  fi; \
-	  if ! jq -e -s 'any(.[]; has("progress"))' /tmp/govuln.json > /dev/null; then \
+	  if ! jq -e -s 'any(.[]; has("progress"))' "$$govuln_json" > /dev/null; then \
 	    echo "::error::govulncheck exited 0 but logged no scan progress -- refusing to read its output as a clean result."; \
 	    exit 1; \
 	  fi; \
 	  govulncheck ./... || true; \
-	  reachable_ids=$$(jq -r 'select(.finding != null and (.finding.trace | length) > 0) | .finding.osv' /tmp/govuln.json | sort -u); \
+	  reachable_ids=$$(jq -r 'select(.finding != null and (.finding.trace | length) > 0) | .finding.osv' "$$govuln_json" | sort -u); \
 	  echo "Reachable vulnerability IDs: $${reachable_ids:-<none>}"; \
 	  allowlist=$$(grep -vE '^\s*(#|$$)' .vulncheck-allowlist.txt | tr '\n' ' '); \
 	  unaccepted=""; \
