@@ -7,7 +7,7 @@ import {
   markMembershipsUnavailable,
   setFeatures,
   resetTenantState,
-  selectCurrentOrgId
+  selectEffectiveOrgId
 } from 'store/slices/tenantSlice';
 import { selectIsAuthenticated, selectIsLoading } from 'store/slices/authSlice';
 import {
@@ -26,8 +26,14 @@ import {
  *   1. User logs in → authSlice.isAuthenticated goes true
  *   2. GET /v1/tenants → dispatch setMemberships
  *      (the slice auto-picks a default current tenant if none is stored)
- *   3. GET /v1/tenants/{currentOrgId}/authz/me → dispatch setEffectivePermissions
- *   4. GET /v1/tenants/{currentOrgId} → dispatch setFeatures
+ *   3. GET /v1/tenants/{orgId}/authz/me → dispatch setEffectivePermissions
+ *   4. GET /v1/tenants/{orgId} → dispatch setFeatures
+ *
+ * orgId is the EFFECTIVE org (selectEffectiveOrgId): the impersonated tenant
+ * while an impersonation is on, else currentOrgId. It is the tenant baseApi
+ * names in X-Tenant-ID, so path and header always agree — asking the home
+ * org during an impersonation 404s and left the home tenant's permissions
+ * and menu on screen.
  *
  * Steps 3 and 4 wait for step 2 on purpose — see the comment on the two
  * queries below.
@@ -36,7 +42,7 @@ export function useTenantBootstrap() {
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const isAuthLoading = useAppSelector(selectIsLoading);
-  const currentOrgId = useAppSelector(selectCurrentOrgId);
+  const orgId = useAppSelector(selectEffectiveOrgId);
   // Gate on the access token being in Redux, not just isAuthenticated. These
   // queries are tenant-scoped and racing them against the /v1/auth/session
   // cookie rotation trips the backend's family-replay guard. See
@@ -83,14 +89,14 @@ export function useTenantBootstrap() {
     data: effective,
     fulfilledTimeStamp: effectiveFulfilledAt,
     isError: effectiveFailed
-  } = useGetEffectivePermissionsQuery(currentOrgId as string, {
-    skip: !gate || !currentOrgId
+  } = useGetEffectivePermissionsQuery(orgId as string, {
+    skip: !gate || !orgId
   });
 
   const { data: org, fulfilledTimeStamp: orgFulfilledAt } = useGetOrgQuery(
-    currentOrgId as string,
+    orgId as string,
     {
-      skip: !gate || !currentOrgId
+      skip: !gate || !orgId
     }
   );
 
@@ -127,10 +133,10 @@ export function useTenantBootstrap() {
   }, [gate, membershipsFailed, dispatch]);
 
   useEffect(() => {
-    if (gate && currentOrgId && effectiveFailed) {
-      dispatch(markPermissionsUnavailable(currentOrgId));
+    if (gate && orgId && effectiveFailed) {
+      dispatch(markPermissionsUnavailable(orgId));
     }
-  }, [gate, currentOrgId, effectiveFailed, dispatch]);
+  }, [gate, orgId, effectiveFailed, dispatch]);
 
   useEffect(() => {
     if (org?.features) dispatch(setFeatures(org.features));

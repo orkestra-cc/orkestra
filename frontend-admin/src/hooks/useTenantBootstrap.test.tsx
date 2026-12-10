@@ -4,8 +4,9 @@ import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from 'test/render';
 import { server } from 'test/server';
 import { setUserFromApiResponse, setAccessToken } from 'store/slices/authSlice';
-import {
+import tenantReducer, {
   setCurrentOrg,
+  startImpersonation,
   stopImpersonation,
   selectTenantPermissionsResolved
 } from 'store/slices/tenantSlice';
@@ -317,5 +318,129 @@ describe('useTenantBootstrap', () => {
     signIn(store);
     await waitFor(() => expect(resolved(store)).toBe(true));
     expect(store.getState().tenant.currentOrgId).toBeNull();
+  });
+
+  // During an impersonation baseApi sends the impersonated tenant in
+  // X-Tenant-ID, and the backend resolves THAT tenant. The bootstrap must
+  // ask authz/me (and the org) of the same tenant — asking the home one
+  // 404s, and the console kept the home tenant's permissions and menu while
+  // the banner said it was elsewhere. Leaving the impersonation brings the
+  // home tenant's permissions back.
+  describe('during an impersonation', () => {
+    const permsByTenant: Record<string, string[]> = {
+      'org-a': ['crm.person.read', 'system.tenants.admin'],
+      't-x': ['system.tenants.admin']
+    };
+    const calls: Array<{ path: string; tenant: string | null }> = [];
+    const stubPerTenant = (list: unknown = memberships) => {
+      calls.length = 0;
+      server.use(
+        http.get('*/v1/tenants', () =>
+          HttpResponse.json({ memberships: list })
+        ),
+        http.get('*/v1/tenants/:id/authz/me', ({ request, params }) => {
+          calls.push({
+            path: `authz/me:${params.id}`,
+            tenant: request.headers.get('X-Tenant-ID')
+          });
+          return HttpResponse.json({
+            tenantId: params.id,
+            permissions: permsByTenant[params.id as string] ?? [],
+            systemRole: 'administrator'
+          });
+        }),
+        http.get('*/v1/tenants/:id', ({ request, params }) => {
+          calls.push({
+            path: `org:${params.id}`,
+            tenant: request.headers.get('X-Tenant-ID')
+          });
+          return HttpResponse.json({ id: params.id, features: [] });
+        })
+      );
+    };
+    // A page reload during an impersonation: the slice rehydrates it from
+    // sessionStorage when it is created, so the preloaded state carries it.
+    const impersonating = {
+      ...tenantReducer(undefined, { type: 'init' }),
+      impersonatedTenantId: 't-x',
+      impersonatedTenantName: 'X'
+    };
+    const signedIn = {
+      auth: {
+        ...loadingAuth,
+        user,
+        isAuthenticated: true,
+        isLoading: false,
+        accessToken: 'tok'
+      }
+    };
+
+    it('asks the impersonated tenant and comes back home on exit', async () => {
+      stubPerTenant();
+      window.localStorage.setItem(STORAGE_KEY, 'org-a');
+      const { store } = renderWithProviders(<Probe />, {
+        preloadedState: signedIn
+      });
+      await waitFor(() =>
+        expect(store.getState().tenant.permissions).toEqual(
+          permsByTenant['org-a']
+        )
+      );
+
+      act(() => {
+        store.dispatch(
+          startImpersonation({ tenantId: 't-x', tenantName: 'X' })
+        );
+        store.dispatch(baseApi.util.invalidateTags(getTenantScopedTags()));
+      });
+      await waitFor(() =>
+        expect(store.getState().tenant.permissions).toEqual(
+          permsByTenant['t-x']
+        )
+      );
+      expect(resolved(store)).toBe(true);
+      expect(calls).toContainEqual({ path: 'authz/me:t-x', tenant: 't-x' });
+      expect(calls).toContainEqual({ path: 'org:t-x', tenant: 't-x' });
+
+      act(() => {
+        store.dispatch(stopImpersonation());
+        store.dispatch(baseApi.util.invalidateTags(getTenantScopedTags()));
+      });
+      await waitFor(() =>
+        expect(store.getState().tenant.permissions).toEqual(
+          permsByTenant['org-a']
+        )
+      );
+      expect(resolved(store)).toBe(true);
+    });
+
+    it('asks the impersonated tenant after a page reload', async () => {
+      stubPerTenant();
+      window.localStorage.setItem(STORAGE_KEY, 'org-a');
+      const { store } = renderWithProviders(<Probe />, {
+        preloadedState: { ...signedIn, tenant: impersonating }
+      });
+      await waitFor(() =>
+        expect(store.getState().tenant.permissions).toEqual(
+          permsByTenant['t-x']
+        )
+      );
+      expect(resolved(store)).toBe(true);
+      expect(calls.map(c => c.path)).not.toContain('authz/me:org-a');
+    });
+
+    it('gives an administrator with no memberships the impersonated permissions', async () => {
+      stubPerTenant(null);
+      const { store } = renderWithProviders(<Probe />, {
+        preloadedState: { ...signedIn, tenant: impersonating }
+      });
+      await waitFor(() =>
+        expect(store.getState().tenant.permissions).toEqual(
+          permsByTenant['t-x']
+        )
+      );
+      expect(resolved(store)).toBe(true);
+      expect(store.getState().tenant.currentOrgId).toBeNull();
+    });
   });
 });

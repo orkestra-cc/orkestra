@@ -103,6 +103,18 @@ const initialState: TenantState = {
   ...rehydrateImpersonation()
 };
 
+/**
+ * The tenant the backend acts in for this console: the impersonated one
+ * while an impersonation is on (baseApi sends it in X-Tenant-ID), otherwise
+ * the user's own selection. Permissions, the org detail and the route
+ * guards follow it — reading the home org during an impersonation showed
+ * the home tenant's permissions and menu under the banner of another one.
+ */
+const effectiveOrgOf = (state: {
+  impersonatedTenantId: string | null;
+  currentOrgId: string | null;
+}): string | null => state.impersonatedTenantId ?? state.currentOrgId;
+
 const tenantSlice = createSlice({
   name: 'tenant',
   initialState,
@@ -164,7 +176,7 @@ const tenantSlice = createSlice({
       state,
       action: PayloadAction<EffectivePermissions>
     ) => {
-      if (action.payload.tenantId !== state.currentOrgId) return;
+      if (action.payload.tenantId !== effectiveOrgOf(state)) return;
       state.permissions = action.payload.permissions;
       state.systemRole = action.payload.systemRole;
       state.permissionsOrgId = action.payload.tenantId;
@@ -175,15 +187,15 @@ const tenantSlice = createSlice({
     },
 
     /**
-     * GET .../authz/me failed for this org. With no answer held yet the
-     * user holds nothing there that we know of, and the guards may decide
-     * on that rather than wait for an answer that is not coming. An answer
-     * already held is kept: a failed refetch (impersonation sends another
-     * tenant in X-Tenant-ID and gets a 404; a transient 5xx) says nothing
-     * about what the user lost.
+     * GET .../authz/me failed for the effective org (the impersonated one
+     * during an impersonation). With no answer held yet the user holds
+     * nothing there that we know of, and the guards may decide on that
+     * rather than wait for an answer that is not coming. An answer already
+     * held is kept: a failed refetch (a transient 5xx) says nothing about
+     * what the user lost.
      */
     markPermissionsUnavailable: (state, action: PayloadAction<string>) => {
-      if (action.payload !== state.currentOrgId) return;
+      if (action.payload !== effectiveOrgOf(state)) return;
       if (state.permissionsOrgId === action.payload) return;
       state.permissions = [];
       state.permissionsOrgId = action.payload;
@@ -284,6 +296,9 @@ export const selectTenant = (state: RootState) => state.tenant;
 export const selectMemberships = (state: RootState) => state.tenant.memberships;
 export const selectCurrentOrgId = (state: RootState) =>
   state.tenant.currentOrgId;
+/** See effectiveOrgOf: the impersonated tenant, else the current org. */
+export const selectEffectiveOrgId = (state: RootState): string | null =>
+  effectiveOrgOf(state.tenant);
 export const selectCurrentMembership = (
   state: RootState
 ): Membership | null => {
@@ -303,7 +318,8 @@ export const selectSystemRole = (state: RootState) => state.tenant.systemRole;
 export const selectTenantPermissionsResolved = (state: RootState): boolean => {
   const t = state.tenant;
   if (!t.membershipsLoaded) return false;
-  return t.currentOrgId === null || t.permissionsOrgId === t.currentOrgId;
+  const org = effectiveOrgOf(t);
+  return org === null || t.permissionsOrgId === org;
 };
 export const selectImpersonation = createSelector(
   (state: RootState) => state.tenant.impersonatedTenantId,
