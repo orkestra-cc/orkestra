@@ -33,6 +33,7 @@ func newTier1Service(t *testing.T, lookup UserSystemRoleLookup) (*Service, *fake
 		logger:              testLogger(t),
 		userRoles:           lookup,
 		systemPermissionSet: make(map[string]struct{}),
+		platformRoleGrants:  make(map[string]struct{}),
 		allPermissionSet:    make(map[string]struct{}),
 	}
 	return svc, repo

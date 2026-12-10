@@ -134,7 +134,7 @@ func TestRule2c_SeededMatrix_OnlyManagerGains(t *testing.T) {
 		{"developer", false, map[string]bool{"rep.definition.inspect": true, "rep.definition.manage": true, "rep.definition.delete": true, "acc.service_accounts.manage": true}},
 		{"administrator", false, map[string]bool{"rep.definition.inspect": true, "rep.definition.manage": true, "rep.definition.delete": true, "acc.service_accounts.manage": true}},
 	} {
-		svc, repo := newTier1Service(t, staticRoleLookup(tc.role))
+		svc, _ := newTier1Service(t, staticRoleLookup(tc.role))
 		svc.production = tc.production
 		if err := svc.RegisterPermissions(context.Background(), grantSpecs()); err != nil {
 			t.Fatalf("RegisterPermissions: %v", err)
@@ -153,7 +153,6 @@ func TestRule2c_SeededMatrix_OnlyManagerGains(t *testing.T) {
 				}
 			}
 		}
-		_ = repo
 	}
 
 	// Org roles: an operator bound org_owner / org_admin / org_member in a
@@ -174,5 +173,39 @@ func TestRule2c_SeededMatrix_OnlyManagerGains(t *testing.T) {
 				t.Errorf("operator bound %s in tenant-X must not hold %q", org, perm)
 			}
 		}
+	}
+}
+
+// Rule 2c is for the roles rule 2 does not cover. administrator and
+// developer take System keys from the shortcut alone, so a production
+// developer whose seeded row is stale (a failed boot seed leaves the old
+// rows in force) still holds only the read-suffixed System keys.
+func TestRule2c_ProductionDeveloperIgnoresAStaleRow(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup("developer"))
+	svc.production = true
+	_ = svc.RegisterPermissions(context.Background(), grantSpecs())
+	seedPlatformRole(repo, "developer", []string{"rep.definition.inspect", "rep.definition.manage"})
+	for _, tenant := range []string{"", "tenant-X"} {
+		for _, perm := range []string{"rep.definition.inspect", "rep.definition.manage"} {
+			if ok, _ := svc.HasPermission(context.Background(), "u-d", tenant, perm); ok {
+				t.Errorf("production developer with a stale row must not hold %q (tenant %q)", perm, tenant)
+			}
+		}
+	}
+}
+
+// PlatformRoleGrant means nothing without System: a non-system key follows
+// rule 2b (global scope only) whatever the mark says.
+func TestRule2c_MarkWithoutSystemIsIgnored(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup("manager"))
+	_ = svc.RegisterPermissions(context.Background(), []iface.PermissionSpec{
+		{Key: "crm.contact.update", Module: "crm", PlatformRoleGrant: true},
+	})
+	seedPlatformRole(repo, "manager", []string{"crm.contact.update"})
+	if ok, _ := svc.HasPermission(context.Background(), "u-m", "", "crm.contact.update"); !ok {
+		t.Errorf("rule 2b must still convey the non-system key at global scope")
+	}
+	if ok, _ := svc.HasPermission(context.Background(), "u-m", "tenant-X", "crm.contact.update"); ok {
+		t.Errorf("a non-system key must not reach a tenant through the mark")
 	}
 }

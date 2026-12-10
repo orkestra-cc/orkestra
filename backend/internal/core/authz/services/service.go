@@ -868,13 +868,14 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// one of its platform surfaces, and leaves the .delete one unmarked.
 	// Tenant bindings stay filtered below, so no
 	// org role and no custom role ever conveys a marked key.
-	// Inside a tenant the row is read only when rule 2c can add something:
-	// administrator and developer already hold every marked key through
-	// rule 2 (a production developer's row carries only the read-suffixed
-	// ones, which the shortcut gives too), so they skip the extra read.
+	// Rule 2c is for the roles rule 2 does not cover: administrator and
+	// developer take System keys from the shortcut alone, so a stale row
+	// (a failed boot seed leaves the old rows in force) cannot hand a
+	// production developer a marked key the shortcut withholds. Inside a
+	// tenant the row is therefore read only when rule 2c can add something.
 	grants := s.platformRoleGrantSnapshot()
-	readRow := tenantID == "" ||
-		(len(grants) > 0 && systemRole != "administrator" && systemRole != "developer")
+	shortcutRole := systemRole == "administrator" || systemRole == "developer"
+	readRow := tenantID == "" || (len(grants) > 0 && !shortcutRole)
 	if systemRole != "" && systemRole != "super_admin" && readRow {
 		if role, err := s.repo.GetRoleByName(ctx, "", systemRole); err == nil && role != nil && role.IsActive && role.IsSystem {
 			systemKeys := s.systemPermissionSnapshot()
@@ -883,7 +884,7 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 					continue
 				}
 				if _, isSystem := systemKeys[p]; isSystem {
-					if _, granted := grants[p]; granted {
+					if _, granted := grants[p]; granted && !shortcutRole {
 						perms[p] = struct{}{} // rule 2c, every scope
 					}
 					continue
@@ -988,9 +989,6 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 		if spec.System {
 			s.systemPermissionSet[spec.Key] = struct{}{}
 			if spec.PlatformRoleGrant {
-				if s.platformRoleGrants == nil {
-					s.platformRoleGrants = make(map[string]struct{})
-				}
 				s.platformRoleGrants[spec.Key] = struct{}{}
 			}
 		}
