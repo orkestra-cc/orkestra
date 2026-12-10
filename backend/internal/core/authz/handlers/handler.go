@@ -436,7 +436,7 @@ func (h *Handler) deleteBinding(ctx context.Context, in *deleteBindingInput) (*s
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
-	if err := h.svc.DeleteBinding(ctx, in.TenantID, in.Binding); err != nil {
+	if err := h.svc.DeleteBinding(ctx, in.TenantID, in.Binding, roleActor(ctx)); err != nil {
 		return nil, mapBindingDeleteError(ctx, err)
 	}
 	return &struct{}{}, nil
@@ -449,6 +449,9 @@ func mapBindingDeleteError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return huma.Error404NotFound("binding not found")
+	case errors.Is(err, services.ErrPrimaryOwnerProtected):
+		return errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
+			"The org_owner role of the tenant's primary owner can only be revoked by a platform administrator.")
 	default:
 		return authzInternalError(ctx, "delete the role binding", err)
 	}

@@ -111,6 +111,8 @@ Separately, `iface.AuthzRoleLister.ActiveRoleIDs(user, tenant)` lists the active
 
 Every mutation is behind a step-up because each one grants or revokes effective permissions. Each also carries its own permission key (`authz.role.create`, `authz.role.update`, `authz.role.delete`, `authz.binding.create`, `authz.binding.delete`) rather than the read key.
 
+`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role.
+
 `PATCH .../roles/{roleId}` can also answer `403 authz.platform_admin_required` — see the system-role invariant below.
 
 Two of them can answer `503 authz.cache_unavailable`: editing a role in a way that takes no permission away, and creating a binding. Those are the mutations that *grant* access **and** can change a verdict somebody already holds. The ones that take access away never answer it, and creating a role never does either — a role with no bindings changes nobody's permissions. Read that by direction rather than by HTTP verb.

@@ -116,6 +116,27 @@ var ErrBindingExists = errors.New("authz: role already bound")
 // configured" is not "cache unavailable".
 var ErrAuthzCacheUnavailable = errors.New("authz: permission cache unavailable")
 
+// ErrPrimaryOwnerProtected is returned when DeleteBinding is asked to revoke
+// the org_owner binding of the tenant's primary owner by an actor who is not
+// a platform tenant administrator (system.tenants.admin). Handlers answer
+// 403 errcode.TenantPrimaryOwnerProtected.
+var ErrPrimaryOwnerProtected = errors.New("authz: the primary owner's org_owner binding can only be revoked by a platform administrator")
+
+// TenantOwnerLookup returns the primary owner (tenant.OwnerUserUUID) of a
+// tenant, or "" when the tenant has none or does not exist. Kept as a
+// callback so authz stays free of a direct tenant-module import.
+type TenantOwnerLookup func(ctx context.Context, tenantUUID string) (string, error)
+
+// tenantOwnerRoleName is the seeded tenant role the primary owner holds;
+// permTenantsAdmin is the platform permission that administers every tenant.
+const (
+	tenantOwnerRoleName = "org_owner"
+	permTenantsAdmin    = "system.tenants.admin"
+)
+
+// SetTenantOwnerLookup wires the primary-owner lookup used by DeleteBinding.
+func (s *Service) SetTenantOwnerLookup(fn TenantOwnerLookup) { s.lookupTenantOwner = fn }
+
 // granterSystem is the sentinel value handlers pass when a binding is
 // platform-issued rather than user-initiated (e.g. the OwnerRoleBinder
 // hook in tenant.CreateTenant). System grants bypass the cascade check
@@ -233,6 +254,10 @@ type Service struct {
 	startMFAGrace      MFAGraceStarter
 	lookupCaps         TenantCapabilityLookup
 	lookupTenantStatus TenantStatusLookup
+	// lookupTenantOwner resolves a tenant's primary owner for the
+	// DeleteBinding guard. Wired by the authz module from the tenant
+	// service; nil (tenant module absent, unit tests) disables the guard.
+	lookupTenantOwner TenantOwnerLookup
 	// lookupSessionRisk is wired post-InitAll via SetSessionRiskLookup
 	// because the auth module (which owns the auth_sessions repo) does
 	// not finish its own Init until after authz. Nil falls back to
@@ -1609,10 +1634,76 @@ func (s *Service) ListBindings(ctx context.Context, tenantID string) ([]models.B
 // keeps a miss free — the repo reports ErrNotFound, the closure returns
 // it, and nothing is retired, so a caller cannot flush every user's
 // verdicts by revoking UUIDs that do not exist.
-func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid string) error {
+//
+// The primary owner's org_owner binding is protected: only an actor holding
+// system.tenants.admin (the gate of the /v1/admin/tenants surface) may revoke
+// it — see assertPrimaryOwnerRevocable.
+func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor string) error {
+	if err := s.assertPrimaryOwnerRevocable(ctx, tenantID, uuid, actor); err != nil {
+		return err
+	}
 	return s.writeThenInvalidate(ctx, globalScope(), func() error {
 		return s.repo.DeleteBinding(ctx, tenantID, uuid)
 	})
+}
+
+// assertPrimaryOwnerRevocable refuses revoking the org_owner binding of the
+// tenant's primary owner (tenant.OwnerUserUUID) unless the actor is a
+// platform tenant administrator. Without it an org_owner — who holds
+// authz.binding.delete — could strip the primary owner of their role from
+// inside the tenant; the console only hid the button.
+//
+// Only the global catalog's org_owner row counts (a tenant custom role that
+// happens to be called org_owner cannot exist: system names are reserved).
+// A binding that is not found falls through, so the repo answers its usual
+// ErrNotFound. A lookup that cannot name the owner fails closed for an
+// org_owner binding only: every other revocation never consults it. A nil
+// lookup (tenant module not wired, unit tests) disables the guard.
+func (s *Service) assertPrimaryOwnerRevocable(ctx context.Context, tenantID, bindingUUID, actor string) error {
+	if s.lookupTenantOwner == nil || tenantID == "" {
+		return nil
+	}
+	bindings, err := s.repo.ListBindingsByTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: load binding before revoke: %w", err)
+	}
+	var target *models.Binding
+	for i := range bindings {
+		if bindings[i].UUID == bindingUUID {
+			target = &bindings[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	role, err := s.repo.GetRoleByUUID(ctx, target.RoleUUID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	if role.Name != tenantOwnerRoleName || role.TenantID != "" {
+		return nil
+	}
+	owner, err := s.lookupTenantOwner(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve the tenant's primary owner: %w", err)
+	}
+	if owner == "" || owner != target.UserUUID {
+		return nil
+	}
+	if actor == granterSystem {
+		return nil
+	}
+	if actor != "" {
+		ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin)
+		if err == nil && ok {
+			return nil
+		}
+	}
+	return ErrPrimaryOwnerProtected
 }
 
 // RemoveBindingsByTenant drops every binding scoped to the given tenant

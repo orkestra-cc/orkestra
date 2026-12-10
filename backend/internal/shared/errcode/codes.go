@@ -303,6 +303,14 @@ const TenantSingleModeConflict = "tenant.single_mode_conflict"
 // transferred. 409.
 const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 
+// TenantPrimaryOwnerProtected signals that a caller acting with tenant
+// permissions alone tried to remove the tenant's primary owner
+// (tenant.ownerUserUUID) from its members, or to revoke the primary owner's
+// org_owner binding. Only a platform tenant administrator
+// (system.tenants.admin) may do either. Emitted by the tenant member route
+// and by the authz binding route. 403.
+const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

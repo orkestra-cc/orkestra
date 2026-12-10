@@ -1757,6 +1757,22 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, token string) (*mo
 	return s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
 }
 
+// PrimaryOwnerUUID returns the tenant's owner of record (OwnerUserUUID), or
+// "" with a nil error when the tenant does not exist. The primary owner is
+// protected from removal and from losing org_owner by anyone acting with
+// tenant permissions alone: the member route checks it here, and the authz
+// module wires it into its binding-revocation guard.
+func (s *Service) PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error) {
+	t, err := s.repo.GetTenantByUUID(ctx, tenantUUID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return t.OwnerUserUUID, nil
+}
+
 func (s *Service) GetTenantModel(ctx context.Context, tenantUUID string) (*models.Tenant, error) {
 	return s.repo.GetTenantByUUID(ctx, tenantUUID)
 }

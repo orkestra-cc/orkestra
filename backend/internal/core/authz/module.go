@@ -288,6 +288,10 @@ func (m *Module) Init(deps *module.Dependencies) error {
 			}
 			return nil
 		})
+		// Primary-owner lookup: DeleteBinding refuses revoking the org_owner
+		// binding of tenant.OwnerUserUUID unless the actor administers every
+		// tenant (system.tenants.admin).
+		svc.SetTenantOwnerLookup(tenantConcrete.PrimaryOwnerUUID)
 	}
 	return nil
 }

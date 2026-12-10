@@ -54,6 +54,8 @@ type tenantSvc interface {
 	// See services/service.go's "Platform default tenant" section.
 	DefaultTenantUUID(ctx context.Context) (string, error)
 	TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error
+	// PrimaryOwnerUUID backs the primary-owner guard on the member route.
+	PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error)
 }
 
 type Handler struct {
@@ -453,9 +455,22 @@ func (h *Handler) updatePlanScoped(ctx context.Context, in *updatePlanInput) (*t
 	return h.updatePlan(ctx, in)
 }
 
+// removeMemberScoped refuses removing the tenant's primary owner: the route
+// is gated by tenant.member.remove, which every org_owner and org_admin
+// holds, so without this check a co-owner could evict the owner of record.
+// A platform tenant administrator (system.tenants.admin) keeps the power the
+// /v1/admin/tenants surface already gives them.
 func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput) (*struct{}, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	owner, err := h.svc.PrimaryOwnerUUID(ctx, in.TenantID)
+	if err != nil {
+		return nil, tenantInternalError(ctx, "remove the tenant member", err)
+	}
+	if owner != "" && owner == in.UserUUID && !h.callerIsTenantAdmin(ctx) {
+		return nil, errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
+			"The tenant's primary owner can only be removed by a platform administrator.")
 	}
 	return h.removeMember(ctx, in)
 }

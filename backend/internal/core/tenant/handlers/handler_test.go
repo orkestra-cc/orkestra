@@ -48,6 +48,7 @@ type fakeTenantSvc struct {
 	countProvisioningSlotsFn func(ctx context.Context, kind models.TenantKind) (int64, error)
 	defaultTenantUUIDFn      func(ctx context.Context) (string, error)
 	transferDefaultTenantFn  func(ctx context.Context, tenantUUID, actorUUID string) error
+	primaryOwnerUUIDFn       func(ctx context.Context, tenantUUID string) (string, error)
 }
 
 func (f *fakeTenantSvc) GetTenant(ctx context.Context, t string) (*iface.Tenant, error) {
@@ -214,6 +215,12 @@ func (f *fakeTenantSvc) DefaultTenantUUID(ctx context.Context) (string, error) {
 		return f.defaultTenantUUIDFn(ctx)
 	}
 	return "", nil
+}
+func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error) {
+	if f.primaryOwnerUUIDFn != nil {
+		return f.primaryOwnerUUIDFn(ctx, tenantUUID)
+	}
+	panic("unused: PrimaryOwnerUUID")
 }
 func (f *fakeTenantSvc) TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error {
 	if f.transferDefaultTenantFn != nil {

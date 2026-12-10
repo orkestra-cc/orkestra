@@ -121,6 +121,7 @@ var goldenCodes = map[string]string{
 	"TenantInternalModeInvalid":              "tenant.internal_mode_invalid",
 	"TenantSingleModeConflict":               "tenant.single_mode_conflict",
 	"TenantDefaultReassignmentRequired":      "tenant.default_reassignment_required",
+	"TenantPrimaryOwnerProtected":            "tenant.primary_owner_protected",
 	"MarketingCardCodeCollision":             "marketing.card_code_collision",
 	"MarketingCardInvalidTransition":         "marketing.card_invalid_transition",
 	"RetrievalNotConfigured":                 "retrieval.not_configured",

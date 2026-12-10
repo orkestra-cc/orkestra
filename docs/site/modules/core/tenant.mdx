@@ -69,6 +69,8 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
 
+The tenant's **primary owner** (`ownerUserUUID`) cannot be removed through the per-tenant member route: `DELETE /v1/tenants/{tenantId}/members/{userUUID}` answers `403 tenant.primary_owner_protected` for that user unless the caller holds `system.tenants.admin`. Revoking the primary owner's `org_owner` binding on the authz routes is refused the same way, with the same code (see [authz](/modules/core/authz)).
+
 The platform-admin group is gated by a **system** permission rather than per-org membership, so operators manage every tenant without joining each one. It backs `/admin/internal/tenants` (Tier-1) and `/admin/clients` (Tier-2). Within it, default transfer and the two tenant-destroying routes carry the same MFA step-up as the per-tenant mutation group — see [Platform default tenant](#platform-default-tenant).
 
 :::warning Purge is irreversible
