@@ -87,7 +87,14 @@ Two route groups (`module.go:113-127`):
 |---|---|---|
 | GET | `/v1/tenants/{tenantId}/authz/roles` | List roles (system + custom scoped to this org) |
 | GET | `/v1/tenants/{tenantId}/authz/bindings` | List role bindings in the org |
+
+### Per-org — the caller's own permissions (no permission gate)
+
+| Method | Path | Purpose |
+|---|---|---|
 | GET | `/v1/tenants/{tenantId}/authz/me` | Return the caller's effective permissions in this org |
+
+`handlers.RegisterSelfRoutes`, mounted outside the `authz.role.read` group: it reports only the caller's own permissions in the tenant the auth middleware resolved (a membership, or the audited impersonation), and `assertTenantScope` still answers 404 for any other path tenant or no tenant at all. An administrator impersonating a tenant holds only platform keys there, never `authz.role.read`, and the operator console needs this route to show the impersonated tenant's menu. Do not move it back behind a permission.
 
 ### Per-org — mutation (per-route `RequirePermission` + `RequireMFA()`)
 
@@ -266,7 +273,7 @@ These invariants apply across **every** module, not just authz. They are the enf
 | # | Invariant | Enforcement today | Full enforcement |
 |---|---|---|---|
 | 1 | Every non-global data read/write carries `ctxOrgID` | `tenantrepo.Scope()` helper exists; panics in dev when missing | CI linter `tools/tenantscope` (`make backend-tenantscope`) flags raw `collection.Find/UpdateOne/...` across `internal/**` when the filter doesn't come from `tenantrepo.Scope*`. |
-| 2 | `X-Tenant-ID` must match a membership carried in the JWT | ✅ `shared/middleware/auth.go::resolveCurrentTenant`, with one exception: holders of `system.tenants.admin` bypass the membership check (`tryImpersonationBypass`) so operator admins can act in any tenant. Every impersonation emits an `admin.tenant.impersonate.{personal,business}` audit event (split by target's IsCompany+SignupChannel shape) and sets `ctxTenantImpersonated=true` in context. Personal targets additionally require an MFA-satisfied session — pwd-only sessions hit a 401 step-up before the bypass applies. | Keep. |
+| 2 | `X-Tenant-ID` must match a membership carried in the JWT | ✅ `shared/middleware/auth.go::resolveCurrentTenant`, with one exception: holders of `system.tenants.admin` bypass the membership check (`tryImpersonationBypass`) so operator admins can act in any tenant. A member of one tenant sending another tenant's header takes the same path — it never falls back to its home tenant. Every impersonation emits an `admin.tenant.impersonate.{personal,business}` audit event (at most one per operator, tenant and minute; the sink is handed over by `cmd/server/admin_wiring.go::wireAuthMiddlewareAudit`, and the server refuses to boot without it) (split by target's IsCompany+SignupChannel shape) and sets `ctxTenantImpersonated=true` in context. Personal targets additionally require an MFA-satisfied session — pwd-only sessions hit a 401 step-up before the bypass applies. | Keep. |
 | 3 | System roles (`super_admin`/`administrator`/`developer`/`manager`/`operator`/`guest`) are **platform-level**; org roles (`org_owner`/`org_admin`/`org_member`/`org_viewer`/`org_billing`) are **tenant-level**. Never mix. | ✅ org roles seeded globally (commit A 2026-04-24); `CreateBinding` enforces system-role-needs-global / tenant-role-needs-tenant separation (commit C 2026-04-24). | Keep. |
 | 4 | Permission checks always run in a resolved org context unless the route uses `RequireGlobal()` or `RequireSystemPermission()` | ✅ middleware chain | Keep. |
 | 5 | A user cannot grant a role whose permissions they themselves lack | ✅ `CreateBinding` cascade rule (commit C 2026-04-24) **and, since D21, `CreateRole`/`UpdateRole`** return `ErrInsufficientPermissionsToGrant`. Wildcard `*` (super_admin) bypasses; the literal sentinel granter `"system"` bypasses for platform-issued auto-grants. Both entry points share `validateBindingCascade`, so the role editor is no longer the way around the binding rule. | Keep. |

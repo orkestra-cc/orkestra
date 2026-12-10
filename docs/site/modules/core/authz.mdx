@@ -103,7 +103,7 @@ Separately, `iface.AuthzRoleLister.ActiveRoleIDs(user, tenant)` lists the active
 | GET | `/v1/authz/permissions` | authenticated — the catalog is system-generated |
 | GET | `/v1/tenants/{tenantId}/authz/roles` | `authz.role.read` |
 | GET | `/v1/tenants/{tenantId}/authz/bindings` | `authz.role.read` |
-| GET | `/v1/tenants/{tenantId}/authz/me` | `authz.role.read` — the caller's effective permissions here |
+| GET | `/v1/tenants/{tenantId}/authz/me` | a resolved tenant equal to `{tenantId}` (a membership or an impersonation) — the caller's own effective permissions there; no permission key, since it reveals nothing about anyone else |
 | POST | `/v1/tenants/{tenantId}/authz/roles` | + MFA step-up |
 | PATCH | `/v1/tenants/{tenantId}/authz/roles/{roleId}` | + MFA step-up |
 | DELETE | `/v1/tenants/{tenantId}/authz/roles/{roleId}` | + MFA step-up |
