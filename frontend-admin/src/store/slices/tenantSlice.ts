@@ -110,6 +110,7 @@ const tenantSlice = createSlice({
     setMemberships: (state, action: PayloadAction<Membership[]>) => {
       state.memberships = action.payload;
       state.membershipsLoaded = true;
+      const previousOrgId = state.currentOrgId;
       // Pick a sensible default: stored selection if still valid, else first
       // owned org, else first membership. We re-read localStorage here (not
       // at slice init) so a stale id from a previous backend DB can't leak
@@ -125,6 +126,13 @@ const tenantSlice = createSlice({
         const owned = action.payload.find(m => m.isOwner);
         state.currentOrgId =
           owned?.tenantId || action.payload[0]?.tenantId || null;
+      }
+      // The selection moved (e.g. the stored org left the list): the
+      // permissions held belong to the previous org, as in setCurrentOrg.
+      if (previousOrgId && previousOrgId !== state.currentOrgId) {
+        state.permissions = [];
+        state.features = [];
+        state.permissionsOrgId = null;
       }
       if (state.currentOrgId && typeof window !== 'undefined') {
         window.localStorage.setItem(STORAGE_KEY, state.currentOrgId);
@@ -167,12 +175,16 @@ const tenantSlice = createSlice({
     },
 
     /**
-     * GET .../authz/me failed for this org: the user holds nothing there
-     * that we know of, and the guards may decide on that rather than wait
-     * for an answer that is not coming.
+     * GET .../authz/me failed for this org. With no answer held yet the
+     * user holds nothing there that we know of, and the guards may decide
+     * on that rather than wait for an answer that is not coming. An answer
+     * already held is kept: a failed refetch (impersonation sends another
+     * tenant in X-Tenant-ID and gets a 404; a transient 5xx) says nothing
+     * about what the user lost.
      */
     markPermissionsUnavailable: (state, action: PayloadAction<string>) => {
       if (action.payload !== state.currentOrgId) return;
+      if (state.permissionsOrgId === action.payload) return;
       state.permissions = [];
       state.permissionsOrgId = action.payload;
     },

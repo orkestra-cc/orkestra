@@ -146,4 +146,30 @@ describe('tenantSlice selectTenantPermissionsResolved', () => {
   it('is false after logout', () => {
     expect(resolved(reducer(seededState(), resetTenantState()))).toBe(false);
   });
+
+  // Impersonation refetches authz/me with another tenant in X-Tenant-ID and
+  // the backend answers 404; a transient 5xx after a role change looks the
+  // same. Neither says the user lost what they held: a failure ends the
+  // wait, it never replaces an answer already held for that org.
+  it('keeps the last answer when a refetch of the same org fails', () => {
+    const state = reducer(seededState(), markPermissionsUnavailable('org-a'));
+    expect(resolved(state)).toBe(true);
+    expect(state.permissions).toEqual(['*']);
+  });
+
+  it('clears the permissions when a membership refetch moves the org', () => {
+    let state = seededState();
+    expect(state.currentOrgId).toBe('org-a');
+    // org-a is gone from the fresh list: the selection moves to org-b.
+    state = reducer(state, setMemberships([memberships[1]]));
+    expect(state.currentOrgId).toBe('org-b');
+    expect(state.permissions).toEqual([]);
+    expect(resolved(state)).toBe(false);
+  });
+
+  it('keeps the permissions when a membership refetch keeps the org', () => {
+    const state = reducer(seededState(), setMemberships(memberships));
+    expect(state.permissions).toEqual(['*']);
+    expect(resolved(state)).toBe(true);
+  });
 });

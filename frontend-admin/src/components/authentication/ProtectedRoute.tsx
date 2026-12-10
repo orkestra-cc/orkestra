@@ -54,6 +54,8 @@ const ProtectedRoute = ({
       // page opened from its address or reloaded sends to /errors/401 a
       // user whose tenant role grants it. What is already known (the
       // system role name, super_admin's *) may still grant at once.
+      // The wait ends only through useTenantBootstrap, mounted by
+      // MainLayout: a permission-guarded route must sit under MainLayout.
       if (!hasRequiredPermission && !tenantPermissionsResolved) {
         return loadingComponent || <OrkestraLoader />;
       }
