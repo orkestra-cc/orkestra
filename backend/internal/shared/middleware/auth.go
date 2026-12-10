@@ -508,11 +508,12 @@ func (m *AuthMiddleware) sendAccessTokenExpired(w http.ResponseWriter) {
 }
 
 // setUserContext injects user identity and the resolved current-tenant
-// context into the request. Tenant resolution order:
-//  1. claims.ActingTenantID — a JWT stamped for a specific tenant.
-//  2. X-Tenant-ID header when the user is a member of that tenant.
-//  3. claims.TenantFallbackID.
-//  4. empty — only allowed on RequireGlobal() routes.
+// context into the request. Tenant resolution is resolveCurrentTenant's
+// (its doc block has the order); with no tenant resolved only
+// RequireGlobal() routes run. An operator X-Tenant-ID naming a tenant the
+// caller is not a member of resolves nothing and comes here, where it is
+// either the audited impersonation of THAT tenant or a 403 — never the
+// caller's home tenant.
 func (m *AuthMiddleware) setUserContext(w http.ResponseWriter, r *http.Request, claims *models.JWTClaims, next http.Handler) {
 	ctx := r.Context()
 	ctx = context.WithValue(ctx, ctxauth.KeyUserUUID, claims.UserUUID)
@@ -785,8 +786,9 @@ func (m *AuthMiddleware) recordImpersonationAudit(
 //     tenant the user is a member of — this is the operator org switcher.
 //     Operator tokens stamp ActingTenantID = TenantFallbackID merely as a
 //     default, so the header must be free to override it. A header naming a
-//     non-member tenant falls through (admin impersonation is handled by
-//     setUserContext when resolution yields ok=false).
+//     non-member tenant resolves NOTHING (ok=false) and stops here: admin
+//     impersonation of that tenant, or the 403, is setUserContext's job.
+//     It never falls back to the home tenant.
 //  2. claims.ActingTenantID + ActingTenantKind when set by the issuer — a
 //     client-portal token is minted pinned to one tenant; the header cannot
 //     override it, so a Tier-2 session can never hop tenants.
@@ -814,15 +816,23 @@ func resolveCurrentTenant(r *http.Request, claims *models.JWTClaims) (string, []
 	// Operator org switcher: an operator-audience token may act in any tenant
 	// it belongs to by sending X-Tenant-ID, overriding the default
 	// ActingTenantID the issuer stamped. Client-portal tokens are excluded so
-	// their issuer-pinned ActingTenantID stays authoritative (Phase 3). A
-	// header naming a non-member tenant is left to the flow below / the admin
-	// impersonation bypass, preserving existing behaviour.
+	// their issuer-pinned ActingTenantID stays authoritative (Phase 3).
+	//
+	// A header naming a tenant the operator is NOT a member of resolves
+	// nothing, so setUserContext hands it to the admin impersonation bypass
+	// (holders of system.tenants.admin enter THAT tenant, audited) or answers
+	// 403. It must not fall through to the ActingTenantID rule below: every
+	// operator token stamps ActingTenantID = TenantFallbackID, so the
+	// fall-through silently served the caller's HOME tenant under the header
+	// of another one — reads returned home data and writes landed in the
+	// home tenant while the console said it was elsewhere.
 	if requested != "" && claims.Audience == services.AudienceOperator {
 		for _, mbr := range claims.Memberships {
 			if mbr.TenantUUID == requested {
 				return mbr.TenantUUID, mbr.Roles, mbr.TenantKind, true
 			}
 		}
+		return "", nil, "", false
 	}
 
 	// Stamped-in tenant on the JWT itself: client-portal tokens in Phase 3
