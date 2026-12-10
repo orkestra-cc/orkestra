@@ -124,6 +124,7 @@ var goldenCodes = map[string]string{
 	"TenantPrimaryOwnerProtected":            "tenant.primary_owner_protected",
 	"TenantRoleInvalid":                      "tenant.role_invalid",
 	"TenantInviteEmailMismatch":              "tenant.invite_email_mismatch",
+	"TenantOwnerFlagRequiresOwnerRole":       "tenant.owner_flag_requires_owner_role",
 	"MarketingCardCodeCollision":             "marketing.card_code_collision",
 	"MarketingCardInvalidTransition":         "marketing.card_invalid_transition",
 	"RetrievalNotConfigured":                 "retrieval.not_configured",

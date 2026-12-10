@@ -86,3 +86,14 @@ func TestTenantRoleValidator_LookupFailureIsNotAValidationVerdict(t *testing.T) 
 		t.Fatalf("err = %v, want the lookup failure, not ErrTenantRoleInvalid", err)
 	}
 }
+
+// The owner flag is only stamped on an org_owner: an "owner" holding
+// org_member is the contradiction the flag must never show.
+func TestAttachMember_OwnerFlagRequiresOrgOwner(t *testing.T) {
+	t.Parallel()
+	s := newValidatingService()
+	_, err := s.AttachMember(context.Background(), "t-1", "u-1", "org_member", true)
+	if !errors.Is(err, ErrOwnerFlagRequiresOwnerRole) {
+		t.Fatalf("err = %v, want ErrOwnerFlagRequiresOwnerRole", err)
+	}
+}

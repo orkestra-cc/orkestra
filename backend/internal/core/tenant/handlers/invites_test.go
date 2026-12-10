@@ -132,3 +132,21 @@ func TestAcceptInvite_NoUserProviderIs503(t *testing.T) {
 	_, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "tok"}})
 	assertStatus(t, err, 503)
 }
+
+func TestAttachMemberAdmin_OwnerFlagWithoutOrgOwnerIs422(t *testing.T) {
+	t.Parallel()
+	svc := &fakeTenantSvc{
+		getTenantFn: func(context.Context, string) (*iface.Tenant, error) { return &iface.Tenant{UUID: "t-1"}, nil },
+		attachMemberFn: func(context.Context, string, string, string, bool) (*models.TenantMembership, error) {
+			return nil, services.ErrOwnerFlagRequiresOwnerRole
+		},
+	}
+	h := New(svc, nil)
+	in := &attachMemberAdminInput{TenantID: "t-1"}
+	in.Body.UserUUID = "u-1"
+	in.Body.Role = "org_member"
+	in.Body.IsOwner = true
+	_, err := h.attachMemberAdmin(context.Background(), in)
+	assertStatus(t, err, 422)
+	assertErrorCode(t, err, errcode.TenantOwnerFlagRequiresOwnerRole)
+}

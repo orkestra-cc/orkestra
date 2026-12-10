@@ -322,6 +322,12 @@ const TenantRoleInvalid = "tenant.role_invalid"
 // 403.
 const TenantInviteEmailMismatch = "tenant.invite_email_mismatch"
 
+// TenantOwnerFlagRequiresOwnerRole signals that a member attach asked to
+// flag the member as an owner (isOwner) with a role other than org_owner.
+// The flag is only ever carried alongside org_owner, and a role change away
+// from org_owner turns it off. 422.
+const TenantOwnerFlagRequiresOwnerRole = "tenant.owner_flag_requires_owner_role"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

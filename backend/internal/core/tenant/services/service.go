@@ -83,6 +83,15 @@ func (s *Service) checkTenantRole(ctx context.Context, roleName string) error {
 // Handlers map it to 422 tenant.role_invalid.
 var ErrTenantRoleInvalid = errors.New("tenant: not an assignable tenant role")
 
+// ownerRoleName is the tenant role an owner holds; the membership's isOwner
+// flag is only ever set alongside it.
+const ownerRoleName = "org_owner"
+
+// ErrOwnerFlagRequiresOwnerRole is returned by AttachMember when isOwner is
+// set on a role other than org_owner. Handlers map it to 422
+// tenant.owner_flag_requires_owner_role.
+var ErrOwnerFlagRequiresOwnerRole = errors.New("tenant: the owner flag requires the org_owner role")
+
 // ErrInviteEmailMismatch is returned by AcceptInvite when the caller's email
 // is not the address the invite was issued to. Handlers map it to 403
 // tenant.invite_email_mismatch.
@@ -1643,7 +1652,11 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 	if _, err := s.repo.GetMembership(ctx, userUUID, tenantUUID); err != nil {
 		return err
 	}
-	if err := s.repo.UpdateMembershipRoles(ctx, userUUID, tenantUUID, roles); err != nil {
+	// The owner flag follows the role: a member who no longer holds
+	// org_owner is no longer flagged owner. Promoting to org_owner does not
+	// set it — the flag stays an explicit choice (attach modal).
+	clearOwner := len(roles) == 0 || strings.TrimSpace(roles[0]) != ownerRoleName
+	if err := s.repo.UpdateMembershipRoles(ctx, userUUID, tenantUUID, roles, clearOwner); err != nil {
 		return err
 	}
 	if s.unbindMember == nil || s.bindOwner == nil {
@@ -1686,6 +1699,9 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 	}
 	if err := s.checkTenantRole(ctx, roleName); err != nil {
 		return nil, err
+	}
+	if isOwner && roleName != ownerRoleName {
+		return nil, ErrOwnerFlagRequiresOwnerRole
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, tenantUUID)
 	if err != nil {

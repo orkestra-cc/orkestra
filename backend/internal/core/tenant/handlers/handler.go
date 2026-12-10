@@ -673,7 +673,8 @@ func (h *Handler) setMemberRoleAdmin(ctx context.Context, in *setMemberRoleAdmin
 // Either UserUUID or UserEmail must be supplied; UserUUID wins when both are
 // provided. Role is the authz role name to grant (typically org_owner /
 // org_admin / org_member); IsOwner stamps the denormalized owner flag on the
-// membership row but does not change the tenant's primary owner.
+// membership row but does not change the tenant's primary owner. IsOwner is
+// only accepted with role org_owner (422 tenant.owner_flag_requires_owner_role).
 type attachMemberAdminInput struct {
 	TenantID string `path:"tenantId"`
 	Body     struct {
@@ -735,6 +736,9 @@ func (h *Handler) attachMemberAdmin(ctx context.Context, in *attachMemberAdminIn
 		switch {
 		case errors.Is(err, services.ErrTenantRoleInvalid):
 			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrOwnerFlagRequiresOwnerRole):
+			return nil, errcode.UnprocessableEntity(errcode.TenantOwnerFlagRequiresOwnerRole,
+				"Only a member with the org_owner role can be flagged as an owner.")
 		case errors.Is(err, services.ErrAttachInput):
 			return nil, huma.Error400BadRequest("tenant, user, and role are required")
 		case errors.Is(err, services.ErrMembershipExists):
