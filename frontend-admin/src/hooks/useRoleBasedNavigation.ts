@@ -1,8 +1,11 @@
 /**
  * Custom hook for getting role-filtered navigation from backend API
  *
- * Navigation items are pre-filtered on the backend for security.
- * This hook fetches the filtered navigation and provides loading/error states.
+ * Navigation items are pre-filtered on the backend by system role and
+ * tenant kind. The backend does not know the caller's permissions in the
+ * active org, so this hook then drops every item whose page the caller
+ * cannot open: the route guard and the menu read the same
+ * `routePermissions` of the module manifests (modules/routeAccess.ts).
  */
 
 import { useMemo } from 'react';
@@ -10,6 +13,8 @@ import { useGetNavigationQuery } from '../store/api/navigationApi';
 import { useAuth } from './auth/useAuthRTK';
 import { useAppSelector } from '../store/hooks';
 import type { RouteGroup, NavItem, NavRealm } from '../store/api/navigationApi';
+import { moduleCatalog } from 'modules';
+import { filterNavGroups, filterNavRealms } from 'modules/routeAccess';
 
 // Re-export types for convenience
 export type { RouteGroup, NavItem, NavRealm };
@@ -52,7 +57,7 @@ interface UseRoleBasedNavigationResult {
  * ```
  */
 export const useRoleBasedNavigation = (): UseRoleBasedNavigationResult => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, hasAnyPermission } = useAuth();
   // Same rationale as useModuleApi.ts: gate on access token being in
   // Redux, not just isAuthenticated. Prevents a race with /v1/auth/session
   // cookie rotation that trips the backend's family-replay guard.
@@ -84,9 +89,20 @@ export const useRoleBasedNavigation = (): UseRoleBasedNavigationResult => {
       };
     }
 
+    // Until the active org's permissions land, a module item stays hidden
+    // unless what is already known (role name, *) opens its page: it
+    // appears when the page would open, never before.
     return {
-      filteredNavigation: navigationData.groups,
-      realms: navigationData.realms ?? [],
+      filteredNavigation: filterNavGroups(
+        navigationData.groups,
+        hasAnyPermission,
+        moduleCatalog
+      ),
+      realms: filterNavRealms(
+        navigationData.realms ?? [],
+        hasAnyPermission,
+        moduleCatalog
+      ),
       userRole: navigationData.userRole,
       tenantKind: navigationData.tenantKind ?? '',
       isAuthenticated,
@@ -95,7 +111,15 @@ export const useRoleBasedNavigation = (): UseRoleBasedNavigationResult => {
       error,
       refetch
     };
-  }, [isAuthenticated, navigationData, isLoading, isError, error, refetch]);
+  }, [
+    isAuthenticated,
+    hasAnyPermission,
+    navigationData,
+    isLoading,
+    isError,
+    error,
+    refetch
+  ]);
 
   return result;
 };
