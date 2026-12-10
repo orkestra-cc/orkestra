@@ -321,6 +321,11 @@ func (m *Module) RegisterRoutes(ri *module.RouteInfo) {
 		api := humachi.New(r, ri.APIConfig)
 		m.handler.RegisterScopedReadRoutes(api)
 	})
+	// The caller's own effective permissions: no permission gate, see
+	// handlers.RegisterSelfRoutes.
+	ri.Operator.ProtectedRouter.Group(func(r chi.Router) {
+		m.handler.RegisterSelfRoutes(humachi.New(r, ri.APIConfig))
+	})
 	// Per-org role/binding mutations are split per permission so the declared
 	// fine-grained permissions are actually enforced — previously every mutation
 	// only required authz.role.read (held by org_member/org_viewer). Each group

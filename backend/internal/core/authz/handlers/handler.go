@@ -126,7 +126,17 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 		Summary:     "List role bindings in the org",
 		Tags:        []string{"Authorization"},
 	}, h.listBindings)
+}
 
+// RegisterSelfRoutes registers the caller's own effective permissions in
+// the org. It reveals nothing about anyone else, so it needs no permission
+// of its own: only a tenant the auth middleware resolved for the caller (a
+// membership, or the audited operator impersonation), which getEffective
+// checks against the path (assertTenantScope). It sits outside the
+// authz.role.read group so an administrator impersonating a tenant — who
+// holds only platform keys there — can still learn what those are, and the
+// console can show that tenant's menu instead of the home one.
+func (h *Handler) RegisterSelfRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-effective-permissions",
 		Method:      http.MethodGet,
