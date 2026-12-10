@@ -4,8 +4,13 @@ import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from 'test/render';
 import { server } from 'test/server';
 import { setUserFromApiResponse, setAccessToken } from 'store/slices/authSlice';
-import { setCurrentOrg, stopImpersonation } from 'store/slices/tenantSlice';
+import {
+  setCurrentOrg,
+  stopImpersonation,
+  selectTenantPermissionsResolved
+} from 'store/slices/tenantSlice';
 import { baseApi, getTenantScopedTags } from 'store/api/baseApi';
+import type { RootState } from 'store/index';
 import { useTenantBootstrap } from './useTenantBootstrap';
 
 const STORAGE_KEY = 'orkestra.currentOrgId';
@@ -245,5 +250,57 @@ describe('useTenantBootstrap', () => {
     await waitFor(() =>
       expect(store.getState().tenant.permissions).toEqual(['*'])
     );
+  });
+
+  // ProtectedRoute waits for selectTenantPermissionsResolved before it
+  // refuses a page: a request that fails must still end the wait, or every
+  // guarded page would spin forever.
+  const resolved = (store: ReturnType<typeof renderWithProviders>['store']) =>
+    selectTenantPermissionsResolved(store.getState() as unknown as RootState);
+  const signIn = (store: ReturnType<typeof renderWithProviders>['store']) =>
+    act(() => {
+      store.dispatch(setUserFromApiResponse(user));
+      store.dispatch(setAccessToken({ accessToken: 'tok', expiresIn: 900 }));
+    });
+
+  it('resolves the tenant permissions once authz/me answers', async () => {
+    stubTenantEndpoints();
+    const { store } = renderWithProviders(<Probe />, {
+      preloadedState: { auth: loadingAuth }
+    });
+    expect(resolved(store)).toBe(false);
+    signIn(store);
+    await waitFor(() => expect(resolved(store)).toBe(true));
+    expect(store.getState().tenant.permissions).toEqual(['*']);
+  });
+
+  it('resolves the tenant permissions when authz/me fails', async () => {
+    stubTenantEndpoints();
+    server.use(
+      http.get('*/v1/tenants/:id/authz/me', () =>
+        HttpResponse.json({ title: 'boom' }, { status: 500 })
+      )
+    );
+    const { store } = renderWithProviders(<Probe />, {
+      preloadedState: { auth: loadingAuth }
+    });
+    signIn(store);
+    await waitFor(() => expect(resolved(store)).toBe(true));
+    expect(store.getState().tenant.permissions).toEqual([]);
+  });
+
+  it('resolves the tenant permissions when the memberships fail', async () => {
+    stubTenantEndpoints();
+    server.use(
+      http.get('*/v1/tenants', () =>
+        HttpResponse.json({ title: 'boom' }, { status: 500 })
+      )
+    );
+    const { store } = renderWithProviders(<Probe />, {
+      preloadedState: { auth: loadingAuth }
+    });
+    signIn(store);
+    await waitFor(() => expect(resolved(store)).toBe(true));
+    expect(store.getState().tenant.currentOrgId).toBeNull();
   });
 });

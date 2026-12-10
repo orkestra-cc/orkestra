@@ -3,8 +3,13 @@ import reducer, {
   setMemberships,
   setCurrentOrg,
   setEffectivePermissions,
+  markMembershipsUnavailable,
+  markPermissionsUnavailable,
+  resetTenantState,
+  selectTenantPermissionsResolved,
   type Membership
 } from './tenantSlice';
+import type { RootState } from '../index';
 
 const memberships: Membership[] = [
   {
@@ -65,5 +70,80 @@ describe('tenantSlice setCurrentOrg', () => {
     expect(next.currentOrgId).toBe('org-b');
     expect(next.permissions).toEqual([]);
     expect(next.features).toEqual([]);
+  });
+});
+
+// A route guard may refuse a page only once it knows the permissions of the
+// active org: deciding on the empty list of a page still loading sends an
+// org_owner to /errors/401 on every reload.
+describe('tenantSlice selectTenantPermissionsResolved', () => {
+  const resolved = (tenant: ReturnType<typeof reducer>) =>
+    selectTenantPermissionsResolved({ tenant } as unknown as RootState);
+
+  it('is false before the memberships are known', () => {
+    expect(resolved(reducer(undefined, { type: 'init' }))).toBe(false);
+  });
+
+  it('is false while the permissions of the picked org are in flight', () => {
+    const state = reducer(undefined, setMemberships(memberships));
+    expect(state.currentOrgId).toBe('org-a');
+    expect(resolved(state)).toBe(false);
+  });
+
+  it('is true once the permissions of the picked org land', () => {
+    expect(resolved(seededState())).toBe(true);
+  });
+
+  it('is true for a user with no membership at all', () => {
+    expect(resolved(reducer(undefined, setMemberships([])))).toBe(true);
+  });
+
+  it('is false again after switching org, until that org answers', () => {
+    let state = reducer(seededState(), setCurrentOrg('org-b'));
+    expect(resolved(state)).toBe(false);
+    state = reducer(
+      state,
+      setEffectivePermissions({
+        tenantId: 'org-b',
+        permissions: ['crm.contact.read'],
+        systemRole: 'operator'
+      })
+    );
+    expect(resolved(state)).toBe(true);
+  });
+
+  it('stays true when the current org is picked again', () => {
+    expect(resolved(reducer(seededState(), setCurrentOrg('org-a')))).toBe(true);
+  });
+
+  it('ignores permissions that belong to another org', () => {
+    const state = reducer(
+      reducer(undefined, setMemberships(memberships)),
+      setEffectivePermissions({
+        tenantId: 'org-b',
+        permissions: ['crm.contact.read'],
+        systemRole: 'operator'
+      })
+    );
+    expect(resolved(state)).toBe(false);
+  });
+
+  it('is true when the permissions of the picked org cannot be read', () => {
+    const state = reducer(
+      reducer(undefined, setMemberships(memberships)),
+      markPermissionsUnavailable('org-a')
+    );
+    expect(resolved(state)).toBe(true);
+    expect(state.permissions).toEqual([]);
+  });
+
+  it('is true when the memberships cannot be read', () => {
+    expect(resolved(reducer(undefined, markMembershipsUnavailable()))).toBe(
+      true
+    );
+  });
+
+  it('is false after logout', () => {
+    expect(resolved(reducer(seededState(), resetTenantState()))).toBe(false);
   });
 });

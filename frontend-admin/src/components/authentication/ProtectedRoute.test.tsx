@@ -15,6 +15,7 @@ interface AuthState {
   isAuthenticated?: boolean;
   isLoading?: boolean;
   permissions?: string[];
+  tenantPermissionsResolved?: boolean;
   hasPermission?: (p: string) => boolean;
   hasAnyPermission?: (p: string[]) => boolean;
 }
@@ -25,6 +26,7 @@ const setAuth = (state: AuthState) => {
     isAuthenticated: state.isAuthenticated ?? false,
     isLoading: state.isLoading ?? false,
     permissions,
+    tenantPermissionsResolved: state.tenantPermissionsResolved ?? true,
     hasPermission:
       state.hasPermission ??
       ((p: string) => permissions.includes('*') || permissions.includes(p)),
@@ -151,18 +153,102 @@ describe('ProtectedRoute', () => {
     expect(screen.getByText('SECRET')).toBeInTheDocument();
   });
 
-  // Race condition: useAuth returns isAuthenticated=true the moment the
-  // session call resolves, but tenant permissions can land a tick later.
-  // ProtectedRoute must show a loader instead of rendering "denied" prematurely.
-  it('shows a loader when authenticated but permissions array has not arrived yet', () => {
-    setAuth({ isAuthenticated: true, isLoading: false, permissions: [] });
+  // Race condition (D2): on a reload the session answers first and the
+  // permissions of the active org land a round trip later. useAuth already
+  // holds the system role name then, so the list is never empty: the gate
+  // must ask whether the tenant permissions are known, not whether the list
+  // is empty, or an org_owner lands on /errors/401 on every reload.
+  it('waits instead of refusing while the tenant permissions are loading', () => {
+    setAuth({
+      isAuthenticated: true,
+      permissions: ['operator'],
+      tenantPermissionsResolved: false
+    });
     renderProtected(
-      <ProtectedRoute requiredPermissions={['billing.read']}>
+      <ProtectedRoute requiredPermissions={['crm.contact.read']}>
         SECRET
       </ProtectedRoute>
     );
     expect(screen.queryByText('SECRET')).toBeNull();
     expect(screen.queryByText('UNAUTHORIZED_PAGE')).toBeNull();
+  });
+
+  it('opens the page once the tenant permissions land with the key', () => {
+    setAuth({
+      isAuthenticated: true,
+      permissions: ['operator'],
+      tenantPermissionsResolved: false
+    });
+    // A fresh element each render: React skips re-rendering an identical one.
+    const ui = () => (
+      <ProtectedRoute requiredPermissions={[['crm.contact.read']]}>
+        SECRET
+      </ProtectedRoute>
+    );
+    const { rerender } = renderProtected(ui());
+    expect(screen.queryByText('SECRET')).toBeNull();
+
+    setAuth({
+      isAuthenticated: true,
+      permissions: ['crm.contact.read', 'operator'],
+      tenantPermissionsResolved: true
+    });
+    rerender(
+      <MemoryRouter initialEntries={['/secret']}>
+        <Routes>
+          <Route path="/secret" element={ui()} />
+          <Route path="/errors/401" element={<div>UNAUTHORIZED_PAGE</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByText('SECRET')).toBeInTheDocument();
+    expect(screen.queryByText('UNAUTHORIZED_PAGE')).toBeNull();
+  });
+
+  it('refuses once the tenant permissions are known and lack the key', () => {
+    setAuth({
+      isAuthenticated: true,
+      permissions: ['operator'],
+      tenantPermissionsResolved: true
+    });
+    renderProtected(
+      <ProtectedRoute requiredPermissions={['crm.contact.read']}>
+        SECRET
+      </ProtectedRoute>
+    );
+    expect(screen.getByText('UNAUTHORIZED_PAGE')).toBeInTheDocument();
+  });
+
+  it('does not wait when what is already known grants the page', () => {
+    // A platform role name or the * wildcard needs no tenant answer: no
+    // spinner for an administrator on a route that lists the role.
+    setAuth({
+      isAuthenticated: true,
+      permissions: ['administrator'],
+      tenantPermissionsResolved: false
+    });
+    renderProtected(
+      <ProtectedRoute
+        requiredPermissions={[['forms.event.admin', 'administrator']]}
+      >
+        SECRET
+      </ProtectedRoute>
+    );
+    expect(screen.getByText('SECRET')).toBeInTheDocument();
+  });
+
+  it('refuses a user with no permission at all once that is known', () => {
+    setAuth({
+      isAuthenticated: true,
+      permissions: [],
+      tenantPermissionsResolved: true
+    });
+    renderProtected(
+      <ProtectedRoute requiredPermissions={['billing.read']}>
+        SECRET
+      </ProtectedRoute>
+    );
+    expect(screen.getByText('UNAUTHORIZED_PAGE')).toBeInTheDocument();
   });
 
   it('passes children straight through when requireAuth=false', () => {

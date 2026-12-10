@@ -21,7 +21,8 @@ const ProtectedRoute = ({
     isLoading,
     hasPermission,
     hasAnyPermission,
-    permissions
+    permissions,
+    tenantPermissionsResolved
   } = useAuth();
 
   // Debug logging removed to reduce console noise
@@ -41,21 +42,21 @@ const ProtectedRoute = ({
 
     // Check permissions if required
     if (requiredPermissions.length > 0) {
-      // Wait for permissions to be loaded before making access decisions
-      // If user is authenticated but permissions array is empty, show loading
-      const permissionsAreLoading =
-        isAuthenticated && permissions.length === 0 && !isLoading;
-
-      if (permissionsAreLoading) {
-        console.log('⏳ Waiting for permissions to load...');
-        return loadingComponent || <OrkestraLoader />;
-      }
-
       const hasRequiredPermission = Array.isArray(requiredPermissions[0])
         ? hasAnyPermission(requiredPermissions.flat()) // If nested array, flatten and check any
         : (requiredPermissions as string[]).every(permission =>
             hasPermission(permission)
           ); // All permissions required
+
+      // The permissions of the active org land a round trip after the
+      // session (useTenantBootstrap → GET .../authz/me). Until they do, a
+      // missing key means "not loaded yet": wait rather than refuse, or a
+      // page opened from its address or reloaded sends to /errors/401 a
+      // user whose tenant role grants it. What is already known (the
+      // system role name, super_admin's *) may still grant at once.
+      if (!hasRequiredPermission && !tenantPermissionsResolved) {
+        return loadingComponent || <OrkestraLoader />;
+      }
 
       if (!hasRequiredPermission) {
         // Redirect to 401 (Unauthorized) page with context information

@@ -33,6 +33,18 @@ interface TenantState {
   /** Features enabled on the current org's plan. */
   features: string[];
   systemRole: string;
+  /**
+   * True once GET /v1/tenants has answered (or failed), so currentOrgId is
+   * the org the user acts in — or null because there is none.
+   */
+  membershipsLoaded: boolean;
+  /**
+   * The org whose permissions `permissions` holds — set when its
+   * GET .../authz/me answers or fails, cleared on a real org switch. With
+   * membershipsLoaded it says whether a route guard can refuse a page yet
+   * (selectTenantPermissionsResolved).
+   */
+  permissionsOrgId: string | null;
   loading: boolean;
   error: string | null;
   /**
@@ -84,6 +96,8 @@ const initialState: TenantState = {
   permissions: [],
   features: [],
   systemRole: '',
+  membershipsLoaded: false,
+  permissionsOrgId: null,
   loading: false,
   error: null,
   ...rehydrateImpersonation()
@@ -95,6 +109,7 @@ const tenantSlice = createSlice({
   reducers: {
     setMemberships: (state, action: PayloadAction<Membership[]>) => {
       state.memberships = action.payload;
+      state.membershipsLoaded = true;
       // Pick a sensible default: stored selection if still valid, else first
       // owned org, else first membership. We re-read localStorage here (not
       // at slice init) so a stale id from a previous backend DB can't leak
@@ -133,6 +148,7 @@ const tenantSlice = createSlice({
       if (changed) {
         state.permissions = [];
         state.features = [];
+        state.permissionsOrgId = null;
       }
     },
 
@@ -143,10 +159,27 @@ const tenantSlice = createSlice({
       if (action.payload.tenantId !== state.currentOrgId) return;
       state.permissions = action.payload.permissions;
       state.systemRole = action.payload.systemRole;
+      state.permissionsOrgId = action.payload.tenantId;
       // Features come from the membership's plan — the memberships list
       // carries the plan name but not the feature set; we get features
       // from the org detail endpoint when needed. For now, leave it empty
       // and rely on RequireEntitlement at the backend.
+    },
+
+    /**
+     * GET .../authz/me failed for this org: the user holds nothing there
+     * that we know of, and the guards may decide on that rather than wait
+     * for an answer that is not coming.
+     */
+    markPermissionsUnavailable: (state, action: PayloadAction<string>) => {
+      if (action.payload !== state.currentOrgId) return;
+      state.permissions = [];
+      state.permissionsOrgId = action.payload;
+    },
+
+    /** GET /v1/tenants failed: decide with what is known (no org). */
+    markMembershipsUnavailable: state => {
+      state.membershipsLoaded = true;
     },
 
     setFeatures: (state, action: PayloadAction<string[]>) => {
@@ -223,6 +256,8 @@ export const {
   setMemberships,
   setCurrentOrg,
   setEffectivePermissions,
+  markPermissionsUnavailable,
+  markMembershipsUnavailable,
   setFeatures,
   setLoading,
   setError,
@@ -247,6 +282,17 @@ export const selectCurrentMembership = (
 export const selectPermissions = (state: RootState) => state.tenant.permissions;
 export const selectFeatures = (state: RootState) => state.tenant.features;
 export const selectSystemRole = (state: RootState) => state.tenant.systemRole;
+/**
+ * True once the permissions of the org the user acts in are known: the
+ * memberships have answered, and either there is no org or its
+ * GET .../authz/me has answered (or failed). Until then a missing key means
+ * "not loaded yet", not "not granted".
+ */
+export const selectTenantPermissionsResolved = (state: RootState): boolean => {
+  const t = state.tenant;
+  if (!t.membershipsLoaded) return false;
+  return t.currentOrgId === null || t.permissionsOrgId === t.currentOrgId;
+};
 export const selectImpersonation = createSelector(
   (state: RootState) => state.tenant.impersonatedTenantId,
   (state: RootState) => state.tenant.impersonatedTenantName,
