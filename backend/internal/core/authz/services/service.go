@@ -228,6 +228,10 @@ type repoBackend interface {
 //     how a platform manager holds user.update on the platform user
 //     routes without being an administrator. Inside an org the system
 //     role conveys nothing: membership is bindings only.
+//     2c. A System key declared PlatformRoleGrant is conveyed the same way,
+//     at EVERY scope, when the seeded row of the user's system role
+//     carries it (a manager holds a marked key this way). Unmarked System
+//     keys stay with rule 2.
 //  3. Otherwise, the user's permissions in the given org are the union of
 //     all permissions from non-expired role bindings for (userUUID, orgID),
 //     plus any bindings on the user with orgID="" (global grants).
@@ -286,6 +290,7 @@ type Service struct {
 
 	mu                  sync.RWMutex
 	systemPermissionSet map[string]struct{}    // keys declared with System=true
+	platformRoleGrants  map[string]struct{}    // System keys also declared PlatformRoleGrant (rule 2c)
 	allPermissionSet    map[string]struct{}    // every registered permission
 	cachedPermSpecs     []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
 }
@@ -369,6 +374,7 @@ func New(cfg Config) *Service {
 		production:          cfg.Production,
 		enforcedActions:     enforced,
 		systemPermissionSet: make(map[string]struct{}),
+		platformRoleGrants:  make(map[string]struct{}),
 		allPermissionSet:    make(map[string]struct{}),
 	}
 	// Wired through setRedis rather than the struct literal so the
@@ -744,6 +750,19 @@ func (s *Service) systemPermissionSnapshot() map[string]struct{} {
 	return out
 }
 
+// platformRoleGrantSnapshot copies the System keys declared
+// PlatformRoleGrant (rule 2c) under one read lock, for the same reason as
+// systemPermissionSnapshot.
+func (s *Service) platformRoleGrantSnapshot() map[string]struct{} {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]struct{}, len(s.platformRoleGrants))
+	for k := range s.platformRoleGrants {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
 func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantID string) ([]string, error) {
 	if userUUID == "" {
 		return nil, errors.New("authz: userUUID required")
@@ -836,7 +855,27 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// global scope was System:true, and those are exactly the ones this
 	// rule leaves alone. An inactive or missing seeded row conveys nothing
 	// (fail closed, like an inactive bound role).
-	if tenantID == "" && systemRole != "" && systemRole != "super_admin" {
+	//
+	// Rule 2c: a System key that its module declared PlatformRoleGrant is
+	// the exception to the skip above. The seeded row of the user's system
+	// role conveys it when the row carries it, at EVERY scope, like rule
+	// 2's shortcuts: it is a platform grant, not a membership, and the
+	// console reads it from the tenant-scoped /authz/me. The seeded matrix
+	// decides who gets it (manager: every key but .delete/.admin; operator
+	// .read/.self; guest .read; a production developer .read/.view/.self),
+	// so a key marked by its module reaches no role the matrix leaves out.
+	// A module marks, for example, the keys a platform manager needs to run
+	// one of its platform surfaces, and leaves the .delete one unmarked.
+	// Tenant bindings stay filtered below, so no
+	// org role and no custom role ever conveys a marked key.
+	// Inside a tenant the row is read only when rule 2c can add something:
+	// administrator and developer already hold every marked key through
+	// rule 2 (a production developer's row carries only the read-suffixed
+	// ones, which the shortcut gives too), so they skip the extra read.
+	grants := s.platformRoleGrantSnapshot()
+	readRow := tenantID == "" ||
+		(len(grants) > 0 && systemRole != "administrator" && systemRole != "developer")
+	if systemRole != "" && systemRole != "super_admin" && readRow {
 		if role, err := s.repo.GetRoleByName(ctx, "", systemRole); err == nil && role != nil && role.IsActive && role.IsSystem {
 			systemKeys := s.systemPermissionSnapshot()
 			for _, p := range role.Permissions {
@@ -844,9 +883,14 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 					continue
 				}
 				if _, isSystem := systemKeys[p]; isSystem {
+					if _, granted := grants[p]; granted {
+						perms[p] = struct{}{} // rule 2c, every scope
+					}
 					continue
 				}
-				perms[p] = struct{}{}
+				if tenantID == "" {
+					perms[p] = struct{}{} // rule 2b, global scope only
+				}
 			}
 		}
 	}
@@ -943,6 +987,12 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 		s.allPermissionSet[spec.Key] = struct{}{}
 		if spec.System {
 			s.systemPermissionSet[spec.Key] = struct{}{}
+			if spec.PlatformRoleGrant {
+				if s.platformRoleGrants == nil {
+					s.platformRoleGrants = make(map[string]struct{})
+				}
+				s.platformRoleGrants[spec.Key] = struct{}{}
+			}
 		}
 	}
 	// Remember the full specs so ensureSeeded can re-upsert the catalog
