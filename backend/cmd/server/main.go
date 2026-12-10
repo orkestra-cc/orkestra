@@ -343,10 +343,14 @@ func main() {
 	authMW.SetTenantProvider(module.MustGetTyped[iface.TenantProvider](svcRegistry, module.ServiceTenantProvider))
 	authMW.SetAccessProvider(module.MustGetTyped[iface.AccessProvider](svcRegistry, module.ServiceAccessProvider))
 	authMW.SetAuthzProvider(module.MustGetTyped[iface.AuthzProvider](svcRegistry, module.ServiceAuthzProvider))
-	// ADR-0006: the compliance audit-sink probe was removed with the
-	// addon. The SetAuditSink seam survives on the middleware and core
-	// services, nil by default (usage is nil-guarded) — a fork that adds
-	// an audit/compliance module re-wires it the same way compliance did.
+	// The impersonation audit rows (admin.tenant.impersonate.*) need the
+	// compliance sink. compliance is a core module again (ADR-0009) and
+	// registers it during InitAll; nothing handed it to the middleware
+	// after ADR-0006 removed the old addon's probe, so impersonation went
+	// unaudited.
+	if err := wireAuthMiddlewareAudit(authMW, svcRegistry); err != nil {
+		log.Fatalf("Failed to wire auth middleware audit: %v", err)
+	}
 	if rev, ok := module.GetTyped[services.SessionRevocationService](svcRegistry, module.ServiceSessionRevocation); ok {
 		authMW.SetSessionRevocation(rev)
 	}

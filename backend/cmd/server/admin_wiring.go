@@ -51,3 +51,18 @@ func wireModuleAdminAudit(h *module.ModuleAdminHandler, svcs *module.ServiceRegi
 	h.SetActorResolver(adminActorResolver)
 	return nil
 }
+
+// wireAuthMiddlewareAudit hands the compliance audit sink to the auth
+// middleware, which emits one admin.tenant.impersonate.{business,personal}
+// row per (operator, tenant) and minute when a system.tenants.admin holder
+// acts in a tenant they are not a member of. Strict like
+// wireModuleAdminAudit: compliance is a core module, and an impersonation
+// that leaves no trace is a misconfiguration, not a degraded mode.
+func wireAuthMiddlewareAudit(mw interface{ SetAuditSink(iface.AuditSink) }, svcs *module.ServiceRegistry) error {
+	sink, ok := module.GetTyped[iface.AuditSink](svcs, module.ServiceAuditSink)
+	if !ok || sink == nil {
+		return errors.New("auth middleware audit: compliance audit sink is not registered")
+	}
+	mw.SetAuditSink(sink)
+	return nil
+}

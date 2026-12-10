@@ -49,3 +49,27 @@ func TestAdminActorResolver_ReadsContextWithoutEmail(t *testing.T) {
 		t.Fatalf("actor = %+v", a)
 	}
 }
+
+type recordingSinkSetter struct{ got iface.AuditSink }
+
+func (r *recordingSinkSetter) SetAuditSink(s iface.AuditSink) { r.got = s }
+
+// TestWireAuthMiddlewareAudit_HandsTheSinkOver: the auth middleware writes
+// the admin.tenant.impersonate.* rows only once it holds the compliance
+// sink. Nothing passed it over after compliance became a core module, so
+// every impersonation went unaudited.
+func TestWireAuthMiddlewareAudit_HandsTheSinkOver(t *testing.T) {
+	mw := &recordingSinkSetter{}
+	if err := wireAuthMiddlewareAudit(mw, module.NewServiceRegistry()); err == nil {
+		t.Fatal("wiring without a registered audit sink must fail — impersonation must never run unaudited")
+	}
+	svcs := module.NewServiceRegistry()
+	sink := iface.AuditSink(noopSink{})
+	svcs.Register(module.ServiceAuditSink, sink)
+	if err := wireAuthMiddlewareAudit(mw, svcs); err != nil {
+		t.Fatalf("wiring with the sink: %v", err)
+	}
+	if mw.got != sink {
+		t.Fatalf("middleware sink = %v, want the registered compliance sink", mw.got)
+	}
+}
