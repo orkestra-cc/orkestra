@@ -66,8 +66,11 @@ describe('MembersTab — role menu', () => {
 
     renderWithProviders(<MembersTab org={org} />);
 
-    // The tenant's primary owner stays read-only.
+    // The tenant's primary owner stays read-only: the role is shown as
+    // plain text, with no menu toggle around it.
     const primary = await rowOf('primary@acme.test');
+    const primaryRole = within(primary).getByText('org_owner');
+    expect(primaryRole.closest('button')).toBeNull();
     expect(
       within(primary).queryByRole('button', { name: 'org_owner' })
     ).not.toBeInTheDocument();
@@ -84,5 +87,65 @@ describe('MembersTab — role menu', () => {
     await waitFor(() => expect(patched).toHaveLength(1));
     expect(patched[0].url).toMatch(/\/members\/u-flagged\/role$/);
     expect(patched[0].body).toEqual({ role: 'org_admin' });
+  });
+});
+
+// The per-row actions menu is the last button of the row (an icon-only
+// toggle).
+const openActions = async (row: HTMLElement) => {
+  const buttons = within(row).getAllByRole('button');
+  await userEvent.click(buttons[buttons.length - 1]);
+};
+
+describe('MembersTab — remove action', () => {
+  it('offers "Remove" on every row except the primary owner, owner-flagged rows included', async () => {
+    const removed: string[] = [];
+    server.use(
+      http.get('*/v1/admin/tenants/tenant-1/members', () =>
+        HttpResponse.json({
+          members: [
+            member({
+              userUUID: 'u-primary',
+              email: 'primary@acme.test',
+              roles: ['org_owner'],
+              isOwner: true
+            }),
+            member({
+              userUUID: 'u-flagged',
+              email: 'flagged@acme.test',
+              roles: ['org_owner'],
+              isOwner: true
+            })
+          ]
+        })
+      ),
+      http.delete(
+        '*/v1/admin/tenants/tenant-1/members/:userUUID',
+        ({ params }) => {
+          removed.push(String(params.userUUID));
+          return new HttpResponse(null, { status: 204 });
+        }
+      )
+    );
+
+    renderWithProviders(<MembersTab org={org} />);
+
+    const primary = await rowOf('primary@acme.test');
+    await openActions(primary);
+    // The menu opened (its other entries are there) but has no Remove.
+    expect(
+      await within(primary).findByText('Reset MFA', { exact: false })
+    ).toBeInTheDocument();
+    expect(
+      within(primary).queryByText('Remove from tenant')
+    ).not.toBeInTheDocument();
+
+    const flagged = await rowOf('flagged@acme.test');
+    await openActions(flagged);
+    await userEvent.click(
+      await within(flagged).findByText('Remove from tenant')
+    );
+
+    await waitFor(() => expect(removed).toEqual(['u-flagged']));
   });
 });

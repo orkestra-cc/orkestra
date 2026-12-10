@@ -185,7 +185,11 @@
       "last_admin_forbidden": "Refusing to remove the last active administrator."
     },
     "tenant": {
-      "slug_already_in_use": "An organization with this slug already exists."
+      "slug_already_in_use": "An organization with this slug already exists.",
+      "primary_owner_protected": "Only a platform administrator can remove the tenant's primary owner or revoke their org_owner role.",
+      "role_invalid": "The role must be one tenant role (org_owner, org_admin, org_member, org_viewer, org_billing).",
+      "invite_email_mismatch": "This invite was issued to another email address.",
+      "owner_flag_requires_owner_role": "Only a member with the org_owner role can be marked as owner."
     },
     "auth": {
       "jwt_not_configured": "Sign-in is unavailable: the server cannot read its signing keys. Contact an administrator.",
@@ -1086,7 +1090,7 @@
       "helpEmailOperator": "Resolved against the operator user collection (matches this tenant's tier).",
       "labelRole": "Role",
       "labelIsOwner": "Mark as tenant owner",
-      "helpIsOwner": "Stamps the denormalized owner flag on the membership row. Does not change the tenant's primary owner record.",
+      "helpIsOwner": "Marks the member as an owner of this tenant (badge, preferred tenant at login, budget notices). Available only with the org_owner role; it is turned off if the role changes. Does not change the tenant's primary owner.",
       "cancel": "Cancel",
       "attach": "Attach",
       "attaching": "Attaching…",
