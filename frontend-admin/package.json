@@ -71,7 +71,7 @@
     "react-player": "^3.3.1",
     "react-range": "^1.10.0",
     "react-redux": "^9.2.0",
-    "react-router": "^8.3.0",
+    "react-router": "^8.5.1",
     "react-select": "^5.10.2",
     "react-simple-star-rating": "^5.1.7",
     "react-simple-typewriter": "^5.0.1",
