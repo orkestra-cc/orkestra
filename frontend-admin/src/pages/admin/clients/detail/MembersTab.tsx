@@ -184,7 +184,11 @@ const MembersTab: React.FC<Props> = ({ org }) => {
               </td>
               <td className="font-monospace fs-11">{m.userUUID}</td>
               <td className="text-900">
-                {m.isOwner ? (
+                {/* Only the tenant's primary owner is read-only. isOwner is
+                    a flag the attach modal lets an operator stamp on any
+                    member, and gating on it left those rows with no way
+                    to change role. */}
+                {m.userUUID === org.ownerUserUUID ? (
                   m.roles.join(', ') || '—'
                 ) : (
                   <Dropdown>
