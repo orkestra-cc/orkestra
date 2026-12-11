@@ -26761,7 +26761,7 @@
     },
     "/v1/tenants/{tenantId}/members": {
       "get": {
-        "description": "Requires tenant.member.read (org_owner and org_admin). Each row carries the member's e-mail.",
+        "description": "Requires tenant.member.read (org_owner, org_admin) or system.tenants.admin. Each row carries the member's e-mail.",
         "operationId": "list-members",
         "parameters": [
           {

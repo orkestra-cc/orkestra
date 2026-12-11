@@ -89,28 +89,18 @@ func guardsFor(t *testing.T, path string) ([]string, *httptest.ResponseRecorder)
 	return got, rec
 }
 
-// TestRoutes_MemberListNeedsMemberRead pins the member-list rule: the tenant member
-// list, with every member's e-mail, is read only by who manages the tenant.
-// It used to sit behind tenant.read, which every tenant role holds; it now
-// needs tenant.member.read, which the seeded org_member and org_viewer rows
-// no longer carry.
-func TestRoutes_MemberListNeedsMemberRead(t *testing.T) {
-	got, rec := guardsFor(t, "/v1/tenants/t-1/members")
-	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"tenant not found"`) {
-		t.Fatalf("members: status %d body %q, want the handler's own 404 (assertTenantScope)", rec.Code, rec.Body.String())
-	}
-	if !slices.Equal(got, []string{"perm:tenant.member.read"}) {
-		t.Fatalf("members crossed gates %v, want [perm:tenant.member.read]", got)
-	}
-}
-
-// The tenant itself and its divisions stay behind tenant.read.
+// The tenant itself, its divisions and the member list sit behind
+// tenant.read: a membership in the resolved tenant. The member list then
+// requires, in its handler, tenant.member.read or system.tenants.admin
+// (handlers/member_list_test.go): a platform tenant administrator who is
+// a member with any role keeps reading it, which a route gate on
+// tenant.member.read alone would refuse.
 func TestRoutes_TenantReadsKeepTenantRead(t *testing.T) {
-	for _, path := range []string{"/v1/tenants/t-1", "/v1/tenants/t-1/divisions"} {
+	for _, path := range []string{"/v1/tenants/t-1", "/v1/tenants/t-1/divisions", "/v1/tenants/t-1/members"} {
 		t.Run(path, func(t *testing.T) {
 			got, rec := guardsFor(t, path)
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("status %d body %q, want the handler's own 404", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"tenant not found"`) {
+				t.Fatalf("status %d body %q, want the handler's own 404 (assertTenantScope)", rec.Code, rec.Body.String())
 			}
 			if !slices.Equal(got, []string{"perm:tenant.read"}) {
 				t.Fatalf("gates %v, want [perm:tenant.read]", got)

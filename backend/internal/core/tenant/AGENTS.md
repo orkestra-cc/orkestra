@@ -211,15 +211,10 @@ Three route groups, each with a different gate:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/v1/tenants/{tenantId}` | Get tenant by id |
+| GET | `/v1/tenants/{tenantId}/members` | List members, each row with the member's e-mail — the handler also requires `tenant.member.read` or `system.tenants.admin` (403 otherwise) |
 | GET | `/v1/tenants/{tenantId}/divisions` | List direct children (depth=1) |
 
-### Per-tenant — member list (`RequirePermission("tenant.member.read")`)
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/v1/tenants/{tenantId}/members` | List members, each row with the member's e-mail |
-
-The member list is read only by who manages the tenant: `org_owner` and `org_admin` hold `tenant.member.read`; the seeded `org_member` and `org_viewer` rows leave it out of their `.read` suffix rule (authz `tenantMemberDirectoryKey`), and a platform `guest` never holds it inside a tenant. It used to sit behind `tenant.read`, which every tenant role holds. A member still reads their own memberships through `GET /v1/tenants`; platform tenant administrators read members through `GET /v1/admin/tenants/{tenantId}/members`. The seeded rows are rewritten at every boot, so an existing database loses the key at the next restart (a verdict cached just before it lasts up to the 60 s cache TTL). Regression test: `module_routes_test.go`.
+The member list is read only by who manages the tenant. `handlers.listMembersScoped` requires `tenant.member.read` in the resolved tenant — `org_owner` and `org_admin` hold it; the seeded `org_member` and `org_viewer` rows leave it out of their `.read` suffix rule (authz `tenantMemberDirectoryKey`), and a platform `guest` never holds it inside a tenant — or `system.tenants.admin` (a platform tenant administrator who is a member with any role). The route keeps the `tenant.read` gate (a membership): a gate on `tenant.member.read` alone would refuse that administrator. A failed check refuses. A member still reads their own memberships through `GET /v1/tenants`; platform tenant administrators also read members through `GET /v1/admin/tenants/{tenantId}/members`. The seeded rows are rewritten at every boot, so an existing database loses the key at the next restart (a verdict cached just before it lasts up to the 60 s cache TTL). Regression tests: `handlers/member_list_test.go`, `module_routes_test.go`.
 
 ### Per-tenant — mutation (one `RequirePermission` per route + `RequireMFA()`)
 

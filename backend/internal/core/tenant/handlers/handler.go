@@ -225,6 +225,15 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 	}, h.getTenantScoped)
 
 	huma.Register(api, huma.Operation{
+		OperationID: "list-members",
+		Method:      http.MethodGet,
+		Path:        "/v1/tenants/{tenantId}/members",
+		Summary:     "List tenant members",
+		Description: "Requires tenant.member.read (org_owner, org_admin) or system.tenants.admin. Each row carries the member's e-mail.",
+		Tags:        []string{"Tenants"},
+	}, h.listMembersScoped)
+
+	huma.Register(api, huma.Operation{
 		OperationID: "list-divisions",
 		Method:      http.MethodGet,
 		Path:        "/v1/tenants/{tenantId}/divisions",
@@ -232,23 +241,6 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 		Description: "Closure-table lookup of direct children (depth=1). Internal tenants never have divisions and always return an empty list.",
 		Tags:        []string{"Tenants"},
 	}, h.listDivisionsScoped)
-}
-
-// RegisterScopedMemberReadRoutes registers the tenant member list, mounted
-// behind tenant.member.read (no MFA). The list carries every member's
-// e-mail, so only who manages the tenant reads it: org_owner and org_admin
-// hold the key, org_member and org_viewer do not. It used to sit with the
-// reads above, behind tenant.read, which every tenant role holds. A member
-// still reads their own memberships through GET /v1/tenants.
-func (h *Handler) RegisterScopedMemberReadRoutes(api huma.API) {
-	huma.Register(api, huma.Operation{
-		OperationID: "list-members",
-		Method:      http.MethodGet,
-		Path:        "/v1/tenants/{tenantId}/members",
-		Summary:     "List tenant members",
-		Description: "Requires tenant.member.read (org_owner and org_admin). Each row carries the member's e-mail.",
-		Tags:        []string{"Tenants"},
-	}, h.listMembersScoped)
 }
 
 // The per-tenant mutation routes are split per permission (each mounted under
@@ -422,6 +414,22 @@ func (h *Handler) callerIsTenantAdmin(ctx context.Context) bool {
 	return err == nil && allowed
 }
 
+// callerHasTenantPermission checks key for the caller in tenantID through
+// the authz provider, resolved lazily like callerIsTenantAdmin. Fails
+// closed: a missing provider or a lookup error denies.
+func (h *Handler) callerHasTenantPermission(ctx context.Context, tenantID, key string) bool {
+	userUUID, ok := ctxauth.GetUserUUID(ctx)
+	if !ok || userUUID == "" || h.registry == nil {
+		return false
+	}
+	authz, ok := module.GetTyped[iface.AuthzProvider](h.registry, module.ServiceAuthzProvider)
+	if !ok || authz == nil {
+		return false
+	}
+	allowed, err := authz.HasPermission(ctx, userUUID, tenantID, key)
+	return err == nil && allowed
+}
+
 // assertTenantScope fails the request unless the {tenantId} path segment names
 // the same tenant the auth middleware resolved for this request (from a
 // membership-validated X-Tenant-ID / ActingTenantID / TenantFallbackID, or the
@@ -455,9 +463,21 @@ func (h *Handler) getTenantScoped(ctx context.Context, in *tenantIDPath) (*tenan
 	return h.getTenant(ctx, in)
 }
 
+// listMembersScoped serves the member list, which carries every member's
+// e-mail, only to who manages the tenant: tenant.member.read in the
+// resolved tenant (org_owner and org_admin among the seeded roles;
+// org_member, org_viewer and a guest do not hold it) or
+// system.tenants.admin (a platform tenant administrator who is a member
+// with any role). The route is gated by tenant.read, a membership, as
+// before: a gate on tenant.member.read alone would refuse the platform
+// administrator. A member still reads their own memberships through GET
+// /v1/tenants. A failed check refuses.
 func (h *Handler) listMembersScoped(ctx context.Context, in *tenantIDPath) (*membershipListOutput, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	if !h.callerHasTenantPermission(ctx, in.TenantID, "tenant.member.read") && !h.callerIsTenantAdmin(ctx) {
+		return nil, huma.Error403Forbidden("listing the tenant members requires tenant.member.read")
 	}
 	return h.listMembers(ctx, in)
 }

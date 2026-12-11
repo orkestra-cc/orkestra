@@ -61,14 +61,13 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 | Surface | Paths | Gate |
 |---|---|---|
 | Global | `GET`/`POST /v1/tenants`, `POST /v1/tenants/accept-invite` | authenticated |
-| Per-tenant read | `/v1/tenants/{tenantId}`, `…/divisions` | `tenant.read` |
-| Per-tenant member list | `/v1/tenants/{tenantId}/members` | `tenant.member.read` |
+| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read`; the member list also `tenant.member.read` or `system.tenants.admin` |
 | Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | the route's own key (`tenant.update`, `tenant.delete`, `tenant.plan.update`, `tenant.member.remove`, `tenant.member.invite`) **+ MFA step-up** |
 | Platform admin — reads + non-destructive | most of `/v1/admin/tenants` and `/v1/admin/clients` | `system.tenants.admin` |
 | Platform admin — destructive / default | `PUT /v1/admin/tenants/default`, `DELETE /v1/admin/tenants/{tenantId}`, `POST /v1/admin/tenants/{tenantId}/purge` | `system.tenants.admin` **+ MFA step-up** |
 | Tier-2 self-service | `/v1/me/billing-identity`, `/v1/me/italian-billable` | authenticated, client surface |
 
-The member list carries every member's e-mail, so only who manages the tenant reads it: among the seeded tenant roles `org_owner` and `org_admin` hold `tenant.member.read`, `org_member` and `org_viewer` do not. A member still sees their own memberships through `GET /v1/tenants`.
+The member list carries every member's e-mail, so only who manages the tenant reads it: among the seeded tenant roles `org_owner` and `org_admin` hold `tenant.member.read`, `org_member` and `org_viewer` do not (`403`). A platform tenant administrator (`system.tenants.admin`) who is a member reads it with any role. A member still sees their own memberships through `GET /v1/tenants`.
 
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
 
