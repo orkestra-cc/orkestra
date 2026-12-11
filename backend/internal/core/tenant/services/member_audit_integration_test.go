@@ -244,3 +244,45 @@ func TestMemberAudit_AcceptInviteBeyondInviterIsDenied(t *testing.T) {
 		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
 	}
 }
+
+// A plan change that succeeds leaves a row of the action its refusal
+// already uses (tenant.plan.changed), with the plan before and after,
+// whichever route made it.
+func TestMemberAudit_PlanChanged(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	if err := svc.UpdatePlan(ctx, tn.UUID, models.UpdatePlanInput{Plan: "free"}); err != nil {
+		t.Fatalf("UpdatePlan to free: %v", err)
+	}
+	if err := svc.UpdatePlan(ctx, tn.UUID, models.UpdatePlanInput{Plan: "pro"}); err != nil {
+		t.Fatalf("UpdatePlan to pro: %v", err)
+	}
+	var rows []iface.AuditEvent
+	for _, e := range sink.all() {
+		if e.Action == AuditActionTenantPlanChanged {
+			rows = append(rows, e)
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("%s rows = %+v, want one per change", AuditActionTenantPlanChanged, rows)
+	}
+	for i, want := range []map[string]any{
+		{"previousPlan": "", "plan": "free"},
+		{"previousPlan": "free", "plan": "pro"},
+	} {
+		assertMemberAuditHead(t, rows[i], tn.UUID, "", "tenant", tn.UUID)
+		if !reflect.DeepEqual(rows[i].Metadata, want) {
+			t.Fatalf("row %d metadata = %#v, want %#v", i, rows[i].Metadata, want)
+		}
+	}
+}
+
+// A plan change of a tenant that does not exist writes nothing and no row.
+func TestMemberAudit_PlanChangeOfMissingTenantWritesNothing(t *testing.T) {
+	svc, sink, _, ctx := memberAuditFixture(t)
+	if err := svc.UpdatePlan(ctx, "tenant-missing", models.UpdatePlanInput{Plan: "pro"}); err == nil {
+		t.Fatal("UpdatePlan of a missing tenant succeeded")
+	}
+	if got := sink.all(); len(got) != 0 {
+		t.Fatalf("events = %+v, want none", got)
+	}
+}

@@ -80,7 +80,8 @@ const (
 	// row, written by the tenant service when the member route refuses an
 	// internal tenant's archive or plan change to a caller who is neither
 	// its primary owner nor a platform tenant administrator (metadata.code
-	// tenant.primary_owner_required).
+	// tenant.primary_owner_required). A plan change that succeeds, by any
+	// route, writes tenant.plan.changed with previousPlan and plan.
 	ActionTenantProvisioned = "tenant.lifecycle.provisioned"
 	ActionTenantActivated   = "tenant.lifecycle.activated"
 	ActionTenantSuspended   = "tenant.lifecycle.suspended"

@@ -1433,8 +1433,25 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantUUID string, input mod
 // UpdatePlan updates the tenant's plan label. Plan is informational only —
 // entitlements are driven by the capability projection (see HasCapability /
 // GrantCapability) and are not derived from the plan name.
+//
+// A change that succeeds leaves one tenant.plan.changed row — the action
+// the member route's refusal already records (AuditLifecycleDenied) — with
+// the plan before and after, so every route and in-process caller leaves
+// it. The plan before is read first, best effort, from the same rows the
+// write matches (soft-deleted included): a read that fails leaves the row
+// without previousPlan and never fails the change.
 func (s *Service) UpdatePlan(ctx context.Context, tenantUUID string, input models.UpdatePlanInput) error {
-	return s.repo.UpdateTenant(ctx, tenantUUID, bson.M{"plan": input.Plan})
+	md := map[string]any{"plan": input.Plan}
+	if s.auditSink != nil {
+		if prev, err := s.repo.GetTenantByUUIDIncludingDeleted(ctx, tenantUUID); err == nil && prev != nil {
+			md["previousPlan"] = prev.Plan
+		}
+	}
+	if err := s.repo.UpdateTenant(ctx, tenantUUID, bson.M{"plan": input.Plan}); err != nil {
+		return err
+	}
+	s.emitMemberAudit(ctx, tenantUUID, AuditActionTenantPlanChanged, "", "tenant", tenantUUID, md)
+	return nil
 }
 
 func (s *Service) DeleteTenant(ctx context.Context, tenantUUID string) error {
