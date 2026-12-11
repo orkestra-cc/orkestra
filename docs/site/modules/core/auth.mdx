@@ -280,6 +280,16 @@ counter window or its cumulative failure count reaches
 slow enough to keep every window under the threshold, and it is what is
 left when Redis is unavailable and the counters fail open — a login
 outage is never the answer to a cache outage.
+
+The durable count is charged **before** the password is checked, in one
+atomic step bound to the stored password the request read, and the lock
+decision uses the count that step returned. Requests sent in parallel
+therefore cannot all be checked on the same count: a burst gets at most
+`accountLockoutThreshold` passwords checked between two successful
+sign-ins, and the requests beyond it are answered exactly like a wrong
+password, then the account locks. A right password takes its charge back,
+and a password changed while a request was in flight is never checked
+against the old one.
 `orkestra_auth_attempt_store_failures_total` is the signal that the
 counters are the ones that dropped out. A successful sign-in clears the
 cumulative count, and so does a lockout once it expires, so the count is

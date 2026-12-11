@@ -509,6 +509,46 @@ independent admin-managed pairs:
   re-lock a legitimate user off a stale count on their very first
   attempt after the lock's natural expiry. One shared implementation is
   the guard against that drifting a third time.
+- **The durable count is reserved BEFORE the verify, bound to the hash
+  read.** `reserveVerify` (the third shared helper, called by all three
+  routes between the peeks and `Verify`) counts the attempt with
+  `ReserveFailedLogin` of `iface.LoginAttemptReserver` — one atomic `$inc`
+  that returns the NEW `FailedLoginCount` only while `passwordHash` is
+  still the hash the request read — and `recordVerifyFailure` decides the
+  lock on THAT count, not on `user.FailedLoginCount+1`. Counting after the
+  argon2 verify let every request of a parallel burst read the same count,
+  pass every peek (the counter scopes are peek-then-record too) and be
+  verified: one real verification per request, not `LockoutThreshold`,
+  repeatable at every lock expiry (`TestPasswordLogin_ParallelBurstIsBoundedByTheThreshold`,
+  `TestChangePassword_ParallelBurstIsBoundedByTheThreshold`). Now a burst
+  gets at most `LockoutThreshold` verifications between two successes.
+  The rest are answered **exactly as a wrong password** (dummy verify,
+  both counter scopes charged, 401, audit `attempts_over_threshold`) —
+  never a 429 inside the burst, which an unknown email would not get —
+  and `LockLogin` puts the lock in place, so an account whose
+  threshold-th request never finished cannot stay unverifiable and
+  unlocked. A password replaced or removed (or the user deleted) since
+  the read gets `ErrPasswordChanged`: the attempt is answered as a wrong
+  password (`password_changed_during_sign_in`), is never verified against
+  the gone hash and counts nothing against the new one. A right password
+  takes its reservation back (`ReleaseFailedLogin`), so the serial
+  behaviour is unchanged: a right password answered `email_unverified` or
+  `ErrPasswordReused` never counts as a failure. Every write is bound to
+  the run it belongs to: `LockLogin` and `ReleaseFailedLogin` need
+  `failedLoginCount >= attempt` (a run a success or a clear ended since is
+  left alone), `LockLogin` never extends a live lock, and
+  `durableLockOrClear` heals an expired lock with
+  `ClearExpiredLoginLock`, which matches only the `lockedUntil` the
+  request read — of a burst that all read the same expired lock, one
+  clears it; an unconditional clear let each of them restart the count at
+  zero (`TestPasswordLogin_BurstOnAnExpiredLockIsBoundedByTheThreshold`).
+  A store error on the reservation answers `ErrAuthPolicyUnavailable`
+  (503) after a dummy verify: an attempt that cannot be counted is not
+  verified. A provider without the companion (a fork's) keeps the unbound
+  count-after-verify, with one WARN at wiring (`tier_bundle.go`). The
+  counter scopes (`email`, `ip`) are still peek-then-record: in a burst
+  they lock only after it, and the durable reservation is what bounds the
+  account.
 - **A success resets the EMAIL scope only.** `resetLoginFailures` deletes
   the email key; the address key is deliberately left alone, so one
   correct login cannot launder a credential-stuffing run coming from the

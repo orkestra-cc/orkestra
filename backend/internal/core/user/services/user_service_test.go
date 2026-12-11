@@ -185,6 +185,14 @@ func (r *fakeUserRepo) SetPasswordHashIfUnset(_ context.Context, userUUID, hash 
 func (r *fakeUserRepo) MarkEmailVerified(_ context.Context, _ string) error               { return nil }
 func (r *fakeUserRepo) RecordFailedLogin(_ context.Context, _ string, _ *time.Time) error { return nil }
 func (r *fakeUserRepo) ClearFailedLogins(_ context.Context, _ string) error               { return nil }
+func (r *fakeUserRepo) ReserveFailedLogin(_ context.Context, _, _ string) (int, error)    { return 1, nil }
+func (r *fakeUserRepo) ReleaseFailedLogin(_ context.Context, _, _ string, _ int) error    { return nil }
+func (r *fakeUserRepo) LockLogin(_ context.Context, _, _ string, _ int, _ time.Time) error {
+	return nil
+}
+func (r *fakeUserRepo) ClearExpiredLoginLock(_ context.Context, _ string, _ time.Time) error {
+	return nil
+}
 func (r *fakeUserRepo) GetForPINAuth(_ context.Context, _ string) (*iface.User, error) {
 	return nil, repository.ErrUserNotFound
 }

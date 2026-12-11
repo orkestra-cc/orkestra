@@ -262,6 +262,57 @@ func (f *gateUserFake) ClearFailedLogins(_ context.Context, userUUID string) err
 	return nil
 }
 
+// ReserveFailedLogin, ReleaseFailedLogin, LockLogin and
+// ClearExpiredLoginLock implement iface.LoginAttemptReserver with the
+// repository's conditions, each under the fake's lock (one atomic write).
+func (f *gateUserFake) ReserveFailedLogin(_ context.Context, userUUID, expectedHash string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.byUUID[userUUID]
+	if !ok {
+		return 0, iface.ErrUserNotFound
+	}
+	if u.PasswordHash != expectedHash {
+		return 0, iface.ErrPasswordChanged
+	}
+	u.FailedLoginCount++
+	return u.FailedLoginCount, nil
+}
+
+func (f *gateUserFake) ReleaseFailedLogin(_ context.Context, userUUID, expectedHash string, attempt int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.byUUID[userUUID]; ok && u.PasswordHash == expectedHash && u.FailedLoginCount >= attempt {
+		u.FailedLoginCount--
+	}
+	return nil
+}
+
+func (f *gateUserFake) LockLogin(_ context.Context, userUUID, expectedHash string, attempt int, until time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.byUUID[userUUID]
+	if !ok || u.PasswordHash != expectedHash || u.FailedLoginCount < attempt {
+		return nil
+	}
+	if u.LockedUntil != nil && time.Now().Before(*u.LockedUntil) {
+		return nil
+	}
+	u.LockedUntil = &until
+	return nil
+}
+
+func (f *gateUserFake) ClearExpiredLoginLock(_ context.Context, userUUID string, expired time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clearedFailedLogins = append(f.clearedFailedLogins, userUUID)
+	if u, ok := f.byUUID[userUUID]; ok && u.LockedUntil != nil && u.LockedUntil.Equal(expired) {
+		u.FailedLoginCount = 0
+		u.LockedUntil = nil
+	}
+	return nil
+}
+
 // setExpiredLock puts an account in the state a lockout leaves behind
 // once its window has passed: LockedUntil in the past, FailedLoginCount
 // still at whatever produced the lock. Nothing resets that count on its
