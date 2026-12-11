@@ -1762,6 +1762,11 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 			}
 			return false, err
 		}
+		// A custom role of another tenant conveys nothing here
+		// (ignoreCrossTenantBinding), so it weighs nothing either.
+		if !roleInBindingTenant(role, tenantID) {
+			continue
+		}
 		if !s.tenantRoleCoveredBy(role, perms) {
 			return false, nil
 		}
@@ -2198,6 +2203,11 @@ func (s *Service) assertBindingRevocable(ctx context.Context, tenantID, bindingU
 			return nil
 		}
 		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	// A binding to a custom role of another tenant confers nothing
+	// (ignoreCrossTenantBinding): revocable like one to a deleted role.
+	if !roleInBindingTenant(role, tenantID) {
+		return nil
 	}
 	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
 	if err != nil {
