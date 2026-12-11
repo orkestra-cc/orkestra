@@ -233,6 +233,27 @@ describe('workspace re-check after a token rotation', () => {
     );
   });
 
+  it('re-checks after the rotate-without-replay arm of a codeless 401 too', async () => {
+    const { sent, counters } = arm([member(A, 'Alpha', true)], () =>
+      HttpResponse.json({ detail: 'invalid token' }, { status: 401 })
+    );
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(10 * 60 * 1000)
+    });
+
+    await store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+
+    // The request is never replayed (verdict 401), but the rotation it
+    // caused re-read the memberships: the workspace is re-checked.
+    expect(sent).toEqual([B]);
+    expect(counters.refresh).toBe(1);
+    expect(counters.tenants).toBe(1);
+    expect(store.getState().tenant.currentOrgId).toBe(A);
+  });
+
   it('leaves a chosen impersonation alone across a rotation: same header, no warning', async () => {
     const { sent } = arm([member(A, 'Alpha', true)]);
     const store = await seededStore({
@@ -290,5 +311,100 @@ describe('403 tenant.not_member', () => {
 
     expect(counters.tenants).toBe(1);
     expect(store.getState().tenant.currentOrgId).toBe(B);
+  });
+});
+
+describe('a re-check that could not answer is not remembered', () => {
+  beforeEach(() => {
+    setupStore().dispatch(baseApi.util.resetApiState());
+    __resetWorkspaceCheckForTests();
+    vi.mocked(toast.warn).mockClear();
+    window.localStorage.clear();
+  });
+  afterEach(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  it('retries on the next 403 after a failed GET /v1/tenants, and then falls back', async () => {
+    let tenantsCalls = 0;
+    const sent: Array<string | null> = [];
+    server.use(
+      http.get('*/v1/tenants', () => {
+        tenantsCalls += 1;
+        if (tenantsCalls === 1) {
+          return HttpResponse.json({ detail: 'boom' }, { status: 500 });
+        }
+        return HttpResponse.json({ memberships: [member(A, 'Alpha', true)] });
+      }),
+      http.post('*/refresh-cookie', () =>
+        HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
+      ),
+      http.get('*/v1/crm/:what', ({ request }) => {
+        const tenant = request.headers.get('X-Tenant-ID');
+        sent.push(tenant);
+        return tenant === B ? notMember() : HttpResponse.json({ ok: true });
+      })
+    );
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    // Rotation → the re-check fails (500) → the request goes out with B and
+    // the backend refuses it → the 403 must re-check again, not reuse the
+    // failed answer for the rest of the token's life.
+    await store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+
+    expect(tenantsCalls).toBe(2);
+    expect(store.getState().tenant.currentOrgId).toBe(A);
+    expect(toast.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a request issued while the re-check is in flight, so it never carries the lost tenant', async () => {
+    let releaseTenants: () => void = () => {};
+    const tenantsGate = new Promise<void>(resolve => {
+      releaseTenants = resolve;
+    });
+    let tenantsCalls = 0;
+    const sent: Array<string | null> = [];
+    server.use(
+      http.get('*/v1/tenants', async () => {
+        tenantsCalls += 1;
+        await tenantsGate;
+        return HttpResponse.json({ memberships: [member(A, 'Alpha', true)] });
+      }),
+      http.post('*/refresh-cookie', () =>
+        HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
+      ),
+      http.get('*/v1/crm/:what', ({ request }) => {
+        sent.push(request.headers.get('X-Tenant-ID'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    // Wait until the rotation is done and the re-check is in flight.
+    await vi.waitFor(() => expect(tenantsCalls).toBe(1));
+    expect(store.getState().auth.accessToken).toBe('fresh-token');
+
+    // Issued now: the token is fresh (no rotation of its own), the store
+    // still says B.
+    const second = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/tags')
+    );
+    releaseTenants();
+    await Promise.all([first, second]);
+
+    expect(sent).not.toContain(B);
+    expect(sent).toEqual([A]);
+    expect(store.getState().tenant.currentOrgId).toBe(A);
   });
 });

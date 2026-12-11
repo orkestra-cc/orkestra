@@ -439,24 +439,39 @@ const baseQuery = fetchBaseQuery({
 // rotation shares one GET /v1/tenants, and a 403 under a token already
 // checked cannot start another one — a list that still names the tenant
 // (the token and the database disagree until the next rotation) can never
-// loop. Resolves to the tenant id that was lost, or null.
-let workspaceCheck: { token: string; result: Promise<string | null> } | null =
-  null;
+// loop. Only an ANSWER is remembered: a check that could not run (the GET
+// failed, the memberships were not loaded yet) is forgotten as soon as it
+// settles, so the next 403 tries again instead of the whole token's life
+// running on "unknown". Resolves to the tenant id that was lost, or null.
+let workspaceCheck: {
+  token: string;
+  result: Promise<string | null>;
+  settled: boolean;
+} | null = null;
 
 export const __resetWorkspaceCheckForTests = (): void => {
   workspaceCheck = null;
 };
 
+// undefined = no answer (nothing to remember); null = still a member;
+// a string = the tenant id that was lost.
 async function revalidateWorkspace(
   api: Parameters<BaseQueryFn>[1]
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const tenant = (api.getState() as RootState).tenant;
   const before = tenant?.currentOrgId;
-  if (!tenant?.membershipsLoaded || !before) return null;
+  if (!tenant?.membershipsLoaded) return undefined;
+  if (!before) return null;
   // /v1/tenants is tenant-agnostic: no X-Tenant-ID, by baseQuery directly.
-  const res = await baseQuery({ url: '/v1/tenants', method: 'GET' }, api, {});
+  // Its own signal: the check is shared by every request of the burst, so
+  // the one that happened to start it must not be able to abort it.
+  const res = await baseQuery(
+    { url: '/v1/tenants', method: 'GET' },
+    { ...api, signal: new AbortController().signal },
+    {}
+  );
   // No answer says nothing about the membership: keep what we have.
-  if (res.error) return null;
+  if (res.error) return undefined;
   const list =
     (res.data as { memberships?: Membership[] | null } | undefined)
       ?.memberships ?? [];
@@ -489,9 +504,37 @@ function revalidateWorkspaceOnce(
 ): Promise<string | null> {
   if (!token) return Promise.resolve(null);
   if (workspaceCheck?.token === token) return workspaceCheck.result;
-  const result = revalidateWorkspace(api).catch(() => null);
-  workspaceCheck = { token, result };
-  return result;
+  const entry = {
+    token,
+    settled: false,
+    result: Promise.resolve<string | null>(null)
+  };
+  entry.result = revalidateWorkspace(api)
+    .catch(() => undefined)
+    .then(answer => {
+      entry.settled = true;
+      if (answer === undefined) {
+        if (workspaceCheck === entry) workspaceCheck = null;
+        return null;
+      }
+      return answer;
+    });
+  workspaceCheck = entry;
+  return entry.result;
+}
+
+// A re-check in flight for the token this request will carry: wait for it
+// before stamping X-Tenant-ID, so a request issued between a rotation and
+// its re-check does not go out with the tenant the re-check is about to
+// find gone.
+async function awaitPendingWorkspaceCheck(
+  api: Parameters<BaseQueryFn>[1]
+): Promise<void> {
+  const token = (api.getState() as RootState).auth?.accessToken;
+  const pending = workspaceCheck;
+  if (pending && !pending.settled && pending.token === token) {
+    await pending.result;
+  }
 }
 
 // The X-Tenant-ID a request was stamped with names a tenant that is no
@@ -543,6 +586,7 @@ const baseQueryWithRetry: BaseQueryFn<
   // takes precedence over the user's own currentOrgId and adds the
   // X-Impersonate-Tenant-ID opt-in — the backend impersonates only with it,
   // only for admin callers, and 403s (tenant.not_member) everything else.
+  await awaitPendingWorkspaceCheck(api);
   const state = api.getState() as RootState;
   const effectiveTenantId =
     state.tenant?.impersonatedTenantId ?? state.tenant?.currentOrgId;
@@ -856,7 +900,9 @@ const baseQueryWithRetry: BaseQueryFn<
         );
         if (rotateWithoutReplay) {
           // The state is updated and that is the whole mitigation. The
-          // request that earned this 401 is never sent twice.
+          // request that earned this 401 is never sent twice. The rotation
+          // still re-reads the memberships, so re-check the workspace.
+          await revalidateWorkspaceOnce(api, refreshResult.accessToken);
           return result;
         }
         // Same re-check as after the proactive rotation, before the replay
