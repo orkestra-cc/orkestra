@@ -1697,7 +1697,7 @@ func (s *Service) RemoveMember(ctx context.Context, tenantUUID, userUUID string)
 	//
 	// The membership is read first only to describe it in the audit row; a
 	// user who is not a member is removed as before (nothing to delete)
-	// and writes no row.
+	// and writes no row, and neither does a removal whose read failed.
 	existing, getErr := s.repo.GetMembership(ctx, userUUID, tenantUUID)
 	if s.unbindMember != nil {
 		if err := s.unbindMember(ctx, userUUID, tenantUUID); err != nil {
@@ -1707,17 +1707,16 @@ func (s *Service) RemoveMember(ctx context.Context, tenantUUID, userUUID string)
 	if err := s.repo.DeleteMembership(ctx, userUUID, tenantUUID); err != nil {
 		return err
 	}
-	if errors.Is(getErr, repository.ErrNotFound) {
+	// No row unless the read named a membership: a row must not claim a
+	// removal that may not have happened.
+	if getErr != nil || existing == nil {
 		return nil
 	}
-	md := map[string]any{"userUUID": userUUID}
-	resourceID := ""
-	if existing != nil {
-		resourceID = existing.UUID
-		md["roles"] = existing.Roles
-		md["isOwner"] = existing.IsOwner
-	}
-	s.emitMemberAudit(ctx, tenantUUID, auditActionMembershipRemoved, "", auditResourceMembership, resourceID, md)
+	s.emitMemberAudit(ctx, tenantUUID, auditActionMembershipRemoved, "", auditResourceMembership, existing.UUID, map[string]any{
+		"userUUID": userUUID,
+		"roles":    existing.Roles,
+		"isOwner":  existing.IsOwner,
+	})
 	return nil
 }
 

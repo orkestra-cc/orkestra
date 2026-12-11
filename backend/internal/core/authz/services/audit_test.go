@@ -295,3 +295,19 @@ func TestAudit_NilSinkIsSafe(t *testing.T) {
 		t.Fatalf("DeleteBinding without a sink: %v", err)
 	}
 }
+
+// A system role is platform configuration reached through a tenant path:
+// the row says so, so the path tenant is not mistaken for its scope.
+func TestAudit_SystemRoleToggleIsMarkedSystem(t *testing.T) {
+	svc, _ := newRoleLoweringFixture(t, "administrator")
+	sink := &recordingSink{}
+	svc.SetAuditSink(sink)
+	if _, err := svc.UpdateRole(context.Background(), "t-1", "r-admin", "u-platform", models.UpdateRoleInput{IsActive: boolPtr(false)}); err != nil {
+		t.Fatalf("UpdateRole on a system role: %v", err)
+	}
+	e := sink.only(t)
+	want := map[string]any{"name": "org_admin", "isSystem": true, "previousIsActive": true, "isActive": false}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}

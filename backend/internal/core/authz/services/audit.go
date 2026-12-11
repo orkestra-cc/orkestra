@@ -25,6 +25,10 @@ const (
 	auditResourceBinding = "authz_binding"
 )
 
+// The compliance module finds the service through this interface: a
+// signature drift would otherwise drop the sink silently.
+var _ iface.AuditSinkSetter = (*Service)(nil)
+
 // SetAuditSink wires the compliance audit sink post-construction
 // (iface.AuditSinkSetter). Optional: a nil sink makes every emit a no-op.
 func (s *Service) SetAuditSink(sink iface.AuditSink) { s.auditSink = sink }
@@ -90,11 +94,17 @@ func (s *Service) emitDenied(ctx context.Context, tenantID, actor, action, resou
 }
 
 // roleUpdateAuditMetadata describes what a role patch changed: the name
-// (and the previous one when it moved), whether the description changed
+// (and the previous one when it moved), whether a system role was
+// touched, whether the description changed
 // (never its text), the permissions added and removed, and the active
 // state before and after.
 func roleUpdateAuditMetadata(existing *models.Role, fields map[string]any, input models.UpdateRoleInput) map[string]any {
 	md := map[string]any{"name": existing.Name}
+	if existing.IsSystem {
+		// Platform configuration reached through a tenant path: the row's
+		// tenant is the path's, not the scope of the change.
+		md["isSystem"] = true
+	}
 	if name, ok := fields["name"].(string); ok && name != existing.Name {
 		md["name"] = name
 		md["previousName"] = existing.Name

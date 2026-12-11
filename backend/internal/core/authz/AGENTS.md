@@ -254,7 +254,7 @@ Every role and binding write that succeeds leaves one row in `compliance_audit_e
 | Action | When | Resource | Metadata |
 |---|---|---|---|
 | `authz.role.created` | `CreateRole` | `authz_role` / role UUID | `name`, `permissions` |
-| `authz.role.updated` | `UpdateRole` with at least one field | `authz_role` / role UUID | `name`; `previousName` when renamed; `descriptionChanged` (never the text); `permissionsAdded` / `permissionsRemoved`; `previousIsActive` + `isActive` when the patch carries `isActive` |
+| `authz.role.updated` | `UpdateRole` with at least one field | `authz_role` / role UUID | `name`; `isSystem` when a system role is toggled (platform configuration: the row's tenant is only the path's); `previousName` when renamed; `descriptionChanged` (never the text); `permissionsAdded` / `permissionsRemoved`; `previousIsActive` + `isActive` when the patch carries `isActive` |
 | `authz.role.deleted` | `DeleteRole` | `authz_role` / role UUID | `name`, `permissions`, `bindingsRemoved` |
 | `authz.binding.granted` | `CreateBinding` | `authz_binding` / binding UUID | `userUUID`, `roleUUID`, `roleName`, `expiresAt` when set |
 | `authz.binding.revoked` | `DeleteBinding` | `authz_binding` / binding UUID | `userUUID`, `roleUUID`, `roleName` (read before the delete, best effort) |
