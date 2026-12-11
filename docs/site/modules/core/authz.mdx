@@ -51,7 +51,7 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `developer` | Everything in dev and staging; read and self scopes in production |
 | `manager` | Everything except delete and admin suffixes |
 | `operator` | Read plus self-service, except the platform user directory (`user.read`) |
-| `guest` | Read-only, except the platform user directory (`user.read`) |
+| `guest` | Read-only, except the platform user directory (`user.read`). Inside a tenant a guest also only reads, whatever tenant role it holds (see below) |
 
 **Tenant-level** — granted through tenant-scoped bindings:
 
@@ -62,6 +62,15 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `org_member` | Non-system, filtered to read/view/self/own, except the member list (`tenant.member.read`) |
 | `org_billing` | Non-system, filtered to the finance surfaces |
 | `org_viewer` | Non-system, read-only, except the member list (`tenant.member.read`) |
+
+**A guest is an observer inside a tenant too.** Whatever tenant role a
+person whose system role is `guest` holds — `org_owner` included — they keep
+only its read keys (`.read`, `.view`), what is about themselves (`.self`,
+`.own`), never a write and never the
+member list. To let a person write, give them the `operator` system role.
+Service accounts, which are guests by construction, are not concerned: they
+act through their bindings. The rule applies to every route and to
+`/authz/me`, so the console's menu and pages follow it.
 
 ### Two rules on every binding
 

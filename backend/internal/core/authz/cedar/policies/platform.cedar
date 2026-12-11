@@ -139,3 +139,28 @@ permit (
     action != Action::"user.read" &&
     context has action_suffix && context.action_suffix == "read"
 };
+
+// guest: read-only INSIDE a tenant, whatever tenant role it holds.
+// Mirrors services.guestTenantKey: a person whose system role is guest
+// keeps the .read/.view keys and what is about themselves (.self/.own),
+// never a write and never the member list. A forbid, so it outweighs the
+// tenant_roles permits (org_owner, org_admin, …). A service account is a
+// guest by construction (ADR-0014) and writes through its bindings: the
+// rule is about people, hence the user_kind exemption.
+@id("platform.guest.tenant_read_only")
+forbid (
+    principal,
+    action,
+    resource
+) when {
+    principal has system_role && principal.system_role == "guest" &&
+    context has scope && context.scope == "tenant" &&
+    (action == Action::"tenant.member.read" ||
+     !(context has action_suffix &&
+       (context.action_suffix == "read" ||
+        context.action_suffix == "view" ||
+        context.action_suffix == "self" ||
+        context.action_suffix == "own")))
+} unless {
+    principal has user_kind && principal.user_kind == "service"
+};

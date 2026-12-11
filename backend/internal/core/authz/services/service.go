@@ -264,9 +264,13 @@ type Service struct {
 	// mget is redis narrowed to the optional MGET extension, resolved
 	// once by setRedis. Nil when the configured client does not provide
 	// MGET, which disables the cache entirely (see MultiGetRedisClient).
-	mget               MultiGetRedisClient
-	logger             *slog.Logger
-	userRoles          UserSystemRoleLookup
+	mget      MultiGetRedisClient
+	logger    *slog.Logger
+	userRoles UserSystemRoleLookup
+	// userKinds resolves a user's kind (iface.UserKindService for a service
+	// account, "" for a person). Read only for a guest inside a tenant
+	// (guestTenantKey). Nil, or an error, reads as a person.
+	userKinds          UserKindLookup
 	startMFAGrace      MFAGraceStarter
 	lookupCaps         TenantCapabilityLookup
 	lookupTenantStatus TenantStatusLookup
@@ -315,6 +319,37 @@ type Service struct {
 	cachedPermSpecs     []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
 }
 
+// UserKindLookup resolves a user's kind from the user module:
+// iface.UserKindService for a service account, "" for a person.
+type UserKindLookup func(ctx context.Context, userUUID string) (string, error)
+
+// guestTenantKey reports whether a person whose system role is guest keeps
+// key inside a tenant. Whatever the tenant role grants, a guest keeps the
+// read keys (.read, .view, the org_viewer rule) and what is about
+// themselves (.self, .own), never a write, and never the member list
+// (tenantMemberDirectoryKey). platform.cedar's
+// platform.guest.tenant_read_only mirrors it.
+func guestTenantKey(key string) bool {
+	if key == tenantMemberDirectoryKey {
+		return false
+	}
+	return strings.HasSuffix(key, ".read") ||
+		strings.HasSuffix(key, ".view") ||
+		strings.HasSuffix(key, ".self") ||
+		strings.HasSuffix(key, ".own")
+}
+
+// isServiceAccount reports whether the user is a service account. Nil
+// lookup or a lookup error answers false: a kind that cannot be read is
+// not a proven machine principal, so the guest rule applies (fail closed).
+func (s *Service) isServiceAccount(ctx context.Context, userUUID string) bool {
+	if s.userKinds == nil {
+		return false
+	}
+	kind, err := s.userKinds(ctx, userUUID)
+	return err == nil && kind == iface.UserKindService
+}
+
 // UserSystemRoleLookup resolves a user's system role (from the user module).
 // Kept as a plain function type so we don't need to import the user module.
 type UserSystemRoleLookup func(ctx context.Context, userUUID string) (string, error)
@@ -352,10 +387,13 @@ type TenantStatusLookup func(ctx context.Context, tenantUUID string) (string, er
 type SessionRiskLookup func(ctx context.Context, sessionID string) (float64, error)
 
 type Config struct {
-	Repo               *repository.Repository
-	Redis              module.RedisClient
-	Logger             *slog.Logger
-	LookupUser         UserSystemRoleLookup
+	Repo       *repository.Repository
+	Redis      module.RedisClient
+	Logger     *slog.Logger
+	LookupUser UserSystemRoleLookup
+	// LookupUserKind tells a service account from a person, for the guest
+	// rule inside a tenant. Nil reads every user as a person.
+	LookupUserKind     UserKindLookup
 	LookupCaps         TenantCapabilityLookup
 	LookupTenantStatus TenantStatusLookup
 	StartMFAGrace      MFAGraceStarter
@@ -388,6 +426,7 @@ func New(cfg Config) *Service {
 		repo:                cfg.Repo,
 		logger:              cfg.Logger,
 		userRoles:           cfg.LookupUser,
+		userKinds:           cfg.LookupUserKind,
 		startMFAGrace:       cfg.StartMFAGrace,
 		lookupCaps:          cfg.LookupCaps,
 		lookupTenantStatus:  cfg.LookupTenantStatus,
@@ -621,9 +660,17 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 			}
 		}
 	}
+	// The kind is read only for a guest: platform.guest.tenant_read_only
+	// leaves service accounts out, and no other policy reads it.
+	// Unreadable reads as a person, as in GetEffectivePermissions.
+	userKind := ""
+	if systemRole == "guest" && s.isServiceAccount(ctx, userUUID) {
+		userKind = iface.UserKindService
+	}
 	principal := cedar.Principal{
 		UserUUID:     userUUID,
 		SystemRole:   systemRole,
+		UserKind:     userKind,
 		TenantRoles:  tenantRoles,
 		Capabilities: capabilities,
 		MFAEnrolled:  mfaEnrolled,
@@ -986,6 +1033,23 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 					continue
 				}
 				perms[p] = struct{}{}
+			}
+		}
+	}
+
+	// A guest inside a tenant only reads, whatever tenant role they hold.
+	// Applied to the whole tenant-scoped set, so it holds for every route
+	// and for /authz/me alike, and the console's menu and pages follow it.
+	// Global scope is untouched (rule 2b already gives a guest the read
+	// keys only), and so is a service account: it is a guest by
+	// construction (ADR-0014) and writes through its bindings — the rule
+	// is about people. Tier-2 client users are not concerned either:
+	// userRoles reads the operator directory only, so they carry no system
+	// role here.
+	if tenantID != "" && systemRole == "guest" && !s.isServiceAccount(ctx, userUUID) {
+		for k := range perms {
+			if !guestTenantKey(k) {
+				delete(perms, k)
 			}
 		}
 	}

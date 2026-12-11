@@ -199,10 +199,20 @@ func (m *Module) Init(deps *module.Dependencies) error {
 	}
 
 	m.svc = services.New(services.Config{
-		Repo:               repo,
-		Redis:              deps.RedisAdapter,
-		Logger:             deps.Logger,
-		LookupUser:         lookup,
+		Repo:       repo,
+		Redis:      deps.RedisAdapter,
+		Logger:     deps.Logger,
+		LookupUser: lookup,
+		// The guest rule inside a tenant is about people: a service
+		// account is a guest by construction and keeps its bindings. A
+		// synthetic dev-token user has no row and reads as a person.
+		LookupUserKind: func(ctx context.Context, userUUID string) (string, error) {
+			u, err := userSvc.GetUserByID(ctx, userUUID)
+			if err != nil {
+				return "", err
+			}
+			return u.Kind, nil
+		},
 		LookupCaps:         lookupCaps,
 		LookupTenantStatus: lookupTenantStatus,
 		StartMFAGrace:      startMFAGrace,
