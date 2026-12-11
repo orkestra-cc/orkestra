@@ -94,6 +94,21 @@ func TestPIN_AttemptOnAPINReplacedMeanwhileSpendsNothing(t *testing.T) {
 	}
 }
 
+// A user deleted after the sign-in read it gets the generic wrong-PIN
+// answer, at its cost, not an outage.
+func TestPIN_AttemptOnAUserDeletedMeanwhileIsAWrongPIN(t *testing.T) {
+	f, counter := newInterleavedPINFixture(t, func(f *pinFixture) {
+		f.store.users.softDelete(pinWorkerUUID)
+	})
+
+	if err := f.loginNoDevice(goodPIN); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login = %v, want ErrInvalidCredentials", err)
+	}
+	if counter.real != 0 || counter.dummy != 1 {
+		t.Fatalf("%d real and %d dummy verifications, want 0 and 1", counter.real, counter.dummy)
+	}
+}
+
 // pinStoreUnbound is a fork's store that predates iface.PINAttemptReserver.
 type pinStoreUnbound struct{ iface.PINCredentialStore }
 

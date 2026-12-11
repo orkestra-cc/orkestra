@@ -565,6 +565,11 @@ func (s *PINAuthService) Login(ctx context.Context, in PINLoginInput) (*authMode
 	if stderrors.Is(err, iface.ErrPINChanged) {
 		return refuse(user, "pin_changed_during_sign_in")
 	}
+	// A user deleted since the read is a refusal like any other, not an
+	// outage: the same 401, at the same cost.
+	if stderrors.Is(err, iface.ErrUserNotFound) {
+		return refuse(user, "pin_user_deleted_during_sign_in")
+	}
 	if err != nil {
 		s.dummyVerify(in.PIN)
 		return nil, fmt.Errorf("%w: pin attempt not recorded: %w", ErrAuthPolicyUnavailable, err)
