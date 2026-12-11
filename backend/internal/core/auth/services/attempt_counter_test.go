@@ -409,6 +409,12 @@ func TestAttemptCounter_ReleaseUndoesOneRecord(t *testing.T) {
 			if v, _ := c.Locked(ctx, key, testLimit); v.Count != 0 {
 				t.Fatalf("count = %d after releasing more than was recorded, want 0", v.Count)
 			}
+			// Released to zero, the key is gone: the next failure opens its
+			// own window instead of inheriting the released one's.
+			if v, _ := c.Reserve(ctx, key, testLimit); v.Count != 1 || v.RetryAfter < testLimit.Window-time.Minute {
+				t.Fatalf("after a release to zero: count=%d retryAfter=%v, want 1 and a fresh window", v.Count, v.RetryAfter)
+			}
+			_ = c.Release(ctx, key)
 			if err := c.Reset(ctx, key); err != nil {
 				t.Fatal(err)
 			}

@@ -191,9 +191,12 @@ func TestPasswordLogin_ParallelBurstIsBoundedByTheThreshold(t *testing.T) {
 	if real+dummy != burst {
 		t.Fatalf("%d real + %d dummy verifications for %d requests: every refusal must cost one verification", real, dummy, burst)
 	}
+	// Each request answers as a wrong password, or meets the lock if it
+	// read the user after the lock was put in place: what a serial run, or
+	// an unknown email's run through the email scope, answers.
 	for i, err := range errs {
-		if !errors.Is(err, ErrInvalidCredentials) {
-			t.Fatalf("request %d: %v, want ErrInvalidCredentials (the burst must look like wrong passwords)", i, err)
+		if !errors.Is(err, ErrInvalidCredentials) && !errors.Is(err, ErrAccountLocked) {
+			t.Fatalf("request %d: %v, want ErrInvalidCredentials or the lock", i, err)
 		}
 	}
 	if !f.users.lockedUntilSet("known@example.com") {
@@ -306,10 +309,12 @@ func TestChangePassword_RightCurrentPasswordReusedCountsNothing(t *testing.T) {
 	}
 }
 
-// A count already past the threshold with no lock (the request that should
-// have locked never finished) is refused unverified, as a wrong password,
-// and the lock is put in place: the account can never stay unverifiable
-// and unlocked.
+// A count already at the threshold with no lock (the request that should
+// have locked never finished, or an administrator lowered the threshold)
+// is refused unverified, as a wrong password, and the lock is put in place:
+// the account can never stay unverifiable and unlocked. The budget does not
+// grow with the count read, or the late readers of a burst would each be
+// verified in turn.
 func TestPasswordLogin_CountPastTheThresholdWithoutALockLocks(t *testing.T) {
 	f := newLockoutFixture(t, raceThreshold)
 	f.users.mu.Lock()
@@ -326,6 +331,30 @@ func TestPasswordLogin_CountPastTheThresholdWithoutALockLocks(t *testing.T) {
 	}
 	if !f.users.lockedUntilSet("known@example.com") {
 		t.Fatal("the account must be locked")
+	}
+}
+
+// failingReserver is a store whose counting write fails while reads work
+// (a primary refusing writes).
+type failingReserver struct{ *gateUserFake }
+
+func (failingReserver) ReserveFailedLogin(context.Context, string, string) (int, error) {
+	return 0, errors.New("write concern timeout")
+}
+
+// An attempt that cannot be counted is not verified, and is answered as a
+// wrong password: a 503 for known accounts only would tell them apart
+// from unknown ones, which get 401 throughout.
+func TestPasswordLogin_UncountableAttemptIsAWrongPassword(t *testing.T) {
+	f := newRaceFixture(t, raceThreshold, 1)
+	f.env.auth.userService = failingReserver{f.users.gateUserFake}
+	close(f.gate.release)
+
+	if err := f.login(correctTestPassword); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login = %v, want ErrInvalidCredentials", err)
+	}
+	if real, dummy := f.gate.counts(); real != 0 || dummy != 1 {
+		t.Fatalf("%d real and %d dummy verifications, want 0 and 1", real, dummy)
 	}
 }
 

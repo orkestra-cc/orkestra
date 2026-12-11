@@ -650,10 +650,7 @@ func (s *PasswordAuthService) Login(ctx context.Context, in LoginInput) (*authMo
 		return nil, ErrInvalidCredentials
 	}
 
-	attempt, refusal, err := s.reserveVerify(ctx, in.IP, user, in.Password)
-	if err != nil {
-		return nil, err
-	}
+	attempt, refusal := s.reserveVerify(ctx, in.IP, user, in.Password)
 	if refusal != "" {
 		s.emitLoginFailed(ctx, email, user.UUID, in.IP, refusal)
 		return nil, ErrInvalidCredentials
@@ -1480,10 +1477,7 @@ func (s *PasswordAuthService) ChangePassword(ctx context.Context, in ChangePassw
 		s.dummyVerify(current)
 		return LockedAfter(v.RetryAfter)
 	}
-	attempt, refusal, err := s.reserveVerify(ctx, in.IP, user, current)
-	if err != nil {
-		return err
-	}
+	attempt, refusal := s.reserveVerify(ctx, in.IP, user, current)
 	ok := false
 	if refusal == "" {
 		ok, err = s.passwordService.Verify(current, user.PasswordHash)
@@ -1683,10 +1677,7 @@ func (s *PasswordAuthService) ConfirmPasswordWithSecurity(ctx context.Context, u
 		s.dummyVerify(password)
 		return nil, LockedAfter(v.RetryAfter)
 	}
-	attempt, refusal, err := s.reserveVerify(ctx, security.IPAddress, user, password)
-	if err != nil {
-		return nil, err
-	}
+	attempt, refusal := s.reserveVerify(ctx, security.IPAddress, user, password)
 	ok := false
 	if refusal == "" {
 		ok, err = s.passwordService.Verify(password, user.PasswordHash)
@@ -1930,7 +1921,9 @@ func (s *PasswordAuthService) recordVerifyFailure(ctx context.Context, ip string
 	}
 	if r := s.loginReserver(); attempt > 0 && r != nil {
 		if lockUntil != nil {
-			_ = r.LockLogin(ctx, user.UUID, user.PasswordHash, attempt, *lockUntil)
+			lctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+			defer cancel()
+			_ = r.LockLogin(lctx, user.UUID, user.PasswordHash, attempt, *lockUntil)
 		}
 		return
 	}
@@ -1959,44 +1952,72 @@ func (s *PasswordAuthService) loginReserver() iface.LoginAttemptReserver {
 // counters, so it costs what a wrong password costs:
 //   - the password was replaced or removed, or the user deleted, since the
 //     user was read: nothing is counted against the new password;
-//   - the count is past the threshold (a burst in flight): the account is
-//     locked as the threshold-th failure locks it.
+//   - the attempt could not be counted (a store error): it is not
+//     verified either, and the answer stays the wrong-password 401 — a 503
+//     for known accounts only would tell them from unknown ones, which
+//     get 401 throughout;
+//   - the count is past the threshold (a burst in flight, or a count left
+//     past it with no lock): the account is locked as the threshold-th
+//     failure locks it. The budget cannot grow with the count read: the
+//     count a request reads includes the reservations of the requests in
+//     flight, so "read count + 1" would let every late reader of a burst
+//     be verified in turn.
 //
-// A provider without the companion returns (0, "", nil): the unbound
-// count-after-verify of before. A store error is returned
-// (ErrAuthPolicyUnavailable): an attempt that cannot be counted is not
-// verified.
-func (s *PasswordAuthService) reserveVerify(ctx context.Context, ip string, user *iface.User, password string) (int, string, error) {
+// A provider without the companion returns (0, ""): the unbound
+// count-after-verify of before.
+func (s *PasswordAuthService) reserveVerify(ctx context.Context, ip string, user *iface.User, password string) (int, string) {
 	r := s.loginReserver()
 	if r == nil {
-		return 0, "", nil
+		return 0, ""
 	}
 	n, err := r.ReserveFailedLogin(ctx, user.UUID, user.PasswordHash)
+	refuse := func(reason string) (int, string) {
+		s.dummyVerify(password)
+		s.recordLoginFailure(ctx, ip, user.Email)
+		return 0, reason
+	}
 	switch {
 	case stderrors.Is(err, iface.ErrPasswordChanged), stderrors.Is(err, iface.ErrUserNotFound):
-		s.dummyVerify(password)
-		s.recordLoginFailure(ctx, ip, user.Email)
-		return 0, "password_changed_during_sign_in", nil
+		return refuse("password_changed_during_sign_in")
 	case err != nil:
-		s.dummyVerify(password)
-		return 0, "", fmt.Errorf("%w: password attempt not recorded: %w", ErrAuthPolicyUnavailable, err)
+		if s.logger != nil {
+			s.logger.Warn("auth: password attempt not recorded; refused unverified",
+				slog.String("user_uuid", user.UUID), slog.String("error", err.Error()))
+		}
+		return refuse("attempt_not_recorded")
 	case n > s.policy.LockoutThreshold(ctx):
-		s.dummyVerify(password)
-		s.recordLoginFailure(ctx, ip, user.Email)
-		_ = r.LockLogin(ctx, user.UUID, user.PasswordHash, n, time.Now().Add(s.policy.LockoutDuration(ctx)))
-		return 0, "attempts_over_threshold", nil
+		lctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+		_ = r.LockLogin(lctx, user.UUID, user.PasswordHash, n, time.Now().Add(s.policy.LockoutDuration(ctx)))
+		cancel()
+		return refuse("attempts_over_threshold")
 	}
-	return n, "", nil
+	return n, ""
 }
 
 // releaseVerified takes back the reservation of an attempt whose password
 // was right, so the count is what it was before the attempt, as when the
 // count followed the verify: a right password never counts as a failure,
 // whatever the route answers next (an unverified email, a reused password).
+// Detached from the request: a client that drops during the verify must
+// not leave a right password counted as a failure.
 func (s *PasswordAuthService) releaseVerified(ctx context.Context, user *iface.User, attempt int) {
 	if r := s.loginReserver(); attempt > 0 && r != nil {
+		ctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+		defer cancel()
 		_ = r.ReleaseFailedLogin(ctx, user.UUID, user.PasswordHash, attempt)
 	}
+}
+
+// followUpWriteTimeout bounds the writes that complete an attempt already
+// reserved, once they are detached from the request.
+const followUpWriteTimeout = 5 * time.Second
+
+// detached keeps ctx's values but not its cancellation: the writes that
+// complete a reserved attempt (its release, its lock) must land even when
+// the client has gone, or the count would say something else than what
+// happened.
+func detached(ctx context.Context) context.Context {
+	return context.WithoutCancel(ctx)
 }
 
 // resetLoginFailures clears the EMAIL scope after a success. The address

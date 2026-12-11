@@ -863,10 +863,16 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 	// rejected CREDENTIAL is charged". A counter error reads as "not
 	// locked" (fail-open, as for the peek): the per-challenge counter
 	// below still bounds the challenge.
+	// The writes that complete a reservation are detached from the
+	// request's cancellation: a client that drops during the verify must
+	// not leave a non-guess, or a right code, counted.
+	followUp := context.WithoutCancel(ctx)
 	capReserved := false
+	var capCount int64
 	if h.verifyAttempts != nil {
-		if v, err := h.verifyAttempts.RecordFailure(ctx, capKey, services.MFALoginLimit); err == nil {
+		if v, err := h.verifyAttempts.Reserve(ctx, capKey, services.MFALoginLimit); err == nil {
 			capReserved = true
+			capCount = v.Count
 			if v.Count > int64(services.MFALoginLimit.Threshold) {
 				return nil, lockoutError(v.RetryAfter)
 			}
@@ -874,7 +880,7 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 	}
 	releaseCap := func() {
 		if capReserved {
-			_ = h.verifyAttempts.Release(ctx, capKey)
+			_ = h.verifyAttempts.Release(followUp, capKey)
 		}
 	}
 	// Then the challenge's own budget. A challenge already gone, or past
@@ -904,11 +910,13 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 		// a refusal, not a guess.
 		if !errors.Is(verifyErr, services.ErrMFAInvalidCode) {
 			releaseCap()
+		} else if capReserved && capCount >= int64(services.MFALoginLimit.Threshold) {
+			services.RecordLockout(capKey)
 		}
 		return nil, mapMFAError(verifyErr)
 	}
 	if h.verifyAttempts != nil {
-		_ = h.verifyAttempts.Reset(ctx, capKey)
+		_ = h.verifyAttempts.Reset(followUp, capKey)
 	}
 
 	// Verified — atomically claim the challenge. Concurrent requests may

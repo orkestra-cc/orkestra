@@ -523,11 +523,23 @@ independent admin-managed pairs:
   `TestChangePassword_ParallelBurstIsBoundedByTheThreshold`). Now a burst
   gets at most `LockoutThreshold` verifications between two successes.
   The rest are answered **exactly as a wrong password** (dummy verify,
-  both counter scopes charged, 401, audit `attempts_over_threshold`) —
-  never a 429 inside the burst, which an unknown email would not get —
-  and `LockLogin` puts the lock in place, so an account whose
-  threshold-th request never finished cannot stay unverifiable and
-  unlocked. A password replaced or removed (or the user deleted) since
+  both counter scopes charged, 401, audit `attempts_over_threshold`) and
+  `LockLogin` puts the lock in place, so an account whose threshold-th
+  request never finished cannot stay unverifiable and unlocked; a request
+  of the burst that reads the user after that meets the lock (429), as an
+  unknown email's burst meets the email scope's. The budget is the
+  threshold, never "the count read + 1": the count a request reads
+  includes the reservations in flight, so the late readers of a burst
+  would each be verified in turn. The price is a serial edge case: a
+  count left at or past the threshold with no lock (an administrator
+  lowered the threshold mid-run) locks on the next attempt, right
+  password included. A reservation the store cannot write is refused
+  unverified as a wrong password too (`attempt_not_recorded`, WARN in the
+  log): a 503 for known accounts only would tell them from unknown ones,
+  which get 401 throughout. The writes that complete a reserved attempt
+  (`ReleaseFailedLogin`, `LockLogin`) are detached from the request's
+  cancellation, so a client that drops during the verify leaves the count
+  as it should be. A password replaced or removed (or the user deleted) since
   the read gets `ErrPasswordChanged`: the attempt is answered as a wrong
   password (`password_changed_during_sign_in`), is never verified against
   the gone hash and counts nothing against the new one. A right password
@@ -542,9 +554,7 @@ independent admin-managed pairs:
   request read — of a burst that all read the same expired lock, one
   clears it; an unconditional clear let each of them restart the count at
   zero (`TestPasswordLogin_BurstOnAnExpiredLockIsBoundedByTheThreshold`).
-  A store error on the reservation answers `ErrAuthPolicyUnavailable`
-  (503) after a dummy verify: an attempt that cannot be counted is not
-  verified. A provider without the companion (a fork's) keeps the unbound
+  A provider without the companion (a fork's) keeps the unbound
   count-after-verify, with one WARN at wiring (`tier_bundle.go`). The
   counter scopes (`email`, `ip`) are still peek-then-record: in a burst
   they lock only after it, and the durable reservation is what bounds the
@@ -692,7 +702,10 @@ independent admin-managed pairs:
   challenge's own budget nor a factor read; charge one failure per
   request on `ErrMFAInvalidCode` only; `Reset` on success; fail OPEN on a
   counter error. **Both counters are charged before the factor is
-  verified**: after the peek, `RecordFailure` on `mfa-login` and
+  verified**: after the peek, `Reserve` on `mfa-login` (the increment of
+  `RecordFailure` without the lockout metric, which the handler records
+  with `RecordLockout` only once a reserved guess has failed at the
+  threshold) and
   `ReserveAttempt` on the challenge each return the count of THIS request,
   and the request is verified only while it is within the budget (outer
   count ≤ 5 → else 429 with `Retry-After`; challenge count ≤
@@ -704,7 +717,9 @@ independent admin-managed pairs:
   `…AcrossChallengesIsBoundedByTheOuterCap`). The outer reservation is
   taken back with `AttemptCounter.Release` when the refusal is not a guess
   (not enrolled, a store error, a spent challenge), so the serial rule
-  above is unchanged. A serial caller never sees a difference: the peek
+  above is unchanged; a release that brings the key to zero deletes it, so
+  the next real failure opens its own window. The release and the success
+  `Reset` run detached from the request's cancellation. A serial caller never sees a difference: the peek
   answers 429 before any reservation once the cap is reached. The user is read from the challenge, never from a bearer:
   the caller is not authenticated yet. It reuses the counter and audience
   `SetVerifyAttemptCounter` already wires, so `module.go` needs nothing
