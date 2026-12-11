@@ -998,6 +998,15 @@ func (s *userService) RecordFailedPIN(ctx context.Context, userUUID string) (int
 	return n, asUserNotFound(err)
 }
 
+// ReserveFailedPIN implements iface.PINAttemptReserver.
+func (s *userService) ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	if userUUID == "" || expectedHash == "" {
+		return 0, ErrInvalidInput
+	}
+	n, err := s.userRepo.ReserveFailedPIN(ctx, userUUID, expectedHash)
+	return n, asUserNotFound(err)
+}
+
 // LockPIN implements iface.PINCredentialStore.
 func (s *userService) LockPIN(ctx context.Context, userUUID, expectedHash string, until time.Time) error {
 	if userUUID == "" || expectedHash == "" {
@@ -1014,7 +1023,10 @@ func (s *userService) ClearFailedPINs(ctx context.Context, userUUID string) erro
 	return s.userRepo.ClearFailedPINs(ctx, userUUID)
 }
 
-var _ iface.PINCredentialStore = (*userService)(nil)
+var (
+	_ iface.PINCredentialStore = (*userService)(nil)
+	_ iface.PINAttemptReserver = (*userService)(nil)
+)
 
 // ClearFailedLogins delegates to the repository.
 func (s *userService) ClearFailedLogins(ctx context.Context, userUUID string) error {

@@ -557,8 +557,14 @@ func (s *PINAuthService) Login(ctx context.Context, in PINLoginInput) (*authMode
 
 	// Reserve the attempt BEFORE verifying: the atomic increment gives every
 	// concurrent request a distinct count, so a parallel burst gets at most
-	// PINMaxConsecutiveFailures verifications, not one per request.
-	attempt, err := s.store.RecordFailedPIN(ctx, user.UUID)
+	// PINMaxConsecutiveFailures verifications, not one per request. The
+	// reservation is bound to the hash read above: a PIN removed (the cap
+	// reached by a concurrent request, an administrator) or replaced since
+	// then is not verified, and is answered as a wrong PIN, at its cost.
+	attempt, err := s.reserveAttempt(ctx, user.UUID, user.PINHash)
+	if stderrors.Is(err, iface.ErrPINChanged) {
+		return refuse(user, "pin_changed_during_sign_in")
+	}
 	if err != nil {
 		s.dummyVerify(in.PIN)
 		return nil, fmt.Errorf("%w: pin attempt not recorded: %w", ErrAuthPolicyUnavailable, err)
@@ -901,6 +907,16 @@ func (s *PINAuthService) revokePINSessions(ctx context.Context, userUUID, device
 		s.logger.Warn("pin: session revocation incomplete",
 			slog.String("user_uuid", userUUID), slog.String("reason", reason), slog.String("error", err.Error()))
 	}
+}
+
+// reserveAttempt counts one PIN attempt before its verification, bound to
+// the hash the sign-in read when the store can do it (iface.PINAttemptReserver);
+// a store without it gets the unbound RecordFailedPIN, as before.
+func (s *PINAuthService) reserveAttempt(ctx context.Context, userUUID, hash string) (int, error) {
+	if r, ok := s.store.(iface.PINAttemptReserver); ok {
+		return r.ReserveFailedPIN(ctx, userUUID, hash)
+	}
+	return s.store.RecordFailedPIN(ctx, userUUID)
 }
 
 // recordPINFailure completes a wrong PIN whose attempt was already

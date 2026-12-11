@@ -73,6 +73,7 @@ type UserRepository interface {
 	SetPINHash(ctx context.Context, userUUID, hash string) error
 	ClearPIN(ctx context.Context, userUUID, expectedHash string) error
 	RecordFailedPIN(ctx context.Context, userUUID string) (int, error)
+	ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error)
 	LockPIN(ctx context.Context, userUUID, expectedHash string, until time.Time) error
 	ClearFailedPINs(ctx context.Context, userUUID string) error
 
@@ -1258,9 +1259,31 @@ func (r *mongoUserRepository) ClearPIN(ctx context.Context, userUUID, expectedHa
 // RecordFailedPIN atomically increments the PIN failure counter and
 // returns the new value.
 func (r *mongoUserRepository) RecordFailedPIN(ctx context.Context, userUUID string) (int, error) {
+	return r.incPINFailures(ctx, userUUID, nil)
+}
+
+// ReserveFailedPIN is RecordFailedPIN bound to the PIN hash the sign-in
+// read: the increment happens only while that hash is still stored, in the
+// same atomic write, so an attempt that started before the PIN was removed
+// or replaced neither counts nor restarts a cleared counter
+// (iface.ErrPINChanged).
+func (r *mongoUserRepository) ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	n, err := r.incPINFailures(ctx, userUUID, &expectedHash)
+	if err == ErrUserNotFound {
+		return 0, r.missOnPINHash(ctx, userUUID, expectedHash)
+	}
+	return n, err
+}
+
+// incPINFailures increments the PIN failure counter, only while the stored
+// hash is *expectedHash when that is not nil, and returns the new value.
+func (r *mongoUserRepository) incPINFailures(ctx context.Context, userUUID string, expectedHash *string) (int, error) {
 	filter := bson.M{
 		"uuid":      userUUID,
 		"deletedAt": bson.M{"$exists": false},
+	}
+	if expectedHash != nil {
+		filter["pinHash"] = *expectedHash
 	}
 	update := bson.M{
 		"$inc": bson.M{"pinFailedCount": 1},

@@ -151,14 +151,53 @@ func TestPINWrites_BoundToTheExpectedHash(t *testing.T) {
 	if err := repo.ClearPIN(ctx, "u-1", "old"); !errors.Is(err, iface.ErrPINChanged) {
 		t.Fatalf("ClearPIN on another hash = %v, want ErrPINChanged", err)
 	}
+	if _, err := repo.ReserveFailedPIN(ctx, "u-1", "old"); !errors.Is(err, iface.ErrPINChanged) {
+		t.Fatalf("ReserveFailedPIN on another hash = %v, want ErrPINChanged", err)
+	}
 	u, _ := repo.GetByID(ctx, "u-1")
-	if u.PINHash != "new" || u.PINLockedUntil != nil {
-		t.Fatalf("the newer PIN was touched: hash=%q lock=%v", u.PINHash, u.PINLockedUntil)
+	if u.PINHash != "new" || u.PINLockedUntil != nil || u.PINFailedCount != 0 {
+		t.Fatalf("the newer PIN was touched: hash=%q lock=%v count=%d", u.PINHash, u.PINLockedUntil, u.PINFailedCount)
 	}
 	if err := repo.LockPIN(ctx, "missing", "new", time.Now()); !errors.Is(err, ErrUserNotFound) {
 		t.Fatalf("LockPIN on a missing user = %v, want ErrUserNotFound", err)
 	}
 	if err := repo.ClearPIN(ctx, "u-1", "new"); err != nil {
 		t.Fatalf("ClearPIN on the current hash: %v", err)
+	}
+}
+
+// ReserveFailedPIN counts an attempt only against the PIN hash the sign-in
+// read: a PIN removed or replaced meanwhile gets no count, and a user left
+// without a PIN never carries one.
+func TestPINReserve_CountsOnlyAgainstTheExpectedHash(t *testing.T) {
+	repo, cleanup := liveUserRepository(t)
+	defer cleanup()
+	ctx := context.Background()
+	seedPINUser(t, repo, bson.M{"uuid": "u-1", "pinHash": "h"})
+	seedPINUser(t, repo, bson.M{"uuid": "u-2"})
+
+	for want := 1; want <= 2; want++ {
+		n, err := repo.ReserveFailedPIN(ctx, "u-1", "h")
+		if err != nil || n != want {
+			t.Fatalf("ReserveFailedPIN = %d, %v; want %d", n, err, want)
+		}
+	}
+	if err := repo.ClearPIN(ctx, "u-1", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReserveFailedPIN(ctx, "u-1", "h"); !errors.Is(err, iface.ErrPINChanged) {
+		t.Fatalf("ReserveFailedPIN after removal = %v, want ErrPINChanged", err)
+	}
+	if _, err := repo.ReserveFailedPIN(ctx, "u-2", "h"); !errors.Is(err, iface.ErrPINChanged) {
+		t.Fatalf("ReserveFailedPIN on a user without a PIN = %v, want ErrPINChanged", err)
+	}
+	for _, id := range []string{"u-1", "u-2"} {
+		u, _ := repo.GetByID(ctx, id)
+		if u.PINFailedCount != 0 {
+			t.Fatalf("%s: pinFailedCount=%d on a user without a PIN", id, u.PINFailedCount)
+		}
+	}
+	if _, err := repo.ReserveFailedPIN(ctx, "missing", "h"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("missing user: %v", err)
 	}
 }

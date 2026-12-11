@@ -241,12 +241,28 @@ type PINCredentialStore interface {
 	ClearFailedPINs(ctx context.Context, userUUID string) error
 }
 
+// PINAttemptReserver is an optional companion of PINCredentialStore,
+// resolved by the auth module with a type assertion on the same store
+// (additive: a store without it keeps working, with the weaker
+// RecordFailedPIN reservation and one WARN at wiring).
+type PINAttemptReserver interface {
+	// ReserveFailedPIN is RecordFailedPIN bound to the PIN hash the
+	// sign-in read: it increments PINFailedCount and returns the NEW value
+	// only while the stored hash is still expectedHash, in one atomic
+	// write. ErrPINChanged when the PIN was removed or replaced meanwhile:
+	// nothing is counted, so an attempt that started before the change is
+	// never verified against a PIN that is gone and never restarts the
+	// counter a removal cleared or a new PIN reset. ErrUserNotFound for a
+	// missing or deleted row.
+	ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error)
+}
+
 // ErrUsernameAmbiguous reports that more than one live user of a tier
 // carries the same username, so a username-keyed sign-in cannot pick one.
 var ErrUsernameAmbiguous = errors.New("username matches more than one user")
 
-// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN)
-// found another PIN hash than the one it was bound to.
+// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN,
+// ReserveFailedPIN) found another PIN hash than the one it was bound to.
 var ErrPINChanged = errors.New("pin changed since it was read")
 
 // ---------------------------------------------------------------------------

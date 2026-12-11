@@ -46,6 +46,9 @@ func buildPINService(
 		logger.Warn("auth: user provider lacks iface.PINCredentialStore; PIN sign-in is unavailable on this tier",
 			slog.String("tier", string(bundle.tier)))
 		store = nil
+	} else if _, bound := store.(iface.PINAttemptReserver); !bound {
+		logger.Warn("auth: PIN store lacks iface.PINAttemptReserver; an attempt that started before its PIN was removed or replaced is still verified",
+			slog.String("tier", string(bundle.tier)))
 	}
 	revoker, _ := bundle.authService.(services.PINSessionRevoker)
 	events, _ := bundle.authService.(services.PINEventRecorder)
