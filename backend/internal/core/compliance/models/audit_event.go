@@ -76,7 +76,11 @@ const (
 	ActionAuthMFAPasskeyRegistered = "auth.mfa.passkey_registered"
 	ActionAuthMFAPasskeyRemoved    = "auth.mfa.passkey_removed"
 
-	// tenant.*
+	// tenant.* — tenant.deleted and tenant.plan.changed also have a denied
+	// row, written by the tenant service when the member route refuses an
+	// internal tenant's archive or plan change to a caller who is neither
+	// its primary owner nor a platform tenant administrator (metadata.code
+	// tenant.primary_owner_required).
 	ActionTenantProvisioned = "tenant.lifecycle.provisioned"
 	ActionTenantActivated   = "tenant.lifecycle.activated"
 	ActionTenantSuspended   = "tenant.lifecycle.suspended"

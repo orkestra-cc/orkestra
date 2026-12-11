@@ -154,6 +154,22 @@ func TestMemberAudit_RemovalDenied(t *testing.T) {
 	}
 }
 
+// The member route refuses archiving an internal tenant or changing its
+// plan to anyone but the primary owner or a platform tenant
+// administrator, and records the refusal with the same convention.
+func TestMemberAudit_LifecycleDenied(t *testing.T) {
+	for _, action := range []string{AuditActionTenantDeleted, AuditActionTenantPlanChanged} {
+		svc, sink, tn, ctx := memberAuditFixture(t)
+		svc.AuditLifecycleDenied(ctx, tn.UUID, action, errcode.TenantPrimaryOwnerRequired)
+		e := onlyEvent(t, sink, action)
+		assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant", tn.UUID)
+		want := map[string]any{"code": errcode.TenantPrimaryOwnerRequired}
+		if !reflect.DeepEqual(e.Metadata, want) {
+			t.Fatalf("%s metadata = %#v, want %#v", action, e.Metadata, want)
+		}
+	}
+}
+
 // A write made while impersonating the tenant says so in its own row.
 func TestMemberAudit_ImpersonatedWriteIsMarked(t *testing.T) {
 	svc, sink, tn, ctx := memberAuditFixture(t)

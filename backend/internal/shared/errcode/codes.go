@@ -330,6 +330,15 @@ const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 // and by the authz binding route. 403.
 const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
 
+// TenantPrimaryOwnerRequired signals that a caller holding tenant.delete or
+// tenant.plan.update through a tenant role tried to archive an INTERNAL
+// tenant or change its plan without being its primary owner
+// (tenant.ownerUserUUID). Only the primary owner and a platform tenant
+// administrator (system.tenants.admin) may; an org_owner given the role to
+// work does neither. External tenants are not concerned. Emitted by DELETE
+// /v1/tenants/{tenantId} and PATCH /v1/tenants/{tenantId}/plan. 403.
+const TenantPrimaryOwnerRequired = "tenant.primary_owner_required"
+
 // TenantMemberNotRemovable signals that a caller tried to remove from a
 // tenant a member holding a tenant role the caller could not grant: the
 // cascade rule read backwards (an org_admin cannot remove an org_owner).

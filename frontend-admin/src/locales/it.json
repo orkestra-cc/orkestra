@@ -187,6 +187,7 @@
     "tenant": {
       "slug_already_in_use": "Esiste già un'organizzazione con questo slug.",
       "primary_owner_protected": "Solo un amministratore di piattaforma può togliere il proprietario principale del tenant o revocargli il ruolo org_owner.",
+      "primary_owner_required": "Solo il proprietario principale del tenant o un amministratore di piattaforma può archiviare il tenant o cambiarne il piano.",
       "member_not_removable": "Non puoi togliere un membro il cui ruolo nel tenant ha permessi che tu non hai.",
       "role_invalid": "Il ruolo deve essere un ruolo attivo del tenant (org_owner, org_admin, org_member, org_viewer, org_billing).",
       "invite_email_mismatch": "Questo invito è stato emesso per un altro indirizzo email.",

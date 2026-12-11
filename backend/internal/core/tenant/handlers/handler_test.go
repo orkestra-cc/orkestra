@@ -23,6 +23,7 @@ import (
 // fails loud rather than silently returning zero values.
 type fakeTenantSvc struct {
 	deniedRemovals           [][3]string
+	deniedLifecycle          [][3]string
 	getTenantFn              func(ctx context.Context, tenantUUID string) (*iface.Tenant, error)
 	getTenantModelFn         func(ctx context.Context, tenantUUID string) (*models.Tenant, error)
 	listUserMembershipsFn    func(ctx context.Context, userUUID string) ([]iface.TenantMembership, error)
@@ -229,6 +230,10 @@ func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string)
 // member route set it.
 // AuditMemberRemovalDenied records the refusals the member route reports
 // through the service, as [tenant, target, code].
+func (f *fakeTenantSvc) AuditLifecycleDenied(_ context.Context, tenantUUID, action, code string) {
+	f.deniedLifecycle = append(f.deniedLifecycle, [3]string{tenantUUID, action, code})
+}
+
 func (f *fakeTenantSvc) AuditMemberRemovalDenied(_ context.Context, tenantUUID, userUUID, code string) {
 	f.deniedRemovals = append(f.deniedRemovals, [3]string{tenantUUID, userUUID, code})
 }

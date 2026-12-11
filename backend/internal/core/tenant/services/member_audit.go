@@ -18,6 +18,11 @@ const (
 	auditActionMembershipInvited = "tenant.membership.invited"
 	auditActionInviteRevoked     = "tenant.membership.invite_revoked"
 
+	// Lifecycle actions a member route may refuse: the same strings as
+	// compliance's ActionTenantDeleted / ActionTenantPlanChanged.
+	AuditActionTenantDeleted     = "tenant.deleted"
+	AuditActionTenantPlanChanged = "tenant.plan.changed"
+
 	auditResourceMembership = "tenant_membership"
 	auditResourceInvite     = "tenant_invite"
 )
@@ -65,4 +70,15 @@ func (s *Service) emitMemberAudit(ctx context.Context, tenantUUID, action, outco
 func (s *Service) AuditMemberRemovalDenied(ctx context.Context, tenantUUID, userUUID, code string) {
 	s.emitMemberAudit(ctx, tenantUUID, auditActionMembershipRemoved, "denied", auditResourceMembership, "",
 		map[string]any{"userUUID": userUUID, "code": code})
+}
+
+// AuditLifecycleDenied records an archive (tenant.deleted) or a plan
+// change (tenant.plan.changed) of an internal tenant that the member route
+// refused because the caller is neither its primary owner nor a platform
+// tenant administrator (tenant.primary_owner_required). Same denied-event
+// convention as AuditMemberRemovalDenied; the actor is a UUID, never an
+// e-mail.
+func (s *Service) AuditLifecycleDenied(ctx context.Context, tenantUUID, action, code string) {
+	s.emitMemberAudit(ctx, tenantUUID, action, "denied", "tenant", tenantUUID,
+		map[string]any{"code": code})
 }

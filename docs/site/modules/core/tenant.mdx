@@ -63,7 +63,7 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 | Global | `GET`/`POST /v1/tenants`, `POST /v1/tenants/accept-invite` | authenticated |
 | Per-tenant read | `/v1/tenants/{tenantId}`, `…/divisions` | `tenant.read` |
 | Per-tenant member list | `/v1/tenants/{tenantId}/members` | `tenant.member.read` |
-| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | `tenant.read` **+ MFA step-up** |
+| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | the route's own key (`tenant.update`, `tenant.delete`, `tenant.plan.update`, `tenant.member.remove`, `tenant.member.invite`) **+ MFA step-up** |
 | Platform admin — reads + non-destructive | most of `/v1/admin/tenants` and `/v1/admin/clients` | `system.tenants.admin` |
 | Platform admin — destructive / default | `PUT /v1/admin/tenants/default`, `DELETE /v1/admin/tenants/{tenantId}`, `POST /v1/admin/tenants/{tenantId}/purge` | `system.tenants.admin` **+ MFA step-up** |
 | Tier-2 self-service | `/v1/me/billing-identity`, `/v1/me/italian-billable` | authenticated, client surface |
@@ -73,6 +73,8 @@ The member list carries every member's e-mail, so only who manages the tenant re
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
 
 The tenant's **primary owner** (`ownerUserUUID`) cannot be removed through the per-tenant member route: `DELETE /v1/tenants/{tenantId}/members/{userUUID}` answers `403 tenant.primary_owner_protected` for that user unless the caller holds `system.tenants.admin`. Revoking the primary owner's `org_owner` binding on the authz routes is refused the same way, with the same code (see [authz](/modules/core/authz)).
+
+Archiving an **internal** tenant (`DELETE /v1/tenants/{tenantId}`) and changing its plan (`PATCH /v1/tenants/{tenantId}/plan`) are reserved to its primary owner and to callers holding `system.tenants.admin`: another `org_owner`, or an `org_admin` holding `tenant.plan.update`, gets `403 tenant.primary_owner_required`, and the refusal is recorded in the audit trail. External tenants are not concerned: whoever holds the key acts.
 
 On the same route, a caller cannot remove a member holding a tenant role they could not grant themselves: the route answers `403 tenant.member_not_removable` unless the caller's permissions in the tenant cover every role the member holds there. An `org_admin` therefore removes an `org_admin`, an `org_member` or an `org_viewer`, but not an `org_owner`. Removing yourself is always allowed, and a caller holding `system.tenants.admin` may remove anyone.
 

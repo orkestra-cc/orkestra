@@ -124,6 +124,7 @@ var goldenCodes = map[string]string{
 	"TenantSingleModeConflict":               "tenant.single_mode_conflict",
 	"TenantDefaultReassignmentRequired":      "tenant.default_reassignment_required",
 	"TenantPrimaryOwnerProtected":            "tenant.primary_owner_protected",
+	"TenantPrimaryOwnerRequired":             "tenant.primary_owner_required",
 	"TenantMemberNotRemovable":               "tenant.member_not_removable",
 	"TenantRoleInvalid":                      "tenant.role_invalid",
 	"TenantInviteEmailMismatch":              "tenant.invite_email_mismatch",
