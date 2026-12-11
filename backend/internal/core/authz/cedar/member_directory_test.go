@@ -19,6 +19,9 @@ func TestTenantMemberListOnlyForWhoManagesTheTenant(t *testing.T) {
 		{[]string{"org_member"}, false},
 		{[]string{"org_viewer"}, false},
 		{[]string{"org_member", "org_admin"}, true},
+		// Legacy pre-split membership names read like org_member/org_viewer.
+		{[]string{"operator"}, false},
+		{[]string{"guest"}, false},
 	} {
 		p := Principal{UserUUID: "u1", SystemRole: "operator", TenantRoles: tc.roles}
 		if d := e.IsAuthorized(p, "tenant.member.read", tenant); d.Allowed != tc.want {

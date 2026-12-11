@@ -63,6 +63,13 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `org_billing` | Non-system, filtered to the finance surfaces |
 | `org_viewer` | Non-system, read-only, except the member list (`tenant.member.read`) |
 
+**The member roster is for who manages the tenant.** The role bindings
+(`GET /v1/tenants/{tenantId}/authz/bindings`) name every member of the
+tenant with their role, so they follow the member list: besides
+`authz.role.read` the caller needs `tenant.member.read` in the tenant
+(`org_owner`, `org_admin`) or `system.tenants.admin`. `org_member` and
+`org_viewer` get `403`.
+
 **A guest is an observer inside a tenant too.** Whatever tenant role a
 person whose system role is `guest` holds — `org_owner` included — they keep
 only its read keys (`.read`, `.view`), what is about themselves (`.self`,

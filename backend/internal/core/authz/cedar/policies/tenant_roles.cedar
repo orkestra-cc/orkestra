@@ -133,7 +133,8 @@ permit (
     context.action_suffix != "admin"
 };
 
-// Operator: read-only + self-service actions on their tenant.
+// Operator: read-only + self-service actions on their tenant, without the
+// member list (as org_member).
 @id("tenant_roles.operator.read_self")
 permit (
     principal,
@@ -143,13 +144,14 @@ permit (
     principal has tenant_roles &&
     principal.tenant_roles.contains("operator") &&
     resource is Orkestra::Tenant &&
+    action != Action::"tenant.member.read" &&
     context has action_suffix &&
     (context.action_suffix == "read" ||
      context.action_suffix == "view" ||
      context.action_suffix == "self")
 };
 
-// Guest: read-only on their tenant.
+// Guest: read-only on their tenant, without the member list.
 @id("tenant_roles.guest.read_only")
 permit (
     principal,
@@ -159,6 +161,7 @@ permit (
     principal has tenant_roles &&
     principal.tenant_roles.contains("guest") &&
     resource is Orkestra::Tenant &&
+    action != Action::"tenant.member.read" &&
     context has action_suffix &&
     (context.action_suffix == "read" || context.action_suffix == "view")
 };

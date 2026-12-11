@@ -87,3 +87,36 @@ func TestHasPermission_MemberListFollowsTheTenantRole(t *testing.T) {
 		}
 	}
 }
+
+// The binding list (GET /v1/tenants/{id}/authz/bindings) names every member
+// of the tenant with their role: the same roster as the member list, minus
+// the e-mails, so it follows the same rule. CanReadTenantRoster answers it:
+// tenant.member.read in the tenant, or system.tenants.admin.
+func TestCanReadTenantRoster(t *testing.T) {
+	for _, tc := range []struct {
+		system, role string
+		want         bool
+	}{
+		{"operator", "org_owner", true},
+		{"operator", "org_admin", true},
+		{"operator", "org_member", false},
+		{"operator", "org_viewer", false},
+		{"guest", "org_owner", false},
+		{"administrator", "org_member", true}, // system.tenants.admin
+		{"manager", "org_member", false},
+	} {
+		svc, repo := newTier1Service(t, staticRoleLookup(tc.system))
+		_ = svc.RegisterPermissions(context.Background(), memberDirectorySpecs())
+		if err := svc.SeedSystemRoles(context.Background()); err != nil {
+			t.Fatalf("SeedSystemRoles: %v", err)
+		}
+		repo.seedBinding("b-1", "u-1", "tenant-X", repo.roleByName(tc.role).UUID)
+		got, err := svc.CanReadTenantRoster(context.Background(), "u-1", "tenant-X")
+		if err != nil {
+			t.Fatalf("%s + %s: %v", tc.system, tc.role, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s + %s: CanReadTenantRoster = %v, want %v", tc.system, tc.role, got, tc.want)
+		}
+	}
+}

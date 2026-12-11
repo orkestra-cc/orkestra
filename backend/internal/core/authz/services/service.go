@@ -339,15 +339,44 @@ func guestTenantKey(key string) bool {
 		strings.HasSuffix(key, ".own")
 }
 
-// isServiceAccount reports whether the user is a service account. Nil
-// lookup or a lookup error answers false: a kind that cannot be read is
-// not a proven machine principal, so the guest rule applies (fail closed).
-func (s *Service) isServiceAccount(ctx context.Context, userUUID string) bool {
+// CanReadTenantRoster reports whether actor may read who the members of
+// tenantID are — the member list (tenant module) and the binding list (GET
+// .../authz/bindings), which names every member with their role. Only who
+// manages the tenant: tenantMemberDirectoryKey in the tenant (org_owner,
+// org_admin) or system.tenants.admin (a platform tenant administrator). The
+// platform check runs first: for an administrator bound org_member the
+// tenant key is a role-table deny that Cedar's administrator permit would
+// allow, and asking it would log a divergence on every request.
+func (s *Service) CanReadTenantRoster(ctx context.Context, actor, tenantID string) (bool, error) {
+	if actor == "" || tenantID == "" {
+		return false, nil
+	}
+	admin, err := s.HasPermission(ctx, actor, "", "system.tenants.admin")
+	if err != nil {
+		return false, err
+	}
+	if admin {
+		return true, nil
+	}
+	return s.HasPermission(ctx, actor, tenantID, tenantMemberDirectoryKey)
+}
+
+// isServiceAccount reports whether the user is a service account, and
+// whether the answer is settled. Nil lookup answers (false, true): every
+// user reads as a person. A lookup error answers (false, false): a kind
+// that cannot be read is not a proven machine principal, so the guest rule
+// applies (fail closed), but the caller must not cache that verdict — a
+// service account caught by a brief outage would otherwise stay read-only
+// for the whole cache TTL.
+func (s *Service) isServiceAccount(ctx context.Context, userUUID string) (service, settled bool) {
 	if s.userKinds == nil {
-		return false
+		return false, true
 	}
 	kind, err := s.userKinds(ctx, userUUID)
-	return err == nil && kind == iface.UserKindService
+	if err != nil {
+		return false, false
+	}
+	return kind == iface.UserKindService, true
 }
 
 // UserSystemRoleLookup resolves a user's system role (from the user module).
@@ -664,8 +693,10 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 	// leaves service accounts out, and no other policy reads it.
 	// Unreadable reads as a person, as in GetEffectivePermissions.
 	userKind := ""
-	if systemRole == "guest" && s.isServiceAccount(ctx, userUUID) {
-		userKind = iface.UserKindService
+	if systemRole == "guest" {
+		if service, _ := s.isServiceAccount(ctx, userUUID); service {
+			userKind = iface.UserKindService
+		}
 	}
 	principal := cedar.Principal{
 		UserUUID:     userUUID,
@@ -1046,10 +1077,17 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// is about people. Tier-2 client users are not concerned either:
 	// userRoles reads the operator directory only, so they carry no system
 	// role here.
-	if tenantID != "" && systemRole == "guest" && !s.isServiceAccount(ctx, userUUID) {
-		for k := range perms {
-			if !guestTenantKey(k) {
-				delete(perms, k)
+	cacheable := genOK
+	if tenantID != "" && systemRole == "guest" {
+		service, settled := s.isServiceAccount(ctx, userUUID)
+		if !settled {
+			cacheable = false
+		}
+		if !service {
+			for k := range perms {
+				if !guestTenantKey(k) {
+					delete(perms, k)
+				}
 			}
 		}
 	}
@@ -1058,7 +1096,7 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	for k := range perms {
 		out = append(out, k)
 	}
-	if genOK {
+	if cacheable {
 		s.cacheSetAt(ctx, g, u, userUUID, tenantID, out)
 	}
 	return out, nil

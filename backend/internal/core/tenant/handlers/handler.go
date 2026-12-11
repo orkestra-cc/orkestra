@@ -476,7 +476,10 @@ func (h *Handler) listMembersScoped(ctx context.Context, in *tenantIDPath) (*mem
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
-	if !h.callerHasTenantPermission(ctx, in.TenantID, "tenant.member.read") && !h.callerIsTenantAdmin(ctx) {
+	// The platform check first: for an administrator bound org_member the
+	// tenant key is a role-table deny Cedar's administrator permit allows,
+	// and asking it would log a divergence on every request.
+	if !h.callerIsTenantAdmin(ctx) && !h.callerHasTenantPermission(ctx, in.TenantID, "tenant.member.read") {
 		return nil, huma.Error403Forbidden("listing the tenant members requires tenant.member.read")
 	}
 	return h.listMembers(ctx, in)

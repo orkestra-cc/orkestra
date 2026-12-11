@@ -86,7 +86,7 @@ Two route groups (`module.go:113-127`):
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/v1/tenants/{tenantId}/authz/roles` | List roles (system + custom scoped to this org) |
-| GET | `/v1/tenants/{tenantId}/authz/bindings` | List role bindings in the org |
+| GET | `/v1/tenants/{tenantId}/authz/bindings` | List role bindings in the org — every member with their role, so the handler also requires `tenant.member.read` in the tenant or `system.tenants.admin` (`Service.CanReadTenantRoster`); `org_member`/`org_viewer` get 403 |
 
 ### Per-org — the caller's own permissions (no permission gate)
 
@@ -158,7 +158,7 @@ Seeded by `services/service.go::SeedSystemRoles`. All 11 are stored as global ro
 |---|---|---|
 | `org_owner` | every non-system permission (`!System`) | Full tenant control. Cannot manage modules, other tenants, or platform users. |
 | `org_admin` | `org_owner` set minus `.delete` suffixes | Manages tenant resources but cannot remove them. |
-| `org_member` | non-system filtered to `.read`/`.view`/`.self`/`.own`, **minus `tenant.member.read`** | Read across the tenant plus self/own scopes, without the member list (`tenantMemberDirectoryKey`: every member with their e-mail is read only by `org_owner`/`org_admin`; `tenant_roles.cedar` mirrors it). |
+| `org_member` | non-system filtered to `.read`/`.view`/`.self`/`.own`, **minus `tenant.member.read`** (so no member list and no binding list, `CanReadTenantRoster`) | Read across the tenant plus self/own scopes, without the member list (`tenantMemberDirectoryKey`: every member with their e-mail is read only by `org_owner`/`org_admin`; `tenant_roles.cedar` mirrors it). |
 | `org_billing` | non-system filtered to `billing.*` / `payments.*` / `subscriptions.*` | Finance-surface only. Cedar dispatches via `context.action_module`. |
 | `org_viewer` | non-system filtered to `.read`/`.view`, **minus `tenant.member.read`** | Read-only across the tenant, without the member list (as `org_member`). The seed rewrites every system row at boot, so an existing database loses the key at the next restart. |
 

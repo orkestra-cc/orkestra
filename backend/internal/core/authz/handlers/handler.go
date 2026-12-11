@@ -408,9 +408,23 @@ func mapRoleDeleteError(ctx context.Context, err error) error {
 	}
 }
 
+// listBindings names every member of the tenant with their role: the
+// member roster, without e-mails. It follows the member list: behind
+// authz.role.read, which every tenant role holds, it also requires
+// tenant.member.read in the tenant or system.tenants.admin
+// (Service.CanReadTenantRoster). org_member and org_viewer get 403; a
+// failed check refuses.
 func (h *Handler) listBindings(ctx context.Context, in *listBindingsInput) (*bindingsOutput, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	actor, _ := ctxauth.GetUserUUID(ctx)
+	allowed, err := h.svc.CanReadTenantRoster(ctx, actor, in.TenantID)
+	if err != nil {
+		return nil, authzInternalError(ctx, "check who may list the bindings", err)
+	}
+	if !allowed {
+		return nil, huma.Error403Forbidden("listing the tenant's role bindings requires tenant.member.read")
 	}
 	bindings, err := h.svc.ListBindings(ctx, in.TenantID)
 	if err != nil {

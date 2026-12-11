@@ -151,3 +151,31 @@ func TestGuestInTenant_ShadowEvaluationStampsTheKind(t *testing.T) {
 		}
 	}
 }
+
+// A kind that could not be read leaves the guest read-only for that one
+// request, but the verdict is not cached: a service account caught by a
+// brief outage gets its writes back at the next request, not 60s later.
+func TestGuestInTenant_KindLookupFailureIsNotCached(t *testing.T) {
+	svc, repo, _ := newCacheTestService(t, staticRoleLookup("guest"))
+	svc.platformRoleGrants = make(map[string]struct{})
+	_ = svc.RegisterPermissions(context.Background(), guestSpecs())
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatalf("SeedSystemRoles: %v", err)
+	}
+	repo.seedBinding("b-1", "u-1", "tenant-X", repo.roleByName("org_owner").UUID)
+
+	failing := true
+	svc.userKinds = func(context.Context, string) (string, error) {
+		if failing {
+			return "", errors.New("mongo blip")
+		}
+		return iface.UserKindService, nil
+	}
+	if ok, _ := svc.HasPermission(context.Background(), "u-1", "tenant-X", "crm.contact.write"); ok {
+		t.Fatal("an unreadable kind must leave the guest read-only")
+	}
+	failing = false
+	if ok, _ := svc.HasPermission(context.Background(), "u-1", "tenant-X", "crm.contact.write"); !ok {
+		t.Fatal("the read-only verdict of a failed kind lookup was cached")
+	}
+}
