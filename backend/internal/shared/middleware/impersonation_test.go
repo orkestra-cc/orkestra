@@ -316,7 +316,6 @@ func TestImpersonationAudit_DedupesWithinTTL(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/whatever", nil)
 		req.Header.Set(TenantIDHeader, "tenant-X")
 		req.Header.Set(ImpersonateTenantHeader, "tenant-X")
-		req.Header.Set(ImpersonateTenantHeader, "tenant-X")
 		rec := httptest.NewRecorder()
 		m.setUserContext(rec, req, claims, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	}

@@ -582,7 +582,10 @@ func (m *AuthMiddleware) setUserContext(w http.ResponseWriter, r *http.Request, 
 	// everyone, admins included, so nobody impersonates by accident and a
 	// stale header can't leak data from another tenant.
 	if h != "" && !ok {
-		if optIn == "" {
+		// The opt-in must name this very tenant, whatever the audience
+		// (the operator mismatch above already answered; this also holds
+		// for any token that ever reaches here without one).
+		if optIn != h {
 			m.refuseTenantNotMember(w, r, h)
 			return
 		}
