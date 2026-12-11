@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -273,6 +274,11 @@ type Service struct {
 	// DeleteBinding guard. Wired by the authz module from the tenant
 	// service; nil (tenant module absent, unit tests) disables the guard.
 	lookupTenantOwner TenantOwnerLookup
+	// auditSink receives one compliance audit row per role or binding
+	// write (audit.go). Pushed by the compliance module through
+	// iface.AuditSinkSetter; nil (compliance not wired, unit tests) makes
+	// every emit a no-op.
+	auditSink iface.AuditSink
 	// lookupSessionRisk is wired post-InitAll via SetSessionRiskLookup
 	// because the auth module (which owns the auth_sessions repo) does
 	// not finish its own Init until after authz. Nil falls back to
@@ -1230,6 +1236,10 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 	if err := s.repo.InsertRole(ctx, role); err != nil {
 		return nil, err
 	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleCreated, "", auditResourceRole, role.UUID, map[string]any{
+		"name":        role.Name,
+		"permissions": perms,
+	})
 	return role, nil
 }
 
@@ -1301,6 +1311,8 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// checked.
 	if !existing.IsSystem && (input.Permissions != nil || input.IsActive != nil) {
 		if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
+			s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
+				map[string]any{"name": existing.Name})
 			return nil, err
 		}
 	}
@@ -1374,6 +1386,8 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	//     nothing in the evaluator reads a role's name, so retiring on
 	//     these was two platform-wide flushes for a patch that could not
 	//     move a single verdict.
+	// Described before the write, from the role as it stands.
+	auditMD := roleUpdateAuditMetadata(existing, fields, input)
 	touchesVerdicts := input.Permissions != nil || input.IsActive != nil
 	mutate := func() error { return s.repo.UpdateRoleFields(ctx, roleUUID, fields) }
 	var werr error
@@ -1388,6 +1402,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	if werr != nil {
 		return nil, werr
 	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleUpdated, "", auditResourceRole, roleUUID, auditMD)
 
 	return s.repo.GetRoleByUUID(ctx, roleUUID)
 }
@@ -1714,6 +1729,8 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// Whoever could not grant the role cannot delete it from under its
 	// holders (the cascade rule read backwards).
 	if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleDeleted, auditResourceRole, roleUUID, err,
+			map[string]any{"name": existing.Name})
 		return err
 	}
 	// A role delete is a REVOCATION: every binding pointing at it goes
@@ -1722,8 +1739,10 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// indefinitely, where writing leaves a stale verdict for at most the
 	// 60s TTL. The cascade delete and the role delete are one mutation
 	// for invalidation purposes, so both sit inside the closure.
-	return s.writeThenInvalidate(ctx, globalScope(), func() error {
-		removed, err := s.repo.DeleteBindingsByRoleUUID(ctx, roleUUID)
+	var removed int64
+	if err := s.writeThenInvalidate(ctx, globalScope(), func() error {
+		var err error
+		removed, err = s.repo.DeleteBindingsByRoleUUID(ctx, roleUUID)
 		if err != nil {
 			return fmt.Errorf("cascade bindings: %w", err)
 		}
@@ -1733,7 +1752,15 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor stri
 				slog.Int64("bindings", removed))
 		}
 		return s.repo.DeleteRole(ctx, roleUUID)
+	}); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleDeleted, "", auditResourceRole, roleUUID, map[string]any{
+		"name":            existing.Name,
+		"permissions":     slices.Clone(existing.Permissions),
+		"bindingsRemoved": removed,
 	})
+	return nil
 }
 
 func (s *Service) ListPermissions(ctx context.Context) ([]models.Permission, error) {
@@ -1863,6 +1890,11 @@ func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string,
 		return nil, err
 	}
 	s.afterBindingGrant(ctx, input.UserUUID, role.Name)
+	md := map[string]any{"userUUID": b.UserUUID, "roleUUID": b.RoleUUID, "roleName": b.RoleName}
+	if b.ExpiresAt != nil {
+		md["expiresAt"] = *b.ExpiresAt
+	}
+	s.emitAudit(ctx, tenantID, grantedBy, auditActionBindingGranted, "", auditResourceBinding, b.UUID, md)
 	return b, nil
 }
 
@@ -1935,15 +1967,22 @@ func (s *Service) ListBindings(ctx context.Context, tenantID string) ([]models.B
 // revocable only by an actor who could grant its role — see
 // assertBindingRevocable.
 func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor string) error {
+	md := s.bindingAuditMetadata(ctx, tenantID, uuid)
 	if err := s.assertPrimaryOwnerRevocable(ctx, tenantID, uuid, actor); err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
 		return err
 	}
 	if err := s.assertBindingRevocable(ctx, tenantID, uuid, actor); err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
 		return err
 	}
-	return s.writeThenInvalidate(ctx, globalScope(), func() error {
+	if err := s.writeThenInvalidate(ctx, globalScope(), func() error {
 		return s.repo.DeleteBinding(ctx, tenantID, uuid)
-	})
+	}); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, tenantID, actor, auditActionBindingRevoked, "", auditResourceBinding, uuid, md)
+	return nil
 }
 
 // assertBindingRevocable is the cascade rule read backwards for a single

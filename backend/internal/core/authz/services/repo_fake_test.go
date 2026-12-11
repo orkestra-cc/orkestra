@@ -355,11 +355,13 @@ func (r *fakeRepo) seedRole(uuid, name string, isSystem bool, perms []string, te
 func (r *fakeRepo) seedBinding(uuid, userUUID, tenantID, roleUUID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// RoleName is denormalized on the binding by the real repository.
 	r.bindings[uuid] = models.Binding{
 		UUID:     uuid,
 		UserUUID: userUUID,
 		TenantID: tenantID,
 		RoleUUID: roleUUID,
+		RoleName: r.roles[roleUUID].Name,
 	}
 }
 

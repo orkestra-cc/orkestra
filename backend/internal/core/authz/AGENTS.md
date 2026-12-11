@@ -247,13 +247,30 @@ Permission-evaluation rules (implemented in `services/service.go::GetEffectivePe
 - **`DeleteRole` cascades bindings — and so asks who is acting.** It takes the actor and refuses with `ErrRoleNotChangeable` (403 `authz.role_not_changeable`) a caller who does not cover the role, before anything is deleted. The service calls `DeleteBindingsByRoleUUID` before the role delete so nothing is left pointing at a nonexistent role. System roles refuse to delete regardless (via the repository's `isSystem=false` filter).
 - **Tenant deletion cascades bindings.** The authz module registers a `TenantPostDeleteHook` on the tenant service (`module.go::Init`) that calls `RemoveBindingsByTenant` for every deleted/purged tenant and then flushes the effective-permission cache — best-effort, and only when rows were actually removed (`TestRemoveBindingsByTenant_NoMatch_DoesNotFlush` pins the second half). **A failed flush never fails the hook**: the rows are gone, and an error there would surface as `tenant.cascade.hook_failed` — a false signal for a cascade that succeeded and only failed to retire a cache. The member-unbind hook (`RemoveBindingsByUserAndTenant`) is the same shape, with one more reason: `tenant.SetMemberRoles` calls it and then re-binds, so aborting between the two would leave the member unbound while the membership denorm still shows the role. Without this, dropped tenants leave dangling `org_owner` / `org_admin` / custom-role rows the evaluator would still consult if the tenant UUID were re-used. Global bindings (`tenantId=""`) are untouched — those carry platform system roles that outlive any single tenant.
 
+## Audit trail
+
+Every role and binding write that succeeds leaves one row in `compliance_audit_events`, emitted by the service (`services/audit.go`), so the tenant routes, an impersonating administrator and any in-process caller all leave it. The compliance module pushes the sink through `iface.AuditSinkSetter` under `module.ServiceAuthzService`; a nil sink (compliance not wired, unit tests) is a no-op, and a failed insert never fails the write (best effort, like every other emitter).
+
+| Action | When | Resource | Metadata |
+|---|---|---|---|
+| `authz.role.created` | `CreateRole` | `authz_role` / role UUID | `name`, `permissions` |
+| `authz.role.updated` | `UpdateRole` with at least one field | `authz_role` / role UUID | `name`; `previousName` when renamed; `descriptionChanged` (never the text); `permissionsAdded` / `permissionsRemoved`; `previousIsActive` + `isActive` when the patch carries `isActive` |
+| `authz.role.deleted` | `DeleteRole` | `authz_role` / role UUID | `name`, `permissions`, `bindingsRemoved` |
+| `authz.binding.granted` | `CreateBinding` | `authz_binding` / binding UUID | `userUUID`, `roleUUID`, `roleName`, `expiresAt` when set |
+| `authz.binding.revoked` | `DeleteBinding` | `authz_binding` / binding UUID | `userUUID`, `roleUUID`, `roleName` (read before the delete, best effort) |
+
+- **Refusals** of the cascade rule read backwards and of the primary-owner guard follow the existing denied-event convention (the action of the success, `outcome: "denied"`, `metadata.code`): `authz.role.updated` / `authz.role.deleted` with `authz.role_not_changeable`, `authz.binding.revoked` with `authz.binding_not_revocable` or `tenant.primary_owner_protected`. No other error writes a row.
+- **`EnsureBinding` and the cascades write no row of their own** (`RemoveBindingsByUserAndTenant`, `RemoveBindingsByTenant`, the bindings a role delete takes with it): they are the authz side of a membership or tenant write that the tenant module records, or counted in `bindingsRemoved`.
+- **Actor:** the `actor` / `grantedBy` the method received, never an e-mail; the `"system"` sentinel is written as `actorType: "system"` with no actor UUID.
+- **Impersonation:** a write made while impersonating the tenant (`ctxauth.IsImpersonating`) carries `metadata.impersonated: true` and `metadata.impersonatedTenantId`; the actor stays the authenticated user. The per-minute `admin.tenant.impersonate.*` row of the auth middleware is unchanged.
+
 ## What this module does NOT do
 
 - User identity and system-role storage → **user** module (`User.Role` field)
 - Org ownership, membership, plan entitlements → **tenant** module
 - Middleware enforcement → **`shared/middleware/auth.go`** consumes `HasPermission`
 - JWT claims — permissions are never embedded; only the system role and memberships are
-- Audit logging of role changes — there is no audit stream today; future work
+- Storing the audit trail → **compliance** module (`compliance_audit_events`); this module only emits through `iface.AuditSink` (see [Audit trail](#audit-trail))
 
 ## Rules
 
@@ -268,7 +285,7 @@ Permission-evaluation rules (implemented in `services/service.go::GetEffectivePe
 
 - **Permission domain tags** — tagging each permission as `system` / `technical` / `business` so the developer role can be seeded as "all system+technical permissions, read-only on business".
 - **TTL on `authz_bindings.expiresAt`** — flip the plain index to a TTL index so expired contractor grants auto-reap.
-- **Audit trail for role CRUD and binding CRUD** — part of future SOC2 work.
+- **Tamper-evident audit** — role and binding writes are audited (see [Audit trail](#audit-trail)), but through the best-effort sink into the plain append-only collection; the hash-chained, WORM-backed log of invariant 8 is still future SOC2 work.
 
 ## Org-scoping invariants (system-wide)
 
