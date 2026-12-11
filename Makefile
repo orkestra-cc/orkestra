@@ -382,6 +382,9 @@ backend-openapi-check:
 GOLANGCI_PINNED := $(shell sed -n 's/^golangci-lint *= *"\(.*\)"/\1/p' .mise.toml)
 GOLANGCI_ACTUAL := $(shell golangci-lint version 2>/dev/null | sed -n 's/.*has version \([0-9.]*\).*/\1/p')
 
+# --allow-serial-runners: two gates on one host lint at once, and without it the
+# run that misses golangci-lint's lock exits 3 ("parallel golangci-lint is
+# running"); with it, that run waits for the lock instead.
 backend-lint:
 	@if [ -n "$(GOLANGCI_PINNED)" ] && [ "$(GOLANGCI_ACTUAL)" != "$(GOLANGCI_PINNED)" ]; then \
 	  echo "✗ golangci-lint on PATH is '$(GOLANGCI_ACTUAL)', but .mise.toml pins $(GOLANGCI_PINNED)."; \
@@ -389,7 +392,7 @@ backend-lint:
 	    echo "    mise install golangci-lint"; \
 	  exit 1; \
 	fi
-	@cd backend && golangci-lint run --config=.golangci.yml
+	@cd backend && golangci-lint run --config=.golangci.yml --allow-serial-runners
 
 # `-race` requires cgo. CI runners have CGO_ENABLED=1 by default, but the
 # Go toolchain mise installs locally defaults to 0 — force it on so local
