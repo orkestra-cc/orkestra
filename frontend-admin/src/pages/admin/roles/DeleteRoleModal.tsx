@@ -1,6 +1,7 @@
 import { Alert, Button, Modal, Spinner } from 'react-bootstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { toast } from 'react-toastify';
+import { resolveErrorMessage } from 'helpers/errorMessage';
 import { Trans, useTranslation } from 'react-i18next';
 import { useDeleteRoleMutation, type Role } from 'store/api/tenantApi';
 
@@ -90,11 +91,16 @@ const DeleteRoleModal: React.FC<Props> = ({ tenantId, role, show, onHide }) => {
   );
 };
 
+// A code the console translates (errors.<code>, e.g.
+// authz.role_not_changeable) wins over the backend's English detail.
 function extractError(err: unknown, t: (key: string) => string): string {
   if (err && typeof err === 'object' && 'data' in err) {
-    const data = (err as { data?: { detail?: string; title?: string } }).data;
-    return (
-      data?.detail || data?.title || t('adminRoles.deleteModal.unknownError')
+    const data = (
+      err as { data?: { code?: string; detail?: string; title?: string } }
+    ).data;
+    return resolveErrorMessage(
+      data,
+      data?.title || t('adminRoles.deleteModal.unknownError')
     );
   }
   return String(err);

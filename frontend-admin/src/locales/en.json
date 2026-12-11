@@ -186,6 +186,10 @@
       "self_delete_forbidden": "You cannot delete your own account.",
       "last_admin_forbidden": "Refusing to remove the last active administrator."
     },
+    "authz": {
+      "binding_not_revocable": "You cannot revoke a role that carries permissions you do not hold in this tenant.",
+      "role_not_changeable": "This role carries permissions you do not hold in this tenant: you cannot change what it grants, disable, enable or delete it."
+    },
     "tenant": {
       "slug_already_in_use": "An organization with this slug already exists.",
       "primary_owner_protected": "Only a platform administrator can remove the tenant's primary owner or revoke their org_owner role.",
