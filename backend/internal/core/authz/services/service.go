@@ -1913,6 +1913,16 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 	if err != nil {
 		return nil, err
 	}
+	// Tenant rule: inside a tenant a binding takes a role of the global
+	// catalog or a custom role of that same tenant, never one of another
+	// tenant — whoever manages that tenant could widen it afterwards, past
+	// the cascade rule below, and reach this one. Answered as a role that
+	// does not exist, and before the active check, so the answer reveals
+	// nothing about roles elsewhere. At global scope the separation rule
+	// below keeps its own answer.
+	if tenantID != "" && !roleInBindingTenant(role, tenantID) {
+		return nil, repository.ErrNotFound
+	}
 	if !role.IsActive {
 		return nil, ErrRoleInactive
 	}
@@ -2729,6 +2739,16 @@ func validateBindingScope(role *models.Role, tenantID string) error {
 		return ErrTenantRoleNotGrantableGlobally
 	}
 	return nil
+}
+
+// roleInBindingTenant reports whether a binding scoped to tenantID ("" for
+// a global binding) may point at role: a role of the global catalog
+// (tenantId "") or a custom role of that same tenant. The single answer the
+// write path (validateBindingGrant) and every read of a binding's role
+// share, so a binding to a custom role of another tenant is refused when
+// written and conveys nothing if one is already in the data.
+func roleInBindingTenant(role *models.Role, tenantID string) bool {
+	return role != nil && (role.TenantID == "" || role.TenantID == tenantID)
 }
 
 // validateBindingCascade enforces the cascade rule: every permission the
