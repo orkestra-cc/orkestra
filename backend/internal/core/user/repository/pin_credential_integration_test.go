@@ -82,8 +82,11 @@ func TestPINWrites_MissingOrDeletedUser(t *testing.T) {
 	repo, cleanup := liveUserRepository(t)
 	defer cleanup()
 	ctx := context.Background()
-	seedPINUser(t, repo, bson.M{"uuid": "deleted", "deletedAt": time.Now()})
+	seedPINUser(t, repo, bson.M{"uuid": "deleted", "pinHash": "h", "deletedAt": time.Now()})
 	for _, id := range []string{"deleted", "missing"} {
+		if _, err := repo.ReserveFailedPIN(ctx, id, "h"); !errors.Is(err, ErrUserNotFound) {
+			t.Fatalf("ReserveFailedPIN(%s): got %v", id, err)
+		}
 		if err := repo.SetPINHash(ctx, id, "h"); !errors.Is(err, ErrUserNotFound) {
 			t.Fatalf("SetPINHash(%s): got %v", id, err)
 		}
