@@ -233,12 +233,17 @@ func TestMemberAudit_AcceptInviteBeyondInviterIsDenied(t *testing.T) {
 	}
 	// The inviter has since lost what the role confers.
 	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return false, nil })
-	actx := context.WithValue(context.Background(), ctxauth.KeyUserUUID, "u-actor")
-	if _, err := svc.AcceptInvite(actx, "u-actor", "invitee@example.test", inv.Token); !errors.Is(err, ErrRoleNotGrantable) {
+	// The invitee accepts: the row's actor is them, the inviter is in
+	// metadata.invitedBy.
+	actx := context.WithValue(context.Background(), ctxauth.KeyUserUUID, "u-invitee")
+	if _, err := svc.AcceptInvite(actx, "u-invitee", "invitee@example.test", inv.Token); !errors.Is(err, ErrRoleNotGrantable) {
 		t.Fatalf("AcceptInvite = %v, want ErrRoleNotGrantable", err)
 	}
 	e := onlyEvent(t, sink, "tenant.member.invite_accepted")
-	assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant_invite", inv.UUID)
+	if e.TenantID != tn.UUID || e.ActorUserID != "u-invitee" || e.ActorType != "user" || e.ActorEmail != "" ||
+		e.Outcome != "denied" || e.ResourceType != "tenant_invite" || e.ResourceID != inv.UUID {
+		t.Fatalf("event = %+v, want tenant=%s actor=u-invitee outcome=denied resource=tenant_invite/%s, no e-mail", e, tn.UUID, inv.UUID)
+	}
 	want := map[string]any{"role": "org_owner", "invitedBy": "u-actor", "code": errcode.TenantRoleNotGrantable}
 	if !reflect.DeepEqual(e.Metadata, want) {
 		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
