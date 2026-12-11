@@ -259,8 +259,13 @@ type repoBackend interface {
 // generation-keyed (see the Cache section below), so an invalidation is
 // one atomic INCR rather than a scan-and-delete.
 type Service struct {
-	repo  repoBackend
-	redis module.RedisClient
+	repo repoBackend
+	// crossTenantBindingsLogged holds the UUIDs of the bindings to a custom
+	// role of another tenant that GetEffectivePermissions has already
+	// reported, so each is logged once per process however often it is
+	// read (see ignoreCrossTenantBinding).
+	crossTenantBindingsLogged sync.Map
+	redis                     module.RedisClient
 	// mget is redis narrowed to the optional MGET extension, resolved
 	// once by setRedis. Nil when the configured client does not provide
 	// MGET, which disables the cache entirely (see MultiGetRedisClient).
@@ -1005,6 +1010,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		if err != nil || !role.IsActive {
 			continue
 		}
+		if s.ignoreCrossTenantBinding(b, role) {
+			continue
+		}
 		for _, p := range role.Permissions {
 			perms[p] = struct{}{}
 		}
@@ -1056,6 +1064,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 			if err != nil || !role.IsActive {
 				continue
 			}
+			if s.ignoreCrossTenantBinding(b, role) {
+				continue
+			}
 			for _, p := range role.Permissions {
 				if p == "*" {
 					continue
@@ -1100,6 +1111,26 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		s.cacheSetAt(ctx, g, u, userUUID, tenantID, out)
 	}
 	return out, nil
+}
+
+// ignoreCrossTenantBinding reports whether binding b points at a custom
+// role of another tenant (roleInBindingTenant), in which case it conveys
+// nothing. The write path refuses that shape; this is the defense for rows
+// written before it did. Each such binding is logged once per process,
+// with the binding, its tenant and the role's ids only — no holder
+// identifier: the binding id is enough to find the row.
+func (s *Service) ignoreCrossTenantBinding(b models.Binding, role *models.Role) bool {
+	if roleInBindingTenant(role, b.TenantID) {
+		return false
+	}
+	if _, seen := s.crossTenantBindingsLogged.LoadOrStore(b.UUID, struct{}{}); !seen && s.logger != nil {
+		s.logger.Warn("authz: ignoring a binding to a custom role of another tenant",
+			slog.String("binding", b.UUID),
+			slog.String("bindingTenant", b.TenantID),
+			slog.String("role", role.UUID),
+			slog.String("roleTenant", role.TenantID))
+	}
+	return true
 }
 
 func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.PermissionSpec) error {
