@@ -326,11 +326,21 @@ func mapRoleWriteError(ctx context.Context, operation string, err error) error {
 			offendingPermission(err)+" is platform-reserved and cannot be granted through a tenant role.")
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot give a role permissions you do not hold yourself")
+	case errors.Is(err, services.ErrRoleNotChangeable):
+		return roleNotChangeableError()
 	case errors.Is(err, services.ErrAuthzCacheUnavailable):
 		return cacheUnavailableError()
 	default:
 		return authzInternalError(ctx, operation, err)
 	}
+}
+
+// roleNotChangeableError renders the cascade rule read backwards on a
+// custom role: shared by the update and delete mappers, so the two routes
+// answer the same code and sentence.
+func roleNotChangeableError() error {
+	return errcode.Forbidden(errcode.AuthzRoleNotChangeable,
+		"This role carries permissions you do not hold in this tenant: you cannot change what it grants, disable, enable or delete it.")
 }
 
 // cacheUnavailableError renders the D27 gate's refusal. A GRANT retires
@@ -369,7 +379,7 @@ func (h *Handler) deleteRole(ctx context.Context, in *deleteRoleInput) (*struct{
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
-	if err := h.svc.DeleteRole(ctx, in.TenantID, in.Role); err != nil {
+	if err := h.svc.DeleteRole(ctx, in.TenantID, in.Role, roleActor(ctx)); err != nil {
 		return nil, mapRoleDeleteError(ctx, err)
 	}
 	return &struct{}{}, nil
@@ -389,6 +399,10 @@ func mapRoleDeleteError(ctx context.Context, err error) error {
 		return huma.Error404NotFound("role not found")
 	case errors.Is(err, services.ErrSystemRoleImmutable):
 		return huma.Error403Forbidden("system roles cannot be deleted")
+	case errors.Is(err, services.ErrRoleNotChangeable):
+		return roleNotChangeableError()
+	case errors.Is(err, services.ErrGranterRequired):
+		return huma.Error400BadRequest("the acting user is required")
 	default:
 		return authzInternalError(ctx, "delete the role", err)
 	}

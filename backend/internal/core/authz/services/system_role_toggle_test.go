@@ -230,10 +230,14 @@ func TestUpdateRole_SystemRoleToggleRequiresAnActor(t *testing.T) {
 // Custom roles are untouched by the gate: their own tenant-scope guard
 // already bounds who may edit them, and a tenant role is not platform
 // configuration. An "operator" actor — refused above on a system row —
-// disables one here without objection.
+// disables one here without objection. (The actor holds a tenant role
+// covering the custom one: changing what a custom role confers follows the
+// cascade rule — see role_lowering_test.go — and that is not this gate.)
 func TestUpdateRole_CustomRoleToggleUnaffectedByTheGate(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup("operator"))
 	repo.seedRole("role-c", "billing_reader", false, []string{"billing.invoice.read"}, "tenant-A")
+	repo.seedRole("role-owner", "billing_owner", false, []string{"billing.invoice.read"}, "tenant-A")
+	repo.seedBinding("b-owner", "org-owner-1", "tenant-A", "role-owner")
 
 	off := false
 	updated, err := svc.UpdateRole(context.Background(), "tenant-A", "role-c", "org-owner-1",

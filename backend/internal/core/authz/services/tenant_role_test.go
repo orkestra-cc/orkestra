@@ -192,6 +192,8 @@ func TestCanRemoveTenantMember_RoleShapes(t *testing.T) {
 	repo.seedBinding("b-high", "u-high", "t-1", "r-custom-high")
 	repo.seedBinding("b-stale", "u-stale", "t-1", "r-stale")
 	repo.seedBinding("b-expired", "u-expired", "t-1", "r-owner")
+	repo.seedRole("r-residue", "residue", false, []string{"tenant.read", "removed.module.delete"}, "t-1")
+	repo.seedBinding("b-residue", "u-residue", "t-1", "r-residue")
 	past := time.Now().Add(-time.Hour)
 	expired := repo.bindings["b-expired"]
 	expired.ExpiresAt = &past
@@ -205,6 +207,7 @@ func TestCanRemoveTenantMember_RoleShapes(t *testing.T) {
 		"u-high":    false, // custom role carrying tenant.delete
 		"u-stale":   true,  // platform key and "*" confer nothing in a tenant
 		"u-expired": true,  // expired org_owner binding confers nothing
+		"u-residue": true,  // a key no module registers confers nothing
 	} {
 		got, err := svc.CanRemoveTenantMember(ctx, "u-admin", "t-1", target)
 		if err != nil {

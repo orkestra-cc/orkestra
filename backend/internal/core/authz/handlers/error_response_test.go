@@ -320,3 +320,28 @@ func TestMapBindingDeleteError_NotRevocable(t *testing.T) {
 		t.Fatalf("ErrGranterRequired: want 400, got %T (%v)", err, err)
 	}
 }
+
+// Changing or deleting a custom role the caller could not grant is a 403
+// with its own catalog code on both role mappers; a delete without an actor
+// is the caller's 400, not a codeless 500.
+func TestMapRoleErrors_NotChangeable(t *testing.T) {
+	t.Parallel()
+	for name, mapper := range map[string]func(context.Context, error) error{
+		"write":  func(ctx context.Context, err error) error { return mapRoleWriteError(ctx, "update the role", err) },
+		"delete": mapRoleDeleteError,
+	} {
+		err := mapper(context.Background(), services.ErrRoleNotChangeable)
+		se, ok := err.(huma.StatusError)
+		if !ok || se.GetStatus() != 403 {
+			t.Fatalf("%s: want 403, got %T (%v)", name, err, err)
+		}
+		var coded *errcode.Error
+		if !errors.As(err, &coded) || coded.Code != errcode.AuthzRoleNotChangeable {
+			t.Fatalf("%s: want code %q, got %v", name, errcode.AuthzRoleNotChangeable, err)
+		}
+	}
+	err := mapRoleDeleteError(context.Background(), services.ErrGranterRequired)
+	if se, ok := err.(huma.StatusError); !ok || se.GetStatus() != 400 {
+		t.Fatalf("delete ErrGranterRequired: want 400, got %T (%v)", err, err)
+	}
+}

@@ -282,6 +282,16 @@ const AuthzCacheUnavailable = "authz.cache_unavailable"
 // 403.
 const AuthzBindingNotRevocable = "authz.binding_not_revocable"
 
+// AuthzRoleNotChangeable signals that a caller tried to change what a
+// custom tenant role confers — drop a permission, disable or re-enable it,
+// delete it — while the role carries permissions the caller does not hold
+// in the tenant: whoever could not grant the role cannot lower it for its
+// holders, nor hand it back. A rename or a new description is not checked;
+// a platform tenant administrator (system.tenants.admin) may change any
+// custom role. Emitted by PATCH and DELETE
+// /v1/tenants/{tenantId}/authz/roles/{roleId}. 403.
+const AuthzRoleNotChangeable = "authz.role_not_changeable"
+
 // --- tenant ---
 
 // TenantSlugAlreadyInUse signals that a tenant create or update would reuse an

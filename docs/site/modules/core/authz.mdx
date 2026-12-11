@@ -116,6 +116,8 @@ Every mutation is behind a step-up because each one grants or revokes effective 
 
 `PATCH .../roles/{roleId}` can also answer `403 authz.platform_admin_required` — see the system-role invariant below.
 
+`PATCH .../roles/{roleId}` (a new permission list or `isActive`, in either direction) and `DELETE .../roles/{roleId}` answer `403 authz.role_not_changeable` when the custom role, as it stands, carries a permission the caller does not hold in the tenant: whoever could not grant a role cannot lower it for its holders, delete it, or hand it back by re-enabling it. An `org_owner` can change every custom role of its tenant; an `org_admin` only those whose permissions it holds. Renaming a role or changing its description is not checked, and a caller holding `system.tenants.admin` is exempt.
+
 Two of them can answer `503 authz.cache_unavailable`: editing a role in a way that takes no permission away, and creating a binding. Those are the mutations that *grant* access **and** can change a verdict somebody already holds. The ones that take access away never answer it, and creating a role never does either — a role with no bindings changes nobody's permissions. Read that by direction rather than by HTTP verb.
 
 ## Permissions it contributes

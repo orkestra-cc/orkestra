@@ -128,6 +128,14 @@ var ErrPrimaryOwnerProtected = errors.New("authz: the primary owner's org_owner 
 // Handlers answer 403 errcode.AuthzBindingNotRevocable.
 var ErrBindingNotRevocable = errors.New("authz: the binding's role carries permissions the actor does not hold")
 
+// ErrRoleNotChangeable is returned when UpdateRole is asked to change what a
+// custom role confers (its permissions or its active state), or DeleteRole
+// to delete it, by an actor whose effective permissions in the tenant do not
+// cover the role as it stands: whoever could not grant the role cannot lower
+// it for its holders, nor hand it back by re-enabling it. Handlers answer 403
+// errcode.AuthzRoleNotChangeable.
+var ErrRoleNotChangeable = errors.New("authz: the role carries permissions the actor does not hold")
+
 // TenantOwnerLookup returns the primary owner (tenant.OwnerUserUUID) of a
 // tenant, or "" when the tenant has none or does not exist. Kept as a
 // callback so authz stays free of a direct tenant-module import.
@@ -1237,10 +1245,14 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 //
 // actor is the UUID of the caller the edit is written on behalf of, and
 // bounds what the role may carry exactly as it does in CreateRole (D21).
-// A patch that does not supply Permissions is not validated against it,
-// so a role already holding a key no module declares any more can still
-// be renamed or disabled. The literal "system" waives the cascade for
-// platform-issued writes; no in-tree caller passes it today.
+// A patch that does not supply Permissions is not validated against the
+// D21 list checks, so a role already holding a key no module declares any
+// more can still be renamed or disabled. A patch that changes what a
+// custom role confers (Permissions or IsActive, either direction) is also
+// checked against the role as it stands (assertRoleChangeable): the actor
+// must cover it, a key no module registers counting for nothing. The
+// literal "system" waives both cascades for platform-issued writes; no
+// in-tree caller passes it today.
 func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor string, input models.UpdateRoleInput) (*models.Role, error) {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
@@ -1274,6 +1286,21 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// does not.
 	if existing.IsSystem && input.IsActive != nil {
 		if err := s.assertPlatformAdmin(ctx, actor); err != nil {
+			return nil, err
+		}
+	}
+
+	// A patch that changes what a custom role confers — its permissions
+	// or its active state — reaches every holder: dropping a key or
+	// disabling the role lowers them, re-enabling it grants again. The
+	// D21 validator below checks the actor against the NEW list only, so
+	// the role as it stands is checked here (the cascade rule read
+	// backwards). A pure addition was already covered by the validator: a
+	// superset of the old list that the actor covers covers the old list
+	// too. A rename or a new description changes no verdict and is not
+	// checked.
+	if !existing.IsSystem && (input.Permissions != nil || input.IsActive != nil) {
+		if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
 			return nil, err
 		}
 	}
@@ -1363,6 +1390,40 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	}
 
 	return s.repo.GetRoleByUUID(ctx, roleUUID)
+}
+
+// assertRoleChangeable refuses a change to what a custom role confers — a
+// permission patch, an isActive patch, a delete — by an actor whose
+// effective permissions in the tenant do not cover the role as it stands,
+// weighed as tenantRoleCoveredBy weighs a held role (platform-only keys and
+// "*" dropped; an inactive role still counts). Without it an org_admin, who
+// holds authz.role.update but no .delete key, could strip tenant.delete
+// from a role it could never have granted, or disable it, lowering every
+// holder; and anyone with authz.role.delete could delete such a role,
+// taking its bindings with it. Returns ErrRoleNotChangeable (403
+// authz.role_not_changeable).
+//
+// Exempt: a platform tenant administrator (system.tenants.admin) and the
+// in-process "system" sentinel (no request can spell it: roleActor maps it
+// to ""). An empty actor is ErrGranterRequired, never a waiver. An actor
+// who holds the role covers it by construction, so a member can still
+// change a role of their own.
+func (s *Service) assertRoleChangeable(ctx context.Context, tenantID, actor string, role *models.Role) error {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return ErrGranterRequired
+	}
+	if actor == granterSystem || s.isPlatformTenantAdmin(ctx, actor) {
+		return nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	if !s.tenantRoleCoveredBy(role, perms) {
+		return ErrRoleNotChangeable
+	}
+	return nil
 }
 
 // assertPlatformAdmin refuses an actor who is not a platform
@@ -1501,10 +1562,11 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 // (system.tenants.admin) may remove anyone. Inactive roles are checked too
 // (re-activating one would hand its permissions back); a binding whose role
 // no longer exists confers nothing and is skipped. Each role is weighed by
-// what it can confer in the tenant, as GetEffectivePermissions reads a
-// tenant-scoped binding: platform-only keys and "*" are dropped first, so
-// stale data cannot make a member unremovable. An empty actor or the
-// "system" sentinel is (false, nil).
+// what it can confer in the tenant (tenantRoleCoveredBy): platform-only
+// keys and "*" are dropped first, as GetEffectivePermissions drops them
+// from a tenant-scoped binding, and so are keys no module registers any
+// more, so stale data cannot make a member unremovable. An empty actor or
+// the "system" sentinel is (false, nil).
 func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, target string) (bool, error) {
 	actor = strings.TrimSpace(actor)
 	if actor == "" || actor == granterSystem || tenantID == "" {
@@ -1545,16 +1607,36 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 // tenantRoleCoveredBy reports whether perms (an actor's effective
 // permissions in a tenant) cover what role can confer there: the cascade
 // rule's question, asked of a role somebody already holds. The role is
-// weighed as GetEffectivePermissions reads a tenant-scoped binding —
-// platform-only keys and "*" are dropped first — so stale data cannot make
-// a role untouchable. Its active state is deliberately ignored: an inactive
-// role hands its permissions back the moment it is re-enabled.
+// weighed by what it can open in the tenant, so stale data cannot make a
+// role, or the member holding it, untouchable:
+//
+//   - platform-only keys and "*" are dropped, as GetEffectivePermissions
+//     drops them from a tenant-scoped binding;
+//   - a key no module registers any more (the residue of a removed
+//     module) is dropped too: no route checks it. Only while the catalog
+//     is loaded — with an empty catalog nothing is dropped, so the check
+//     fails closed rather than open.
+//
+// Its active state is deliberately ignored: an inactive role hands its
+// permissions back the moment it is re-enabled.
 func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
-	systemKeys := s.systemPermissionSnapshot()
+	// Pure in-memory filtering, no I/O: safe to do under the read lock.
+	s.mu.RLock()
 	conferred := &models.Role{Permissions: filter(role.Permissions, func(p string) bool {
-		_, isSystem := systemKeys[p]
-		return p != "*" && !isSystem
+		if p == "*" {
+			return false
+		}
+		if _, isSystem := s.systemPermissionSet[p]; isSystem {
+			return false
+		}
+		if len(s.allPermissionSet) > 0 {
+			if _, known := s.allPermissionSet[p]; !known {
+				return false
+			}
+		}
+		return true
 	})}
+	s.mu.RUnlock()
 	return validateBindingCascade(conferred, perms) == nil
 }
 
@@ -1615,7 +1697,7 @@ func (s *Service) ensureSeeded(ctx context.Context) error {
 // ends up refused (system role), the binding cleanup will have been a
 // no-op because nothing is bound to a system role via this UUID unless an
 // operator did it explicitly, and in that case we'd want them gone anyway.
-func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID string) error {
+func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor string) error {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
 		return err
@@ -1628,6 +1710,11 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID string) err
 	// tenant A could delete tenant B's role (cascading B's bindings).
 	if existing.TenantID != tenantID {
 		return repository.ErrNotFound
+	}
+	// Whoever could not grant the role cannot delete it from under its
+	// holders (the cascade rule read backwards).
+	if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
+		return err
 	}
 	// A role delete is a REVOCATION: every binding pointing at it goes
 	// with it. Write-then-report, never a refusal (D27 as amended by
