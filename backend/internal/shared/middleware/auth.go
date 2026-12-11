@@ -12,6 +12,7 @@ import (
 
 	"github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/services"
+	"github.com/orkestra/backend/internal/shared/errcode"
 	"github.com/orkestra/backend/internal/shared/errors"
 	"github.com/orkestra/backend/internal/shared/utils"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
@@ -562,10 +563,13 @@ func (m *AuthMiddleware) setUserContext(w http.ResponseWriter, r *http.Request, 
 			m.sendMFARequired(w, r)
 			return
 		case impersonationBypassDenied:
-			m.sendErrorResponse(w, r, errors.AuthorizationError("not a member of requested tenant").
+			// Coded (errcode.TenantNotMember) so a client can tell "the
+			// tenant I sent is no longer mine" from any other refusal; the
+			// status, text and errors[] item are the pre-code ones.
+			m.writeAppError(w, r, errors.AuthorizationError("not a member of requested tenant").
 				WithOperation("resolve_tenant").
 				WithDetail("tenantId", h).
-				Build())
+				Build(), errcode.TenantNotMember)
 			return
 		case impersonationBypassAllowed:
 			ctx = impCtx
@@ -1851,6 +1855,17 @@ func (m *AuthMiddleware) sendMFARequired(w http.ResponseWriter, r *http.Request)
 
 // sendErrorResponse sends a structured error response using the error manager.
 func (m *AuthMiddleware) sendErrorResponse(w http.ResponseWriter, r *http.Request, appErr *errors.AppError) {
+	m.writeAppError(w, r, appErr, "")
+}
+
+// writeAppError writes the errorManager-routed envelope sendErrorResponse
+// has always written (logged and counted by the error manager), plus a
+// top-level `code` (an errcode constant) when code is not empty. An empty
+// code writes exactly the sendErrorResponse envelope. It is not a `send*`
+// method on purpose: TestCodedErrorEnvelopes_Golden pins the writeCodedError
+// family, and this is the sendErrorResponse family with one added field —
+// tenant_not_member_test.go pins its one coded use.
+func (m *AuthMiddleware) writeAppError(w http.ResponseWriter, r *http.Request, appErr *errors.AppError, code string) {
 	if correlationID := errors.GetCorrelationID(r.Context()); correlationID != "" {
 		appErr.CorrelationID = correlationID
 	}
@@ -1872,6 +1887,9 @@ func (m *AuthMiddleware) sendErrorResponse(w http.ResponseWriter, r *http.Reques
 				"value":    string(appErr.Code),
 			},
 		},
+	}
+	if code != "" {
+		response["code"] = code
 	}
 
 	json.NewEncoder(w).Encode(response)

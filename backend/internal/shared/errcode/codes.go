@@ -380,6 +380,13 @@ const TenantInviteExpired = "tenant.invite_expired"
 // redeemed. 409.
 const TenantInviteAlreadyAccepted = "tenant.invite_already_accepted"
 
+// TenantNotMember signals that the request's X-Tenant-ID names a tenant the
+// caller's token holds no membership in, and the caller may not impersonate
+// it (no system.tenants.admin). Emitted by the auth middleware before any
+// handler runs; the console reads it as "the workspace I am sending is no
+// longer mine" and re-checks its workspace against GET /v1/tenants. 403.
+const TenantNotMember = "tenant.not_member"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

@@ -52,6 +52,8 @@
       "auto": "Auto"
     },
     "nineDots": {
+      "workspaceLost": "You are no longer a member of “{{lost}}”: the console moved to “{{current}}”.",
+      "workspaceLostNone": "You are no longer a member of “{{lost}}”, and you have no other workspace.",
       "workspacesTitle": "Workspaces",
       "yourWorkspaces": "Your workspaces",
       "impersonateTenant": "Impersonate tenant",
@@ -188,6 +190,7 @@
       "slug_already_in_use": "An organization with this slug already exists.",
       "primary_owner_protected": "Only a platform administrator can remove the tenant's primary owner or revoke their org_owner role.",
       "primary_owner_required": "Only the tenant's primary owner or a platform administrator can archive this tenant or change its plan.",
+      "not_member": "You are not a member of this workspace (any more).",
       "member_not_removable": "You cannot remove a member whose tenant role carries permissions you do not hold.",
       "role_invalid": "The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing).",
       "invite_email_mismatch": "This invite was issued to another email address.",

@@ -132,6 +132,7 @@ var goldenCodes = map[string]string{
 	"TenantRoleNotGrantable":                 "tenant.role_not_grantable",
 	"TenantInviteExpired":                    "tenant.invite_expired",
 	"TenantInviteAlreadyAccepted":            "tenant.invite_already_accepted",
+	"TenantNotMember":                        "tenant.not_member",
 	"MarketingCardCodeCollision":             "marketing.card_code_collision",
 	"MarketingCardInvalidTransition":         "marketing.card_invalid_transition",
 	"RetrievalNotConfigured":                 "retrieval.not_configured",
