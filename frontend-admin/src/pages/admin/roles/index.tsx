@@ -3,8 +3,9 @@ import { Card, Col, Row, Tab, Tabs, Alert } from 'react-bootstrap';
 import { Trans, useTranslation } from 'react-i18next';
 import { useAppSelector } from 'store/hooks';
 import {
-  selectCurrentOrgId,
-  selectCurrentMembership
+  selectEffectiveOrgId,
+  selectCurrentMembership,
+  selectImpersonation
 } from 'store/slices/tenantSlice';
 import RolesTable from './RolesTable';
 import BindingsTable from './BindingsTable';
@@ -13,15 +14,23 @@ import BindingsTable from './BindingsTable';
  * Role Management page — per-tenant view of roles and bindings backed by the
  * authz module. Requires a tenant context (X-Tenant-ID header) so you must
  * have selected a tenant in the top navbar before opening this page.
+ *
+ * It reads the tenant the console serves: the impersonated one during an
+ * impersonation (baseApi sends it in X-Tenant-ID, and the backend answers
+ * /v1/tenants/{id}/authz/* only for that tenant), else the current org.
  */
 const RoleManagementPage: React.FC = () => {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get('tab') || 'roles';
-  const currentOrgId = useAppSelector(selectCurrentOrgId);
+  const orgId = useAppSelector(selectEffectiveOrgId);
+  const impersonation = useAppSelector(selectImpersonation);
   const currentMembership = useAppSelector(selectCurrentMembership);
+  const orgName = impersonation.tenantId
+    ? impersonation.tenantName
+    : currentMembership?.name;
 
-  if (!currentOrgId) {
+  if (!orgId) {
     return (
       <Row className="g-3">
         <Col xxl={12}>
@@ -46,7 +55,7 @@ const RoleManagementPage: React.FC = () => {
                   <Trans
                     i18nKey="adminRoles.intro"
                     values={{
-                      tenant: currentMembership?.name ?? currentOrgId
+                      tenant: orgName ?? orgId
                     }}
                     components={{ strong: <strong /> }}
                   />
@@ -71,10 +80,10 @@ const RoleManagementPage: React.FC = () => {
               className="mb-3"
             >
               <Tab eventKey="roles" title={t('adminRoles.tabs.roles')}>
-                <RolesTable tenantId={currentOrgId} />
+                <RolesTable tenantId={orgId} />
               </Tab>
               <Tab eventKey="bindings" title={t('adminRoles.tabs.bindings')}>
-                <BindingsTable tenantId={currentOrgId} />
+                <BindingsTable tenantId={orgId} />
               </Tab>
             </Tabs>
           </Card.Body>
