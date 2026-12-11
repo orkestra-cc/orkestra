@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"errors"
 
+	"github.com/orkestra/backend/internal/shared/errcode"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 	"github.com/orkestra/backend/pkg/sdk/iface"
 )
@@ -17,6 +19,7 @@ const (
 	auditActionMemberRoleChanged = "tenant.member.role_changed"
 	auditActionMembershipInvited = "tenant.membership.invited"
 	auditActionInviteRevoked     = "tenant.membership.invite_revoked"
+	auditActionInviteAccepted    = "tenant.member.invite_accepted"
 
 	// Lifecycle actions a member route may refuse: the same strings as
 	// compliance's ActionTenantDeleted / ActionTenantPlanChanged.
@@ -81,4 +84,21 @@ func (s *Service) AuditMemberRemovalDenied(ctx context.Context, tenantUUID, user
 func (s *Service) AuditLifecycleDenied(ctx context.Context, tenantUUID, action, code string) {
 	s.emitMemberAudit(ctx, tenantUUID, action, "denied", "tenant", tenantUUID,
 		map[string]any{"code": code})
+}
+
+// auditInviteNotGrantable records an invite refused because its role carries
+// permissions the inviter does not hold in the tenant (ErrRoleNotGrantable:
+// the authz cascade rule, checked against the inviter because the
+// acceptance binds as the platform granter), at creation
+// (tenant.membership.invited) or at acceptance
+// (tenant.member.invite_accepted). Same denied-event convention as
+// AuditMemberRemovalDenied, with what the success row carries — the role
+// and the inviter, never the invitee's e-mail — and the code. Any other
+// error writes no row.
+func (s *Service) auditInviteNotGrantable(ctx context.Context, tenantUUID, action, inviteUUID, role, invitedBy string, err error) {
+	if !errors.Is(err, ErrRoleNotGrantable) {
+		return
+	}
+	s.emitMemberAudit(ctx, tenantUUID, action, "denied", auditResourceInvite, inviteUUID,
+		map[string]any{"role": role, "invitedBy": invitedBy, "code": errcode.TenantRoleNotGrantable})
 }

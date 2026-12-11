@@ -14,6 +14,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
@@ -310,4 +311,73 @@ func TestAudit_SystemRoleToggleIsMarkedSystem(t *testing.T) {
 	if !reflect.DeepEqual(e.Metadata, want) {
 		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
 	}
+}
+
+// The cascade rule read forwards: a role or a binding may not confer a
+// permission the actor does not hold. Its refusals (403 "you cannot give a
+// role permissions you do not hold yourself" / "you cannot grant a role with
+// permissions you do not hold") leave a denied row like the refusals above:
+// the action of the success, Outcome "denied", the code in metadata.code,
+// and only what the success row would carry. The HTTP answer is unchanged
+// and carries no code; metadata.code names the refusal for the trail.
+func TestAudit_CreateRoleBeyondActorIsDenied(t *testing.T) {
+	svc, _, sink := auditFixture(t)
+	if _, err := svc.CreateRole(context.Background(), "t-1", "u-admin", models.CreateRoleInput{
+		Name: "deleter", Permissions: []string{"tenant.read", "tenant.delete"},
+	}); !errors.Is(err, ErrInsufficientPermissionsToGrant) {
+		t.Fatalf("CreateRole by org_admin with tenant.delete = %v, want ErrInsufficientPermissionsToGrant", err)
+	}
+	e := sink.only(t)
+	assertAuditHead(t, e, "authz.role.created", "denied", "u-admin", "authz_role", "")
+	want := map[string]any{"name": "deleter", "code": "authz.permissions_not_held"}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+func TestAudit_UpdateRoleBeyondActorIsDenied(t *testing.T) {
+	svc, _, sink := auditFixture(t)
+	if _, err := svc.UpdateRole(context.Background(), "t-1", "r-reader", "u-admin", models.UpdateRoleInput{
+		Permissions: []string{"tenant.read", "tenant.member.read", "tenant.delete"},
+	}); !errors.Is(err, ErrInsufficientPermissionsToGrant) {
+		t.Fatalf("UpdateRole by org_admin adding tenant.delete = %v, want ErrInsufficientPermissionsToGrant", err)
+	}
+	e := sink.only(t)
+	assertAuditHead(t, e, "authz.role.updated", "denied", "u-admin", "authz_role", "r-reader")
+	want := map[string]any{"name": "reader", "code": "authz.permissions_not_held"}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+func TestAudit_CreateBindingBeyondActorIsDenied(t *testing.T) {
+	svc, _, sink := auditFixture(t)
+	if _, err := svc.CreateBinding(context.Background(), "t-1", "u-admin", models.CreateBindingInput{
+		UserUUID: "u-new", RoleUUID: "r-closer",
+	}); !errors.Is(err, ErrInsufficientPermissionsToGrant) {
+		t.Fatalf("CreateBinding by org_admin of closer = %v, want ErrInsufficientPermissionsToGrant", err)
+	}
+	e := sink.only(t)
+	assertAuditHead(t, e, "authz.binding.granted", "denied", "u-admin", "authz_binding", "")
+	want := map[string]any{"userUUID": "u-new", "roleUUID": "r-closer", "roleName": "closer", "code": "authz.permissions_not_held"}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+// The other refusals of a grant or a role write (unknown key, inactive or
+// missing role, …) are validation, not the cascade rule: no row.
+func TestAudit_GrantValidationRefusalsWriteNothing(t *testing.T) {
+	svc, _, sink := auditFixture(t)
+	if _, err := svc.CreateBinding(context.Background(), "t-1", "u-owner", models.CreateBindingInput{
+		UserUUID: "u-new", RoleUUID: "r-dormant",
+	}); !errors.Is(err, ErrRoleInactive) {
+		t.Fatalf("CreateBinding of an inactive role = %v, want ErrRoleInactive", err)
+	}
+	if _, err := svc.CreateRole(context.Background(), "t-1", "u-owner", models.CreateRoleInput{
+		Name: "odd", Permissions: []string{"no.such.key"},
+	}); !errors.Is(err, ErrUnknownPermission) {
+		t.Fatalf("CreateRole with an unknown key = %v, want ErrUnknownPermission", err)
+	}
+	sink.none(t)
 }

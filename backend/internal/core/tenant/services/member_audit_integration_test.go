@@ -10,6 +10,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -200,5 +201,46 @@ func TestMemberAudit_ImpersonatedWriteIsMarked(t *testing.T) {
 	}
 	if !marked {
 		t.Fatal("tenant.member.attached made impersonating is not marked")
+	}
+}
+
+// An invite naming a role the inviter could not grant (the authz cascade
+// rule, checked here because the acceptance binds as the platform granter)
+// is refused with tenant.role_not_grantable, at creation and again at
+// acceptance. Both refusals leave a denied row with what the success row
+// carries — the role and the inviter, never the invitee's e-mail — and the
+// code.
+func TestMemberAudit_InviteBeyondInviterIsDenied(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return false, nil })
+	if _, err := svc.CreateInvite(ctx, tn.UUID, "u-actor", models.InviteInput{Email: "invitee@example.test", Roles: []string{"org_owner"}}); !errors.Is(err, ErrRoleNotGrantable) {
+		t.Fatalf("CreateInvite = %v, want ErrRoleNotGrantable", err)
+	}
+	e := onlyEvent(t, sink, "tenant.membership.invited")
+	assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant_invite", "")
+	want := map[string]any{"role": "org_owner", "invitedBy": "u-actor", "code": errcode.TenantRoleNotGrantable}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+func TestMemberAudit_AcceptInviteBeyondInviterIsDenied(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return true, nil })
+	inv, err := svc.CreateInvite(ctx, tn.UUID, "u-actor", models.InviteInput{Email: "invitee@example.test", Roles: []string{"org_owner"}})
+	if err != nil {
+		t.Fatalf("CreateInvite: %v", err)
+	}
+	// The inviter has since lost what the role confers.
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return false, nil })
+	actx := context.WithValue(context.Background(), ctxauth.KeyUserUUID, "u-actor")
+	if _, err := svc.AcceptInvite(actx, "u-actor", "invitee@example.test", inv.Token); !errors.Is(err, ErrRoleNotGrantable) {
+		t.Fatalf("AcceptInvite = %v, want ErrRoleNotGrantable", err)
+	}
+	e := onlyEvent(t, sink, "tenant.member.invite_accepted")
+	assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant_invite", inv.UUID)
+	want := map[string]any{"role": "org_owner", "invitedBy": "u-actor", "code": errcode.TenantRoleNotGrantable}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
 	}
 }

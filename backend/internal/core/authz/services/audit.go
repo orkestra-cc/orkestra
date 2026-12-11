@@ -23,6 +23,14 @@ const (
 
 	auditResourceRole    = "authz_role"
 	auditResourceBinding = "authz_binding"
+
+	// auditCodePermissionsNotHeld names, in metadata.code of a denied row,
+	// a refusal of the cascade rule read forwards
+	// (ErrInsufficientPermissionsToGrant): a role written or a binding
+	// granted would confer a permission the actor does not hold. It lives
+	// in the audit trail only: the 403 those writes answer carries no code,
+	// and this change leaves the answer as it is.
+	auditCodePermissionsNotHeld = "authz.permissions_not_held"
 )
 
 // The compliance module finds the service through this interface: a
@@ -66,12 +74,16 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 }
 
 // deniedAuditCode maps the refusals this module records to their error
-// code. Only the cascade rule read backwards and the primary-owner guard
-// are recorded, with the existing denied-event convention (the action of
-// the success, Outcome "denied", metadata.code — see the tenant module's
-// emitDefaultGuardDenied); every other error writes no row.
+// code. Only the cascade rule, forwards (a role or a binding beyond the
+// actor) and backwards (a role or a binding the actor could not grant), and
+// the primary-owner guard are recorded, with the existing denied-event
+// convention (the action of the success, Outcome "denied", metadata.code —
+// see the tenant module's emitDefaultGuardDenied); every other error writes
+// no row.
 func deniedAuditCode(err error) (string, bool) {
 	switch {
+	case errors.Is(err, ErrInsufficientPermissionsToGrant):
+		return auditCodePermissionsNotHeld, true
 	case errors.Is(err, ErrRoleNotChangeable):
 		return errcode.AuthzRoleNotChangeable, true
 	case errors.Is(err, ErrBindingNotRevocable):
@@ -159,4 +171,21 @@ func (s *Service) bindingAuditMetadata(ctx context.Context, tenantID, bindingUUI
 		}
 	}
 	return md
+}
+
+// emitGrantDenied records a binding grant the cascade rule refused, with
+// what the authz.binding.granted row of the success would carry (the
+// grantee, the role) and the code. Every other refusal of the grant is
+// validation and writes no row. The role is read again only on that
+// refusal: validateBindingGrant found it, in the tenant, before the
+// cascade ran; a lookup that fails leaves the row without the role's name.
+func (s *Service) emitGrantDenied(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput, err error) {
+	if s.auditSink == nil || !errors.Is(err, ErrInsufficientPermissionsToGrant) {
+		return
+	}
+	md := map[string]any{"userUUID": input.UserUUID, "roleUUID": input.RoleUUID}
+	if role, lookupErr := s.repo.GetRoleByUUID(ctx, input.RoleUUID); lookupErr == nil && role != nil {
+		md["roleName"] = role.Name
+	}
+	s.emitDenied(ctx, tenantID, grantedBy, auditActionBindingGranted, auditResourceBinding, "", err, md)
 }

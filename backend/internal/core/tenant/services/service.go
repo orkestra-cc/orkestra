@@ -1923,6 +1923,7 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 		return nil, err
 	}
 	if err := s.checkInviterCanGrant(ctx, invitedBy, tenantUUID, role); err != nil {
+		s.auditInviteNotGrantable(ctx, tenantUUID, auditActionMembershipInvited, "", role, invitedBy, err)
 		return nil, err
 	}
 	raw, hash, err := generateInviteToken()
@@ -2013,6 +2014,7 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	// acceptance so an invite from before the check, or from somebody who
 	// has since lost the permissions, cannot grant more than they could.
 	if err := s.checkInviterCanGrant(ctx, inv.InvitedBy, inv.TenantUUID, role); err != nil {
+		s.auditInviteNotGrantable(ctx, inv.TenantUUID, auditActionInviteAccepted, inv.UUID, role, inv.InvitedBy, err)
 		return nil, err
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
@@ -2060,7 +2062,7 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     inv.TenantUUID,
 		ActorUserID:  userUUID,
-		Action:       "tenant.member.invite_accepted",
+		Action:       auditActionInviteAccepted,
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
 		Metadata:     acceptedMD,

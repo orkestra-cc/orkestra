@@ -1372,6 +1372,8 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 	}
 	perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleCreated, auditResourceRole, "", err,
+			map[string]any{"name": name})
 		return nil, err
 	}
 	role := &models.Role{
@@ -1485,6 +1487,8 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		// (edge case 13).
 		perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 		if err != nil {
+			s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
+				map[string]any{"name": existing.Name})
 			return nil, err
 		}
 		fields["permissions"] = perms
@@ -2012,6 +2016,7 @@ func (s *Service) afterBindingGrant(ctx context.Context, userUUID, roleName stri
 func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, error) {
 	role, err := s.validateBindingGrant(ctx, tenantID, grantedBy, input)
 	if err != nil {
+		s.emitGrantDenied(ctx, tenantID, grantedBy, input, err)
 		return nil, err
 	}
 	b := &models.Binding{
