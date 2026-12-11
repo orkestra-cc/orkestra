@@ -92,3 +92,36 @@ describe('RoleManagementPage tenant', () => {
     expect(screen.getByText('Home Org')).toBeInTheDocument();
   });
 });
+
+// The role bindings name every member of the tenant, so they are for who
+// manages it — tenant.member.read (org_owner, org_admin) or
+// system.tenants.admin. The backend answers 403 otherwise; the page does
+// not offer the tab, even when the URL asks for it.
+describe('RoleManagementPage bindings tab', () => {
+  const withPermissions = (permissions: string[]) => ({
+    ...tenantState(false),
+    permissions,
+    systemRole: 'operator'
+  });
+
+  it('shows the bindings tab to who may read the member list', async () => {
+    stubRoles();
+    renderWithProviders(<RoleManagementPage />, {
+      preloadedState: {
+        tenant: withPermissions(['authz.role.read', 'tenant.member.read'])
+      }
+    });
+    expect(await screen.findByText('home-role')).toBeInTheDocument();
+    expect(screen.getByText('Role Bindings')).toBeInTheDocument();
+  });
+
+  it('hides the bindings tab, even from ?tab=bindings, without it', async () => {
+    stubRoles();
+    renderWithProviders(<RoleManagementPage />, {
+      preloadedState: { tenant: withPermissions(['authz.role.read']) },
+      routerEntries: ['/admin/roles?tab=bindings']
+    });
+    expect(await screen.findByText('home-role')).toBeInTheDocument();
+    expect(screen.queryByText('Role Bindings')).not.toBeInTheDocument();
+  });
+});

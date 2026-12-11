@@ -7,8 +7,14 @@ import {
   selectCurrentMembership,
   selectImpersonation
 } from 'store/slices/tenantSlice';
+import { useAuth } from 'hooks/auth/useAuthRTK';
 import RolesTable from './RolesTable';
 import BindingsTable from './BindingsTable';
+
+// The role bindings name every member of the tenant: like the member list,
+// they are for who manages it. The backend answers 403 without one of these
+// keys, so the tab is not offered.
+const BINDINGS_PERMISSIONS = ['tenant.member.read', 'system.tenants.admin'];
 
 /**
  * Role Management page — per-tenant view of roles and bindings backed by the
@@ -22,7 +28,11 @@ import BindingsTable from './BindingsTable';
 const RoleManagementPage: React.FC = () => {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get('tab') || 'roles';
+  const { hasAnyPermission } = useAuth();
+  const canSeeBindings = hasAnyPermission(BINDINGS_PERMISSIONS);
+  const requestedTab = searchParams.get('tab') || 'roles';
+  const tab =
+    requestedTab === 'bindings' && !canSeeBindings ? 'roles' : requestedTab;
   const orgId = useAppSelector(selectEffectiveOrgId);
   const impersonation = useAppSelector(selectImpersonation);
   const currentMembership = useAppSelector(selectCurrentMembership);
@@ -82,9 +92,11 @@ const RoleManagementPage: React.FC = () => {
               <Tab eventKey="roles" title={t('adminRoles.tabs.roles')}>
                 <RolesTable tenantId={orgId} />
               </Tab>
-              <Tab eventKey="bindings" title={t('adminRoles.tabs.bindings')}>
-                <BindingsTable tenantId={orgId} />
-              </Tab>
+              {canSeeBindings && (
+                <Tab eventKey="bindings" title={t('adminRoles.tabs.bindings')}>
+                  <BindingsTable tenantId={orgId} />
+                </Tab>
+              )}
             </Tabs>
           </Card.Body>
         </Card>
