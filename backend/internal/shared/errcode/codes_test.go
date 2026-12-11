@@ -116,6 +116,7 @@ var goldenCodes = map[string]string{
 	"AuthzSystemPermissionForbidden":         "authz.system_permission_forbidden",
 	"AuthzPlatformAdminRequired":             "authz.platform_admin_required",
 	"AuthzCacheUnavailable":                  "authz.cache_unavailable",
+	"AuthzBindingNotRevocable":               "authz.binding_not_revocable",
 	"TenantSlugAlreadyInUse":                 "tenant.slug_already_in_use",
 	"TenantProvisioningLocked":               "tenant.provisioning_locked",
 	"TenantInternalModeInvalid":              "tenant.internal_mode_invalid",

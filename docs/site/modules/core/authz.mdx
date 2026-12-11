@@ -112,7 +112,7 @@ Separately, `iface.AuthzRoleLister.ActiveRoleIDs(user, tenant)` lists the active
 
 Every mutation is behind a step-up because each one grants or revokes effective permissions. Each also carries its own permission key (`authz.role.create`, `authz.role.update`, `authz.role.delete`, `authz.binding.create`, `authz.binding.delete`) rather than the read key.
 
-`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role.
+`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role. It answers `403 authz.binding_not_revocable` when the binding belongs to another member and its role carries a permission the caller does not hold in the tenant: whoever could not grant a role cannot revoke it. Giving up one's own role and a caller holding `system.tenants.admin` are exempt.
 
 `PATCH .../roles/{roleId}` can also answer `403 authz.platform_admin_required` — see the system-role invariant below.
 

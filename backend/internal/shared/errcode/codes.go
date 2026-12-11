@@ -273,6 +273,15 @@ const AuthzPlatformAdminRequired = "authz.platform_admin_required"
 // this code is never emitted.
 const AuthzCacheUnavailable = "authz.cache_unavailable"
 
+// AuthzBindingNotRevocable signals that a caller tried to revoke another
+// member's role binding whose role carries permissions the caller does not
+// hold in the tenant: the cascade rule read backwards (whoever could not
+// grant a role cannot take it away). Revoking one's own binding stays
+// allowed; a platform tenant administrator (system.tenants.admin) may revoke
+// anything. Emitted by DELETE /v1/tenants/{tenantId}/authz/bindings/{id}.
+// 403.
+const AuthzBindingNotRevocable = "authz.binding_not_revocable"
+
 // --- tenant ---
 
 // TenantSlugAlreadyInUse signals that a tenant create or update would reuse an

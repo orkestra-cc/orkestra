@@ -1597,3 +1597,18 @@ func TestRemoveBindingsByUserAndTenant_NoMatch_DoesNotFlush(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A revocation the backward cascade refuses writes nothing, so it must
+// retire nothing either — otherwise anyone holding authz.binding.delete
+// could flush every user's verdicts at request rate with refused calls.
+func TestDeleteBinding_NotRevocableBumpsNothing(t *testing.T) {
+	svc, repo, mr := newCacheTestService(t, staticRoleLookup(""))
+	repo.seedRole("role-X", "billing_reader", false, []string{"billing.invoice.read"}, "tenant-A")
+	repo.seedBinding("b-1", "u-target", "tenant-A", "role-X")
+	rec := recordCommands(t, mr)
+
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "actor-with-nothing"); !errors.Is(err, ErrBindingNotRevocable) {
+		t.Fatalf("err = %v, want ErrBindingNotRevocable", err)
+	}
+	assertNoGenerationBump(t, mr, rec)
+}

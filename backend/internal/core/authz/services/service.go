@@ -122,6 +122,12 @@ var ErrAuthzCacheUnavailable = errors.New("authz: permission cache unavailable")
 // 403 errcode.TenantPrimaryOwnerProtected.
 var ErrPrimaryOwnerProtected = errors.New("authz: the primary owner's org_owner binding can only be revoked by a platform administrator")
 
+// ErrBindingNotRevocable is returned when DeleteBinding is asked to revoke
+// another member's binding to a role the actor could not grant: the cascade
+// rule read backwards, as CanRemoveTenantMember reads it for a removal.
+// Handlers answer 403 errcode.AuthzBindingNotRevocable.
+var ErrBindingNotRevocable = errors.New("authz: the binding's role carries permissions the actor does not hold")
+
 // TenantOwnerLookup returns the primary owner (tenant.OwnerUserUUID) of a
 // tenant, or "" when the tenant has none or does not exist. Kept as a
 // callback so authz stays free of a direct tenant-module import.
@@ -1507,7 +1513,7 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 	if actor == strings.TrimSpace(target) {
 		return true, nil
 	}
-	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+	if s.isPlatformTenantAdmin(ctx, actor) {
 		return true, nil
 	}
 	bindings, err := s.repo.ListActiveBindingsForUser(ctx, target, tenantID)
@@ -1521,7 +1527,6 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 	if err != nil {
 		return false, fmt.Errorf("authz: resolve actor perms: %w", err)
 	}
-	systemKeys := s.systemPermissionSnapshot()
 	for _, b := range bindings {
 		role, err := s.repo.GetRoleByUUID(ctx, b.RoleUUID)
 		if err != nil {
@@ -1530,18 +1535,35 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 			}
 			return false, err
 		}
-		conferred := &models.Role{Permissions: filter(role.Permissions, func(p string) bool {
-			_, isSystem := systemKeys[p]
-			return p != "*" && !isSystem
-		})}
-		if err := validateBindingCascade(conferred, perms); err != nil {
-			if errors.Is(err, ErrInsufficientPermissionsToGrant) {
-				return false, nil
-			}
-			return false, err
+		if !s.tenantRoleCoveredBy(role, perms) {
+			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// tenantRoleCoveredBy reports whether perms (an actor's effective
+// permissions in a tenant) cover what role can confer there: the cascade
+// rule's question, asked of a role somebody already holds. The role is
+// weighed as GetEffectivePermissions reads a tenant-scoped binding —
+// platform-only keys and "*" are dropped first — so stale data cannot make
+// a role untouchable. Its active state is deliberately ignored: an inactive
+// role hands its permissions back the moment it is re-enabled.
+func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
+	systemKeys := s.systemPermissionSnapshot()
+	conferred := &models.Role{Permissions: filter(role.Permissions, func(p string) bool {
+		_, isSystem := systemKeys[p]
+		return p != "*" && !isSystem
+	})}
+	return validateBindingCascade(conferred, perms) == nil
+}
+
+// isPlatformTenantAdmin reports whether actor holds system.tenants.admin,
+// the gate of the /v1/admin/tenants surface: the one exemption the backward
+// cascade checks share. A lookup error is a plain "no".
+func (s *Service) isPlatformTenantAdmin(ctx context.Context, actor string) bool {
+	ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin)
+	return err == nil && ok
 }
 
 func (s *Service) ListRoles(ctx context.Context, tenantID string) ([]models.Role, error) {
@@ -1822,14 +1844,83 @@ func (s *Service) ListBindings(ctx context.Context, tenantID string) ([]models.B
 //
 // The primary owner's org_owner binding is protected: only an actor holding
 // system.tenants.admin (the gate of the /v1/admin/tenants surface) may revoke
-// it — see assertPrimaryOwnerRevocable.
+// it — see assertPrimaryOwnerRevocable. Any other member's binding is
+// revocable only by an actor who could grant its role — see
+// assertBindingRevocable.
 func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor string) error {
 	if err := s.assertPrimaryOwnerRevocable(ctx, tenantID, uuid, actor); err != nil {
+		return err
+	}
+	if err := s.assertBindingRevocable(ctx, tenantID, uuid, actor); err != nil {
 		return err
 	}
 	return s.writeThenInvalidate(ctx, globalScope(), func() error {
 		return s.repo.DeleteBinding(ctx, tenantID, uuid)
 	})
+}
+
+// assertBindingRevocable is the cascade rule read backwards for a single
+// revocation, as CanRemoveTenantMember reads it for a removal: the actor's
+// effective permissions in the tenant must cover the role of the binding
+// being revoked, otherwise ErrBindingNotRevocable (403
+// authz.binding_not_revocable). Without it anyone holding
+// authz.binding.delete through a custom tenant role could strip an
+// org_owner of their role.
+//
+// Exempt: a member giving up a binding of their own, a platform tenant
+// administrator (system.tenants.admin), and the in-process "system"
+// sentinel (no request can spell it: the handler maps it to ""). A binding
+// that confers nothing — expired, or pointing at a deleted role — is
+// revocable by whoever passed the route gate; an inactive role still counts.
+// An empty actor is ErrGranterRequired, never a waiver. A binding that is
+// not in the tenant falls through, so the repository answers its usual
+// ErrNotFound.
+func (s *Service) assertBindingRevocable(ctx context.Context, tenantID, bindingUUID, actor string) error {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return ErrGranterRequired
+	}
+	if actor == granterSystem {
+		return nil
+	}
+	// No tenantID == "" shortcut: the repository deletes by (uuid,
+	// tenantId), so an empty tenant would reach a GLOBAL binding, and the
+	// check below weighs it at global scope like any other.
+	bindings, err := s.repo.ListBindingsByTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: load binding before revoke: %w", err)
+	}
+	var target *models.Binding
+	for i := range bindings {
+		if bindings[i].UUID == bindingUUID {
+			target = &bindings[i]
+			break
+		}
+	}
+	if target == nil || target.UserUUID == actor {
+		return nil
+	}
+	if target.ExpiresAt != nil && !target.ExpiresAt.After(time.Now()) {
+		return nil
+	}
+	if s.isPlatformTenantAdmin(ctx, actor) {
+		return nil
+	}
+	role, err := s.repo.GetRoleByUUID(ctx, target.RoleUUID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	if !s.tenantRoleCoveredBy(role, perms) {
+		return ErrBindingNotRevocable
+	}
+	return nil
 }
 
 // assertPrimaryOwnerRevocable refuses revoking the org_owner binding of the

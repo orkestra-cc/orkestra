@@ -462,6 +462,11 @@ func mapBindingDeleteError(ctx context.Context, err error) error {
 	case errors.Is(err, services.ErrPrimaryOwnerProtected):
 		return errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
 			"The org_owner role of the tenant's primary owner can only be revoked by a platform administrator.")
+	case errors.Is(err, services.ErrBindingNotRevocable):
+		return errcode.Forbidden(errcode.AuthzBindingNotRevocable,
+			"You cannot revoke a role that carries permissions you do not hold in this tenant.")
+	case errors.Is(err, services.ErrGranterRequired):
+		return huma.Error400BadRequest("the acting user is required")
 	default:
 		return authzInternalError(ctx, "delete the role binding", err)
 	}

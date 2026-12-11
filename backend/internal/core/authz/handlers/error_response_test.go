@@ -300,3 +300,23 @@ func TestMapBindingDeleteError_PrimaryOwnerProtected(t *testing.T) {
 		t.Fatalf("want code %q, got %v", errcode.TenantPrimaryOwnerProtected, err)
 	}
 }
+
+// Revoking a binding whose role the caller could not grant is a 403 with its
+// own catalog code; a revocation without an actor is the caller's 400, not a
+// codeless 500.
+func TestMapBindingDeleteError_NotRevocable(t *testing.T) {
+	t.Parallel()
+	err := mapBindingDeleteError(context.Background(), services.ErrBindingNotRevocable)
+	se, ok := err.(huma.StatusError)
+	if !ok || se.GetStatus() != 403 {
+		t.Fatalf("want 403, got %T (%v)", err, err)
+	}
+	var coded *errcode.Error
+	if !errors.As(err, &coded) || coded.Code != errcode.AuthzBindingNotRevocable {
+		t.Fatalf("want code %q, got %v", errcode.AuthzBindingNotRevocable, err)
+	}
+	err = mapBindingDeleteError(context.Background(), services.ErrGranterRequired)
+	if se, ok := err.(huma.StatusError); !ok || se.GetStatus() != 400 {
+		t.Fatalf("ErrGranterRequired: want 400, got %T (%v)", err, err)
+	}
+}
