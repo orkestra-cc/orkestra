@@ -222,14 +222,6 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 	}, h.getTenantScoped)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "list-members",
-		Method:      http.MethodGet,
-		Path:        "/v1/tenants/{tenantId}/members",
-		Summary:     "List tenant members",
-		Tags:        []string{"Tenants"},
-	}, h.listMembersScoped)
-
-	huma.Register(api, huma.Operation{
 		OperationID: "list-divisions",
 		Method:      http.MethodGet,
 		Path:        "/v1/tenants/{tenantId}/divisions",
@@ -237,6 +229,23 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 		Description: "Closure-table lookup of direct children (depth=1). Internal tenants never have divisions and always return an empty list.",
 		Tags:        []string{"Tenants"},
 	}, h.listDivisionsScoped)
+}
+
+// RegisterScopedMemberReadRoutes registers the tenant member list, mounted
+// behind tenant.member.read (no MFA). The list carries every member's
+// e-mail, so only who manages the tenant reads it: org_owner and org_admin
+// hold the key, org_member and org_viewer do not. It used to sit with the
+// reads above, behind tenant.read, which every tenant role holds. A member
+// still reads their own memberships through GET /v1/tenants.
+func (h *Handler) RegisterScopedMemberReadRoutes(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "list-members",
+		Method:      http.MethodGet,
+		Path:        "/v1/tenants/{tenantId}/members",
+		Summary:     "List tenant members",
+		Description: "Requires tenant.member.read (org_owner and org_admin). Each row carries the member's e-mail.",
+		Tags:        []string{"Tenants"},
+	}, h.listMembersScoped)
 }
 
 // The per-tenant mutation routes are split per permission (each mounted under

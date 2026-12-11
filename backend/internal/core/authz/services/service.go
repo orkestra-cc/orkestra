@@ -1047,6 +1047,17 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 // platform.cedar and user.cedar mirror it.
 const platformUserDirectoryKey = "user.read"
 
+// tenantMemberDirectoryKey gates GET /v1/tenants/{id}/members: every
+// member of the tenant with their e-mail. Only who manages the tenant
+// reads it: org_owner and org_admin keep it, org_member and org_viewer
+// do not get it from the ".read" suffix rule, and a platform guest never
+// holds it inside a tenant (guestTenantKey). Platform tenant
+// administrators read members through
+// /v1/admin/tenants (system.tenants.admin). The seeded rows are rewritten
+// at every boot, so a database seeded before the decision loses the key
+// on the next restart. tenant_roles.cedar mirrors it.
+const tenantMemberDirectoryKey = "tenant.member.read"
+
 // SeedSystemRoles creates the six default system roles on first boot. They
 // have tenantId="" and IsSystem=true. Permission lists are derived from the
 // permissions catalog that modules have registered by the time this runs.
@@ -1065,9 +1076,9 @@ const platformUserDirectoryKey = "user.read"
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
 //	  org_owner   — every non-system permission within the tenant
 //	  org_admin   — same as org_owner minus .delete suffixes
-//	  org_member  — .read/.view/.self/.own across the tenant
+//	  org_member  — .read/.view/.self/.own across the tenant, except the member list
 //	  org_billing — billing/payments/subscriptions surface only
-//	  org_viewer  — .read/.view across the tenant
+//	  org_viewer  — .read/.view across the tenant, except the member list
 //
 // Both groups are seeded as IsSystem=true rows in the global catalog —
 // the org-scoped semantics come from the binding's tenantId, not the
@@ -1149,6 +1160,9 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return !strings.HasSuffix(p, ".delete")
 	})
 	orgMember := filter(nonSystem, func(p string) bool {
+		if p == tenantMemberDirectoryKey {
+			return false
+		}
 		return strings.HasSuffix(p, ".read") ||
 			strings.HasSuffix(p, ".view") ||
 			strings.HasSuffix(p, ".self") ||
@@ -1163,6 +1177,9 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 			strings.HasPrefix(p, "subscriptions.")
 	})
 	orgViewer := filter(nonSystem, func(p string) bool {
+		if p == tenantMemberDirectoryKey {
+			return false
+		}
 		return strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".view")
 	})
 
@@ -1175,9 +1192,9 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_owner", Description: "Tenant owner — every non-system permission within this tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_admin", Description: "Tenant admin — every non-system permission except deletes. Cannot remove tenant resources.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_member", Description: "Tenant member — read across the tenant plus self/own scopes for personal resources.", Permissions: orgMember, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "org_member", Description: "Tenant member — read across the tenant plus self/own scopes for personal resources, without the member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_billing", Description: "Tenant billing — billing, payments, and subscriptions surface only.", Permissions: orgBilling, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_viewer", Description: "Tenant viewer — read-only access to every read/view permission.", Permissions: orgViewer, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "org_viewer", Description: "Tenant viewer — read-only access to every read/view permission, without the member list.", Permissions: orgViewer, IsSystem: true, IsActive: true},
 	}
 
 	for i := range roles {

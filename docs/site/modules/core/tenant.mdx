@@ -61,11 +61,14 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 | Surface | Paths | Gate |
 |---|---|---|
 | Global | `GET`/`POST /v1/tenants`, `POST /v1/tenants/accept-invite` | authenticated |
-| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read` |
+| Per-tenant read | `/v1/tenants/{tenantId}`, `…/divisions` | `tenant.read` |
+| Per-tenant member list | `/v1/tenants/{tenantId}/members` | `tenant.member.read` |
 | Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | `tenant.read` **+ MFA step-up** |
 | Platform admin — reads + non-destructive | most of `/v1/admin/tenants` and `/v1/admin/clients` | `system.tenants.admin` |
 | Platform admin — destructive / default | `PUT /v1/admin/tenants/default`, `DELETE /v1/admin/tenants/{tenantId}`, `POST /v1/admin/tenants/{tenantId}/purge` | `system.tenants.admin` **+ MFA step-up** |
 | Tier-2 self-service | `/v1/me/billing-identity`, `/v1/me/italian-billable` | authenticated, client surface |
+
+The member list carries every member's e-mail, so only who manages the tenant reads it: among the seeded tenant roles `org_owner` and `org_admin` hold `tenant.member.read`, `org_member` and `org_viewer` do not. A member still sees their own memberships through `GET /v1/tenants`.
 
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
 
@@ -89,7 +92,7 @@ The platform-admin group is gated by a **system** permission rather than per-org
 | `tenant.update` | — | Update name, slug, settings |
 | `tenant.delete` | — | Archive the tenant |
 | `tenant.plan.update` | — | Change plan and features |
-| `tenant.member.read` | — | List members |
+| `tenant.member.read` | — | List members, with their e-mail (`org_owner`, `org_admin`) |
 | `tenant.member.invite` | — | Invite new members |
 | `tenant.member.remove` | — | Remove members |
 | `system.tenants.admin` | ✅ | Administer every tenant platform-wide |

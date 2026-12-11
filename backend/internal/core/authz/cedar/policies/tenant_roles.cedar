@@ -54,7 +54,10 @@ permit (
 
 // org_member — read across the tenant plus self/own scopes for
 // personal resources. Suffix list mirrors the Go-side org_member
-// predicate in services.SeedSystemRoles.
+// predicate in services.SeedSystemRoles, and so does the one exception:
+// the tenant member list (every member with their e-mail) is read only by
+// who manages the tenant, org_owner and org_admin
+// (services.tenantMemberDirectoryKey).
 @id("tenant_roles.org_member.read_self_own")
 permit (
     principal,
@@ -64,6 +67,7 @@ permit (
     principal has tenant_roles &&
     principal.tenant_roles.contains("org_member") &&
     resource is Orkestra::Tenant &&
+    action != Action::"tenant.member.read" &&
     context has action_suffix &&
     (context.action_suffix == "read" ||
      context.action_suffix == "view" ||
@@ -90,7 +94,8 @@ permit (
      context.action_module == "subscriptions")
 };
 
-// org_viewer — read-only across the tenant.
+// org_viewer — read-only across the tenant, without the member list
+// (as org_member above).
 @id("tenant_roles.org_viewer.read_only")
 permit (
     principal,
@@ -100,6 +105,7 @@ permit (
     principal has tenant_roles &&
     principal.tenant_roles.contains("org_viewer") &&
     resource is Orkestra::Tenant &&
+    action != Action::"tenant.member.read" &&
     context has action_suffix &&
     (context.action_suffix == "read" || context.action_suffix == "view")
 };

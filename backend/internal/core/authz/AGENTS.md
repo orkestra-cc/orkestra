@@ -158,9 +158,9 @@ Seeded by `services/service.go::SeedSystemRoles`. All 11 are stored as global ro
 |---|---|---|
 | `org_owner` | every non-system permission (`!System`) | Full tenant control. Cannot manage modules, other tenants, or platform users. |
 | `org_admin` | `org_owner` set minus `.delete` suffixes | Manages tenant resources but cannot remove them. |
-| `org_member` | non-system filtered to `.read`/`.view`/`.self`/`.own` | Read across the tenant plus self/own scopes. |
+| `org_member` | non-system filtered to `.read`/`.view`/`.self`/`.own`, **minus `tenant.member.read`** | Read across the tenant plus self/own scopes, without the member list (`tenantMemberDirectoryKey`: every member with their e-mail is read only by `org_owner`/`org_admin`; `tenant_roles.cedar` mirrors it). |
 | `org_billing` | non-system filtered to `billing.*` / `payments.*` / `subscriptions.*` | Finance-surface only. Cedar dispatches via `context.action_module`. |
-| `org_viewer` | non-system filtered to `.read`/`.view` | Read-only across the tenant. |
+| `org_viewer` | non-system filtered to `.read`/`.view`, **minus `tenant.member.read`** | Read-only across the tenant, without the member list (as `org_member`). The seed rewrites every system row at boot, so an existing database loses the key at the next restart. |
 
 The `binding.tenantId` discipline (system roles only via global bindings, org roles only via tenant bindings) is enforced by `CreateBinding`'s separation rule.
 

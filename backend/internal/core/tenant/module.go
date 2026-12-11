@@ -350,6 +350,14 @@ func (m *Module) RegisterRoutes(ri *module.RouteInfo) {
 		api := humachi.New(r, ri.APIConfig)
 		m.handler.RegisterScopedReadRoutes(api)
 	})
+	// The member list carries every member's e-mail: tenant.member.read,
+	// which only org_owner and org_admin hold, not tenant.read, which
+	// every tenant role holds.
+	ri.Operator.ProtectedRouter.Group(func(r chi.Router) {
+		r.Use(ri.Operator.AuthMW.RequirePermission("tenant.member.read"))
+		api := humachi.New(r, ri.APIConfig)
+		m.handler.RegisterScopedMemberReadRoutes(api)
+	})
 	// Per-tenant mutations are split per permission so the declared fine-grained
 	// permissions (tenant.update / .delete / .plan.update / .member.*) are
 	// actually enforced — previously every mutation only required tenant.read,

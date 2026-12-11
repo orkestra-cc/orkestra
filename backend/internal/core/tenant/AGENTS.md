@@ -60,7 +60,7 @@ Collection name constants live in `repository/repository.go` (`CollTenants`, `Co
 | `tenant.update` | no | Update tenant name, slug, settings (also gates identity IdP + SCIM admin CRUD) |
 | `tenant.delete` | no | Archive the tenant |
 | `tenant.plan.update` | no | Change plan and features |
-| `tenant.member.read` | no | List tenant members |
+| `tenant.member.read` | no | List tenant members, with their e-mail — `org_owner` and `org_admin` only among the seeded tenant roles |
 | `tenant.member.invite` | no | Invite new members |
 | `tenant.member.remove` | no | Remove members from the tenant |
 | `system.tenants.admin` | **yes** | Administer every tenant platform-wide (powers `/v1/admin/tenants/*`) |
@@ -211,8 +211,15 @@ Three route groups, each with a different gate:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/v1/tenants/{tenantId}` | Get tenant by id |
-| GET | `/v1/tenants/{tenantId}/members` | List members |
 | GET | `/v1/tenants/{tenantId}/divisions` | List direct children (depth=1) |
+
+### Per-tenant — member list (`RequirePermission("tenant.member.read")`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/tenants/{tenantId}/members` | List members, each row with the member's e-mail |
+
+The member list is read only by who manages the tenant: `org_owner` and `org_admin` hold `tenant.member.read`; the seeded `org_member` and `org_viewer` rows leave it out of their `.read` suffix rule (authz `tenantMemberDirectoryKey`), and a platform `guest` never holds it inside a tenant. It used to sit behind `tenant.read`, which every tenant role holds. A member still reads their own memberships through `GET /v1/tenants`; platform tenant administrators read members through `GET /v1/admin/tenants/{tenantId}/members`. The seeded rows are rewritten at every boot, so an existing database loses the key at the next restart (a verdict cached just before it lasts up to the 60 s cache TTL). Regression test: `module_routes_test.go`.
 
 ### Per-tenant — mutation (`RequirePermission("tenant.read")` + `RequireMFA()`)
 

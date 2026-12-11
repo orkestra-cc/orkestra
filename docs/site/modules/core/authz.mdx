@@ -59,9 +59,9 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 |---|---|
 | `org_owner` | Every non-system permission — full tenant control, but no module, cross-tenant, or platform-user management |
 | `org_admin` | The owner set minus delete suffixes |
-| `org_member` | Non-system, filtered to read/view/self/own |
+| `org_member` | Non-system, filtered to read/view/self/own, except the member list (`tenant.member.read`) |
 | `org_billing` | Non-system, filtered to the finance surfaces |
-| `org_viewer` | Non-system, read-only |
+| `org_viewer` | Non-system, read-only, except the member list (`tenant.member.read`) |
 
 ### Two rules on every binding
 
