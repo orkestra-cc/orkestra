@@ -9,6 +9,7 @@ import {
   faLayerGroup
 } from '@fortawesome/free-solid-svg-icons';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from 'hooks/auth/useAuthRTK';
 import StatCard from 'components/common/StatCard';
 import SubtleBadge from 'components/common/SubtleBadge';
 import type { BadgeColor } from 'components/common/SubtleBadge';
@@ -57,7 +58,10 @@ export interface TenantAdminPageProps {
    * instead of opening the in-page detail modal. Enables the Phase 4
    * tabbed detail pages at /admin/clients/:id and
    * /admin/internal/tenants/:id. Delete / purge modals still mount in
-   * page so destructive actions remain a two-step confirm.
+   * page so destructive actions remain a two-step confirm. The detail
+   * page of an archived or purged tenant is a 404 (GET
+   * /v1/admin/tenants/{id} reads live tenants only), so the purge and its
+   * repeat are offered on the row itself (TenantTable onPurgeClick).
    */
   detailPathPrefix?: string;
 }
@@ -70,6 +74,11 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { hasPermission } = useAuth();
+  // The purge route is gated by system.tenants.admin (+ MFA, which the
+  // backend asks for on the request). The rows offer the purge only to
+  // whoever could make it.
+  const canPurge = hasPermission('system.tenants.admin');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -279,6 +288,7 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
         onRowClick={handleRowClick}
         onCreateClick={() => setShowCreate(true)}
         onDeleteClick={handleDelete}
+        onPurgeClick={canPurge ? setPendingPurge : undefined}
         title={labels?.toolbarTitle}
         createLabel={labels?.createLabel}
       />
