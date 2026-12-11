@@ -322,6 +322,12 @@ const TenantSingleModeConflict = "tenant.single_mode_conflict"
 // transferred. 409.
 const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 
+// TenantPurgeIncomplete signals that a purge is recorded — the tenant is
+// purged and stays so — but at least one module kept rows of the tenant
+// (an owner under legal hold, a failed delete). Repeating the purge re-runs
+// the module purges only. 409.
+const TenantPurgeIncomplete = "tenant.purge_incomplete"
+
 // TenantPrimaryOwnerProtected signals that a caller acting with tenant
 // permissions alone tried to remove the tenant's primary owner
 // (tenant.ownerUserUUID) from its members, or to revoke the primary owner's

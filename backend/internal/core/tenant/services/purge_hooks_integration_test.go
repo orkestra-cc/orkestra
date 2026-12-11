@@ -65,8 +65,8 @@ func TestPurgeTenant_PurgeHookErrorAuditedAndLaterHooksRun(t *testing.T) {
 	calls := 0
 	svc.RegisterTenantPurgeHook(func(context.Context, string) error { return errors.New("boom") })
 	svc.RegisterTenantPurgeHook(func(context.Context, string) error { calls++; return nil })
-	if err := svc.PurgeTenant(ctx, tn.UUID); err != nil {
-		t.Fatalf("PurgeTenant: %v", err)
+	if err := svc.PurgeTenant(ctx, tn.UUID); !errors.Is(err, ErrPurgeIncomplete) {
+		t.Fatalf("PurgeTenant err = %v, want ErrPurgeIncomplete", err)
 	}
 	if calls != 1 {
 		t.Fatalf("second hook calls = %d, want 1", calls)

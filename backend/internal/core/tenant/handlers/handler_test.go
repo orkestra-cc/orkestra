@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -813,6 +814,16 @@ func TestPurgeTenant(t *testing.T) {
 		_, err := h.purgeTenant(context.Background(), &tenantIDPath{TenantID: "t-1"})
 		assertStatus(t, err, 409)
 		assertErrorCode(t, err, errcode.TenantDefaultReassignmentRequired)
+	})
+	t.Run("purge incomplete → 409 tenant.purge_incomplete", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeTenantSvc{purgeTenantFn: func(context.Context, string) error {
+			return fmt.Errorf("%w (1 module(s))", services.ErrPurgeIncomplete)
+		}}
+		h := New(svc, nil)
+		_, err := h.purgeTenant(context.Background(), &tenantIDPath{TenantID: "t-1"})
+		assertStatus(t, err, 409)
+		assertErrorCode(t, err, errcode.TenantPurgeIncomplete)
 	})
 }
 
