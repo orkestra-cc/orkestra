@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -54,6 +55,20 @@ func TestMapCreateBindingErrorPreservesKnownClientErrors(t *testing.T) {
 				t.Fatalf("service diagnostic reached the client: %q", err)
 			}
 		})
+	}
+}
+
+// A role of another tenant is refused with the repository's not-found, bare
+// or wrapped like a missing row: the client must not be able to tell the
+// two apart.
+func TestMapCreateBindingErrorRoleOfAnotherTenantLooksUnknown(t *testing.T) {
+	t.Parallel()
+	unknown := mapCreateBindingError(context.Background(), fmt.Errorf("role %q: %w", "r-x", repository.ErrNotFound))
+	foreign := mapCreateBindingError(context.Background(), repository.ErrNotFound)
+	us, uok := unknown.(huma.StatusError)
+	fs, fok := foreign.(huma.StatusError)
+	if !uok || !fok || us.GetStatus() != fs.GetStatus() || unknown.Error() != foreign.Error() {
+		t.Fatalf("answers differ: unknown %v, foreign %v", unknown, foreign)
 	}
 }
 

@@ -83,7 +83,7 @@ act through their bindings. The rule applies to every route and to
 
 `CreateBinding` rejects before it inserts:
 
-1. **Own tenant** — inside a tenant a binding takes a role of the global catalog (`org_*`) or a custom role of *that* tenant. A custom role of another tenant answers `404`, exactly like a role that does not exist. A custom role belongs to the tenant that created it, whose managers may widen it at any time, so it can never carry permissions into another tenant.
+1. **Own tenant** — inside a tenant a binding takes a role of the global catalog (`org_*`) or a custom role of *that* tenant; a global binding takes catalog roles only. Any other custom role answers `404`, exactly like a role that does not exist. A custom role belongs to the tenant that created it, whose managers may widen it at any time, so it can never carry permissions into another tenant.
 2. **Separation** — a platform system role requires a *global* binding; an `org_*` or custom role requires a *tenant-scoped* one. Never mixed.
 3. **Cascade** — the caller's effective permissions in the binding's scope must be a superset of the role's. You cannot grant what you do not hold. The wildcard covers everything; a role asking for the wildcard requires the caller to hold it too.
 

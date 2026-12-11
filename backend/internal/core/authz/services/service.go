@@ -1952,11 +1952,12 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 	// Tenant rule: inside a tenant a binding takes a role of the global
 	// catalog or a custom role of that same tenant, never one of another
 	// tenant — whoever manages that tenant could widen it afterwards, past
-	// the cascade rule below, and reach this one. Answered as a role that
-	// does not exist, and before the active check, so the answer reveals
-	// nothing about roles elsewhere. At global scope the separation rule
-	// below keeps its own answer.
-	if tenantID != "" && !roleInBindingTenant(role, tenantID) {
+	// the cascade rule below, and reach this one. A global binding takes
+	// catalog roles only: the separation rule below tells platform roles
+	// apart by name, and a custom role may be named "manager". Answered as
+	// a role that does not exist, and before the active check, so the
+	// answer reveals nothing about roles elsewhere.
+	if !roleInBindingTenant(role, tenantID) {
 		return nil, repository.ErrNotFound
 	}
 	if !role.IsActive {

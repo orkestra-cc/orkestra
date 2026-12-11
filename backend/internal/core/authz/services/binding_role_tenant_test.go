@@ -139,7 +139,7 @@ func TestCreateBinding_LawfulRoles_Unchanged(t *testing.T) {
 		{"custom role of the same tenant", "t-B", "r-b", nil},
 		{"catalog org role in a tenant", "t-B", "r-org-admin", nil},
 		{"platform role in a tenant", "t-B", "r-platform", ErrSystemRoleNotGrantableInTenant},
-		{"custom role at global scope", "", "r-c", ErrTenantRoleNotGrantableGlobally},
+		{"catalog org role at global scope", "", "r-org-admin", ErrTenantRoleNotGrantableGlobally},
 		{"unknown role", "t-B", "r-missing", repository.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +153,29 @@ func TestCreateBinding_LawfulRoles_Unchanged(t *testing.T) {
 			}
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("want %v, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// At global scope too: a custom role is never a global grant, whatever it
+// is called. The separation rule tells platform roles apart by name, so a
+// tenant's custom role named like one would otherwise pass it.
+func TestCreateBinding_CustomRoleAtGlobalScope_AnswersAsUnknownRole(t *testing.T) {
+	for _, name := range []string{"vf-x", "manager"} {
+		t.Run(name, func(t *testing.T) {
+			svc, repo := newRoleTenantFixture(t)
+			repo.seedRole("r-named", name, false, []string{"crm.contact.read"}, "t-C")
+			before := len(repo.bindings)
+
+			_, err := svc.CreateBinding(context.Background(), "", granterSystem, models.CreateBindingInput{
+				UserUUID: "u-target", RoleUUID: "r-named",
+			})
+			if !errors.Is(err, repository.ErrNotFound) {
+				t.Fatalf("a custom role at global scope must answer as an unknown role, got %v", err)
+			}
+			if len(repo.bindings) != before {
+				t.Fatalf("no binding may be written")
 			}
 		})
 	}
