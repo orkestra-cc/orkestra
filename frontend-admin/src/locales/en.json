@@ -890,7 +890,13 @@
       "purging": "Purging…",
       "successToast": "Tenant \"{{name}}\" purged — KMS key shredded.",
       "errorToast": "Purge failed: {{message}}",
-      "unknownError": "unknown error"
+      "unknownError": "unknown error",
+      "consequenceModules": "Every module's data of the tenant is erased; consent proofs and compliance records are kept.",
+      "repeatTitle": "Repeat purge",
+      "repeatBody": "This tenant is already purged. Repeating runs every module's purge again, to erase data a module kept the first time (for example while an owner was under legal hold). It deletes nothing the first purge would not have deleted, does not shred the key again, and is recorded in the audit trail.",
+      "repeatButton": "Repeat purge",
+      "repeatSuccessToast": "Purge of \"{{name}}\" repeated: every module's data erased.",
+      "incompleteToast": "\"{{name}}\" is purged, but some modules kept its data (see the audit trail). Repeat the purge to finish."
     },
     "detailModal": {
       "badgePurged": "purged",
@@ -971,7 +977,8 @@
         "revokeErrorToast": "Revoke failed: {{message}}",
         "copySuccessToast": "Invite token copied",
         "unknownError": "unknown error"
-      }
+      },
+      "repeatPurgeButton": "Repeat purge"
     },
     "wrappers": {
       "tenantToolbarTitle": "Tenant Management",

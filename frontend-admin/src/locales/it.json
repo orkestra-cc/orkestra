@@ -890,7 +890,13 @@
       "purging": "Purge in corso…",
       "successToast": "Tenant \"{{name}}\" purged — chiave KMS distrutta.",
       "errorToast": "Purge non riuscito: {{message}}",
-      "unknownError": "errore sconosciuto"
+      "unknownError": "errore sconosciuto",
+      "consequenceModules": "I dati del tenant in tutti i moduli vengono cancellati; le prove di consenso e i registri di compliance restano.",
+      "repeatTitle": "Ripeti il purge",
+      "repeatBody": "Questo tenant è già cancellato in modo definitivo. Ripetere riesegue la cancellazione in ogni modulo, per togliere i dati che un modulo ha tenuto la prima volta (per esempio finché un proprietario era in blocco legale). Non cancella niente che il primo purge non avrebbe cancellato, non distrugge di nuovo la chiave e resta nel registro di audit.",
+      "repeatButton": "Ripeti il purge",
+      "repeatSuccessToast": "Purge di \"{{name}}\" ripetuto: dati di tutti i moduli cancellati.",
+      "incompleteToast": "\"{{name}}\" è cancellato, ma alcuni moduli hanno tenuto i suoi dati (vedi il registro di audit). Ripeti il purge per finire."
     },
     "detailModal": {
       "badgePurged": "purged",
@@ -971,7 +977,8 @@
         "revokeErrorToast": "Revoca non riuscita: {{message}}",
         "copySuccessToast": "Token invito copiato",
         "unknownError": "errore sconosciuto"
-      }
+      },
+      "repeatPurgeButton": "Ripeti il purge"
     },
     "wrappers": {
       "tenantToolbarTitle": "Gestione tenant",
