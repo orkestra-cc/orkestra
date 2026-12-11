@@ -16,14 +16,20 @@ const probeApi = baseApi.injectEndpoints({
 });
 
 const captureHeaders = () => {
-  const captured: { url: string | null; tenant: string | null } = {
+  const captured: {
+    url: string | null;
+    tenant: string | null;
+    impersonate: string | null;
+  } = {
     url: null,
-    tenant: null
+    tenant: null,
+    impersonate: null
   };
   server.use(
     http.all('*', ({ request }) => {
       captured.url = request.url;
       captured.tenant = request.headers.get('X-Tenant-ID');
+      captured.impersonate = request.headers.get('X-Impersonate-Tenant-ID');
       return HttpResponse.json({ ok: true });
     })
   );
@@ -82,6 +88,44 @@ describe('baseApi X-Tenant-ID injection', () => {
       '/v1/billing/stats'
     );
     expect(captured.tenant).toBe('target-tenant');
+  });
+
+  // The backend impersonates only on an explicit opt-in naming the same
+  // tenant. The console sends it exactly while an impersonation is chosen —
+  // which is exactly while the banner shows — and never otherwise, so a
+  // stale workspace can never turn into an impersonation nobody chose.
+  it('opts in to impersonation, naming the same tenant, only while one is chosen', async () => {
+    const captured = captureHeaders();
+    await fire(
+      {
+        currentOrgId: 'admin-real-org',
+        impersonatedTenantId: 'target-tenant',
+        impersonatedTenantName: 'Acme Corp'
+      },
+      '/v1/billing/stats'
+    );
+    expect(captured.impersonate).toBe('target-tenant');
+  });
+
+  it('never opts in to impersonation for the user own workspace', async () => {
+    const captured = captureHeaders();
+    await fire({ currentOrgId: 'real-org-uuid' }, '/v1/billing/stats');
+    expect(captured.tenant).toBe('real-org-uuid');
+    expect(captured.impersonate).toBeNull();
+  });
+
+  it('sends no opt-in on a tenant-agnostic path, even while impersonating', async () => {
+    const captured = captureHeaders();
+    await fire(
+      {
+        currentOrgId: 'admin-real-org',
+        impersonatedTenantId: 'target-tenant',
+        impersonatedTenantName: 'Acme Corp'
+      },
+      '/v1/admin/tenants'
+    );
+    expect(captured.tenant).toBeNull();
+    expect(captured.impersonate).toBeNull();
   });
 
   it('omits the header when neither currentOrgId nor impersonation is set', async () => {

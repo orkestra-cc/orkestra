@@ -169,6 +169,7 @@ func impersonationAllowed(t *testing.T, claims *authModels.JWTClaims, store *epo
 	m := personalTenantMiddleware(t, store)
 	req := httptest.NewRequest(http.MethodGet, "/v1/anything", nil)
 	req.Header.Set(TenantIDHeader, "tenant-P")
+	req.Header.Set(ImpersonateTenantHeader, "tenant-P")
 	rec := httptest.NewRecorder()
 	called := false
 	m.setUserContext(rec, req, claims, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {

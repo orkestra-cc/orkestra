@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +122,7 @@ func TestSetUserContext_NonMember_WithoutSystemAdmin_Rejects(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/anything", nil)
 	req.Header.Set(TenantIDHeader, "tenant-X")
+	req.Header.Set(ImpersonateTenantHeader, "tenant-X")
 	rec := httptest.NewRecorder()
 
 	called := false
@@ -150,6 +152,7 @@ func TestSetUserContext_NonMember_WithSystemAdmin_Impersonates(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/customers", nil)
 	req.Header.Set(TenantIDHeader, "tenant-X")
+	req.Header.Set(ImpersonateTenantHeader, "tenant-X")
 	rec := httptest.NewRecorder()
 
 	var seen context.Context
@@ -200,6 +203,7 @@ func TestSetUserContext_PersonalTarget_WithoutMFA_DemandsStepUp(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/anything", nil)
 	req.Header.Set(TenantIDHeader, "tenant-P")
+	req.Header.Set(ImpersonateTenantHeader, "tenant-P")
 	rec := httptest.NewRecorder()
 
 	called := false
@@ -241,6 +245,7 @@ func TestSetUserContext_PersonalTarget_WithMFA_ImpersonatesAndAuditsPersonal(t *
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/anything", nil)
 	req.Header.Set(TenantIDHeader, "tenant-P")
+	req.Header.Set(ImpersonateTenantHeader, "tenant-P")
 	rec := httptest.NewRecorder()
 
 	var seen context.Context
@@ -310,11 +315,47 @@ func TestImpersonationAudit_DedupesWithinTTL(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/v1/whatever", nil)
 		req.Header.Set(TenantIDHeader, "tenant-X")
+		req.Header.Set(ImpersonateTenantHeader, "tenant-X")
+		req.Header.Set(ImpersonateTenantHeader, "tenant-X")
 		rec := httptest.NewRecorder()
 		m.setUserContext(rec, req, claims, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	}
 
 	if len(sink.events) != 1 {
 		t.Fatalf("expected dedupe to emit exactly 1 audit event across 5 impersonations, got %d", len(sink.events))
+	}
+}
+
+// TestSetUserContext_NonMember_WithSystemAdmin_WithoutOptIn_Rejects: holding
+// system.tenants.admin is not enough. An X-Tenant-ID the caller is not a
+// member of, sent without X-Impersonate-Tenant-ID, is a stale or wrong
+// header, not a choice to impersonate: 403 tenant.not_member, no audit row,
+// and the handler never runs.
+func TestSetUserContext_NonMember_WithSystemAdmin_WithoutOptIn_Rejects(t *testing.T) {
+	tenants := &fakeTenantProvider{
+		tenants: map[string]*iface.Tenant{
+			"tenant-X": {UUID: "tenant-X", Kind: iface.TenantKindExternal, Name: "ACME", Slug: "acme", IsCompany: true},
+		},
+	}
+	sink := &capturingSink{}
+	m := newTestMiddleware(&fakeAuthz{allow: true}, tenants, sink)
+	claims := baseClaims("admin-1", nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/customers", nil)
+	req.Header.Set(TenantIDHeader, "tenant-X")
+	rec := httptest.NewRecorder()
+
+	m.setUserContext(rec, req, claims, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		t.Fatalf("handler must not run without the impersonation opt-in")
+	}))
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"tenant.not_member"`) {
+		t.Fatalf("expected code tenant.not_member, got %s", rec.Body.String())
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("expected no audit event, got %d", len(sink.events))
 	}
 }

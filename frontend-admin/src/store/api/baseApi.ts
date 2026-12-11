@@ -540,9 +540,9 @@ const baseQueryWithRetry: BaseQueryFn<
 > = async (args, api, extraOptions) => {
   // Inject X-Tenant-ID for every tenant-scoped request. Impersonation (set
   // by NineDotMenu / ImpersonateButton for system.tenants.admin holders)
-  // takes precedence over the user's own currentOrgId — the backend
-  // middleware honors the header only for admin callers and 403s everyone
-  // else.
+  // takes precedence over the user's own currentOrgId and adds the
+  // X-Impersonate-Tenant-ID opt-in — the backend impersonates only with it,
+  // only for admin callers, and 403s (tenant.not_member) everything else.
   const state = api.getState() as RootState;
   const effectiveTenantId =
     state.tenant?.impersonatedTenantId ?? state.tenant?.currentOrgId;
@@ -552,14 +552,24 @@ const baseQueryWithRetry: BaseQueryFn<
     const url = typeof args === 'string' ? args : args.url;
     if (!isTenantAgnostic(url)) {
       stampedTenant = effectiveTenantId;
+      // The backend impersonates a tenant the user is not a member of only
+      // on this explicit opt-in, naming the same tenant. It goes out exactly
+      // while an impersonation is chosen — while the banner shows — so the
+      // user's own workspace, stale or not, is never impersonated.
+      const tenantHeaders: Record<string, string> = {
+        'X-Tenant-ID': effectiveTenantId
+      };
+      if (state.tenant?.impersonatedTenantId) {
+        tenantHeaders['X-Impersonate-Tenant-ID'] = effectiveTenantId;
+      }
       const merged: FetchArgs =
         typeof args === 'string'
-          ? { url: args, headers: { 'X-Tenant-ID': effectiveTenantId } }
+          ? { url: args, headers: tenantHeaders }
           : {
               ...args,
               headers: {
                 ...(args.headers as Record<string, string> | undefined),
-                'X-Tenant-ID': effectiveTenantId
+                ...tenantHeaders
               }
             };
       args = merged;
