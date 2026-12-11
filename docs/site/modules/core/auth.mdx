@@ -265,6 +265,14 @@ step-up budget: an attacker burning the login budget must not lock the
 account holder out of step-up, and a fumbled step-up must not close the
 login door.
 
+On that route both budgets, the challenge's and the outer one, are charged
+**before** the code is verified, each in one atomic step, and a request is
+verified only if its own charge is still within the budget. Requests sent
+in parallel therefore cannot all be verified on the same count: a burst
+gets at most five codes checked, however many requests it holds and however
+many challenges it spreads over. A charge whose refusal turns out not to be
+a guess is taken back.
+
 The durable per-account lock (`User.LockedUntil`) runs alongside the
 counters rather than behind them: an account locks when either its
 counter window or its cumulative failure count reaches

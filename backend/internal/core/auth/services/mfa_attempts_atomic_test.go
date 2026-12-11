@@ -11,6 +11,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestIncrementAttempts_ConcurrentCallersEachConsumeOne(t *testing.T) {
@@ -91,5 +92,48 @@ func TestIncrementAttempts_SerialCountingUnchanged(t *testing.T) {
 	}
 	if _, err := svc.Peek(context.Background(), ch.ID); err == nil {
 		t.Error("challenge must be gone once the cap is reached")
+	}
+}
+
+// consumeBeforeIncr consumes the challenge just before the attempt counter
+// moves: what a concurrent winning verify does between the guess's peek and
+// its increment.
+type consumeBeforeIncr struct {
+	OAuthStateStore
+	once    sync.Once
+	between func()
+}
+
+func (s *consumeBeforeIncr) Incr(ctx context.Context, key string, expiry time.Duration) (int64, error) {
+	s.once.Do(s.between)
+	return s.OAuthStateStore.Incr(ctx, key, expiry)
+}
+
+func (s *consumeBeforeIncr) IncrWhileExists(ctx context.Context, key, guard string, expiry time.Duration) (int64, error) {
+	s.once.Do(s.between)
+	return s.OAuthStateStore.IncrWhileExists(ctx, key, guard, expiry)
+}
+
+// A guess that lands after the challenge was consumed must not recreate its
+// attempt counter: the counter outlives nothing it could still cap.
+func TestIncrementAttempts_DoesNotRecreateTheCounterOfAConsumedChallenge(t *testing.T) {
+	inner := NewMemoryOAuthStateStore()
+	store := &consumeBeforeIncr{OAuthStateStore: inner}
+	svc := NewMFAChallengeService(store)
+	ch, err := svc.Begin(context.Background(), "u-4", MFAPurposeEnroll, "")
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	store.between = func() {
+		if _, err := svc.Consume(context.Background(), ch.ID); err != nil {
+			t.Errorf("Consume: %v", err)
+		}
+	}
+
+	if _, err := svc.IncrementAttempts(context.Background(), ch.ID); err == nil {
+		t.Error("a guess on a consumed challenge must report the challenge gone")
+	}
+	if raw, err := inner.Get(context.Background(), buildMFAAttemptsKey(ch.ID)); err == nil {
+		t.Fatalf("the attempt counter of a consumed challenge was recreated (%q)", raw)
 	}
 }

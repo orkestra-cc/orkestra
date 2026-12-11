@@ -48,6 +48,13 @@ type AttemptCounter interface {
 	RecordFailure(ctx context.Context, key string, limit Limit) (Verdict, error)
 	// Reset deletes the key. A successful login clears the email scope.
 	Reset(ctx context.Context, key string) error
+	// Release takes back one event recorded by RecordFailure before the
+	// caller knew whether it was a failure: a route that reserves its
+	// attempt BEFORE verifying (so a parallel burst cannot all read the
+	// same count) releases it when the refusal turns out not to be a
+	// guess. It decrements an existing key without touching its window,
+	// never below zero; a key that is gone (reset, expired) stays gone.
+	Release(ctx context.Context, key string) error
 }
 
 // ScriptRedisClient is the narrow RedisClient extension the counter
@@ -317,6 +324,27 @@ func (c *redisAttemptCounter) Reset(ctx context.Context, key string) error {
 	return nil
 }
 
+// releaseScript decrements an existing counter, never below zero, and
+// leaves its TTL alone. KEYS[1] counter key.
+const releaseScript = `
+local n = tonumber(redis.call('GET', KEYS[1]) or '0')
+if n > 0 then redis.call('DECR', KEYS[1]) end
+return 0
+`
+
+func (c *redisAttemptCounter) Release(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	if _, err := c.client.Eval(ctx, releaseScript, []string{key}); err != nil {
+		// Reported as "record": the metric's operation labels are a
+		// frozen set (ADR-0002), and a release is the undo of a record.
+		c.report(ctx, "record", err)
+		return fmt.Errorf("attempt counter release: %w", err)
+	}
+	return nil
+}
+
 func (c *redisAttemptCounter) eval(ctx context.Context, op, key string, limit Limit, incr bool) (Verdict, error) {
 	// An empty key means the caller resolved no identifier for this
 	// scope (no client IP, no email). Skipping is the whole point: it
@@ -445,6 +473,25 @@ func (m *MemoryAttemptCounter) Reset(_ context.Context, key string) error {
 	}
 	delete(m.counts, key)
 	delete(m.expires, key)
+	return nil
+}
+
+func (m *MemoryAttemptCounter) Release(_ context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failErr != nil {
+		return m.failErr
+	}
+	if exp, ok := m.expires[key]; ok && !m.now().Before(exp) {
+		delete(m.counts, key)
+		delete(m.expires, key)
+	}
+	if m.counts[key] > 0 {
+		m.counts[key]--
+	}
 	return nil
 }
 

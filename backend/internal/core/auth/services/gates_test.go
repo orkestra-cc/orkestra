@@ -946,6 +946,12 @@ func (f *fakeMFAChallenge) IncrementAttempts(_ context.Context, id string) (int,
 	return c.Attempts, nil
 }
 
+func (f *fakeMFAChallenge) ReserveAttempt(ctx context.Context, id string) (int, error) {
+	return f.IncrementAttempts(ctx, id)
+}
+
+func (f *fakeMFAChallenge) Discard(_ context.Context, id string) { delete(f.ch, id) }
+
 // mustGenerateTOTPNow returns a TOTP code valid right now for the given
 // base32 secret. Reuses the same library the production validator
 // uses so the algorithm stays in lock-step.

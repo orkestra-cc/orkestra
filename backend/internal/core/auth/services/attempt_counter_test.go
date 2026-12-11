@@ -376,3 +376,48 @@ func TestMemoryAttemptCounter_ErrorInjection(t *testing.T) {
 		t.Fatalf("RecordFailure err = %v, want %v", err, sentinel)
 	}
 }
+
+// Release takes back one recorded event without moving the window, never
+// goes below zero, and never brings a reset key back.
+func TestAttemptCounter_ReleaseUndoesOneRecord(t *testing.T) {
+	for name, build := range map[string]func(t *testing.T) AttemptCounter{
+		"redis":  func(t *testing.T) AttemptCounter { c, _ := newTestCounter(t); return c },
+		"memory": func(*testing.T) AttemptCounter { return NewMemoryAttemptCounter() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := build(t)
+			ctx := context.Background()
+			key := "auth:attempts:mfa-login:operator:u-release"
+			for i := 0; i < 2; i++ {
+				if _, err := c.RecordFailure(ctx, key, testLimit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := c.Locked(ctx, key, testLimit)
+			if err := c.Release(ctx, key); err != nil {
+				t.Fatalf("Release: %v", err)
+			}
+			after, _ := c.Locked(ctx, key, testLimit)
+			if after.Count != 1 {
+				t.Fatalf("count after release = %d, want 1", after.Count)
+			}
+			if after.RetryAfter > before.RetryAfter {
+				t.Fatalf("release moved the window: %v > %v", after.RetryAfter, before.RetryAfter)
+			}
+			_ = c.Release(ctx, key)
+			_ = c.Release(ctx, key)
+			if v, _ := c.Locked(ctx, key, testLimit); v.Count != 0 {
+				t.Fatalf("count = %d after releasing more than was recorded, want 0", v.Count)
+			}
+			if err := c.Reset(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Release(ctx, "auth:attempts:mfa-login:operator:never-recorded"); err != nil {
+				t.Fatalf("Release of a missing key: %v", err)
+			}
+			if v, _ := c.Locked(ctx, "auth:attempts:mfa-login:operator:never-recorded", testLimit); v.Count != 0 {
+				t.Fatalf("release created a counter: %d", v.Count)
+			}
+		})
+	}
+}

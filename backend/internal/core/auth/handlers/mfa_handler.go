@@ -852,6 +852,42 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 		}
 	}
 
+	// Both counters are charged BEFORE the code is verified, each in one
+	// atomic increment, and each request decides on the count ITS
+	// increment returned. Counting after the verify let every request of
+	// a parallel burst pass both peeks above and be verified: one TOTP
+	// guess per request, not MFAMaxAttempts.
+	//
+	// The outer cap first. Its reservation is released when the refusal
+	// turns out not to be a guess, so the serial rule stays "only a
+	// rejected CREDENTIAL is charged". A counter error reads as "not
+	// locked" (fail-open, as for the peek): the per-challenge counter
+	// below still bounds the challenge.
+	capReserved := false
+	if h.verifyAttempts != nil {
+		if v, err := h.verifyAttempts.RecordFailure(ctx, capKey, services.MFALoginLimit); err == nil {
+			capReserved = true
+			if v.Count > int64(services.MFALoginLimit.Threshold) {
+				return nil, lockoutError(v.RetryAfter)
+			}
+		}
+	}
+	releaseCap := func() {
+		if capReserved {
+			_ = h.verifyAttempts.Release(ctx, capKey)
+		}
+	}
+	// Then the challenge's own budget. A challenge already gone, or past
+	// its budget, gets the answer a spent challenge gets in series.
+	attempt, err := h.challenges.ReserveAttempt(ctx, req.Body.ChallengeID)
+	if err != nil || attempt > services.MFAMaxAttempts {
+		releaseCap()
+		if err == nil {
+			h.challenges.Discard(ctx, req.Body.ChallengeID)
+		}
+		return nil, huma.Error401Unauthorized("invalid or expired challenge")
+	}
+
 	var verifyErr error
 	if req.Body.UseBackup {
 		verifyErr = h.mfa.VerifyBackupCode(ctx, ch.UserUUID, req.Body.Code)
@@ -859,13 +895,15 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 		verifyErr = h.mfa.Verify(ctx, ch.UserUUID, req.Body.Code)
 	}
 	if verifyErr != nil {
-		_, _ = h.challenges.IncrementAttempts(ctx, req.Body.ChallengeID)
+		if attempt >= services.MFAMaxAttempts {
+			h.challenges.Discard(ctx, req.Body.ChallengeID)
+		}
 		// One failure per request, and only for a rejected CREDENTIAL —
 		// the same two rules Verify applies (see its comment): a backup
 		// code walk is one guess, and "not enrolled" or a store error is
 		// a refusal, not a guess.
-		if h.verifyAttempts != nil && errors.Is(verifyErr, services.ErrMFAInvalidCode) {
-			_, _ = h.verifyAttempts.RecordFailure(ctx, capKey, services.MFALoginLimit)
+		if !errors.Is(verifyErr, services.ErrMFAInvalidCode) {
+			releaseCap()
 		}
 		return nil, mapMFAError(verifyErr)
 	}
