@@ -94,6 +94,10 @@ The platform-admin group is gated by a **system** permission rather than per-org
 | `tenant.member.remove` | — | Remove members |
 | `system.tenants.admin` | ✅ | Administer every tenant platform-wide |
 
+## Audit
+
+Every membership and invite write leaves one row in the [compliance](/modules/core/compliance) audit trail, whichever route made it: `tenant.member.attached`, `tenant.member.role_changed` (roles before and after), `tenant.membership.removed`, `tenant.membership.invited` (role and inviter, not the invitee's e-mail), `tenant.membership.invite_revoked` and `tenant.member.invite_accepted`. A removal refused to protect the primary owner or by the cascade rule leaves a `denied` row with its code. A write made while impersonating the tenant is marked `impersonated`; the actor is always the authenticated user.
+
 ## Storage
 
 `tenants`, `tenant_memberships`, `tenant_invites` (a real TTL index — Mongo reaps an invite the moment it expires), `tenant_ancestors` (the hierarchy closure table), `tenant_entitlements` (the capability projection behind `iface.AccessProvider`), and `tenant_defaults` (platform-global, no `tenantId`; a unique index on `kind` makes the pointer swap a single atomic update — see [Platform default tenant](#platform-default-tenant)).

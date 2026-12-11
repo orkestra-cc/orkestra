@@ -60,6 +60,9 @@ type tenantSvc interface {
 	// CanRemoveMember backs the cascade guard on the member route: whether
 	// the actor could grant every tenant role the target holds.
 	CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
+	// AuditMemberRemovalDenied records a removal the member route refused
+	// (denied row of tenant.membership.removed with the error code).
+	AuditMemberRemovalDenied(ctx context.Context, tenantUUID, userUUID, code string)
 }
 
 type Handler struct {
@@ -490,6 +493,7 @@ func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput)
 		return nil, tenantInternalError(ctx, "remove the tenant member", err)
 	}
 	if owner != "" && owner == in.UserUUID && !h.callerIsTenantAdmin(ctx) {
+		h.svc.AuditMemberRemovalDenied(ctx, in.TenantID, in.UserUUID, errcode.TenantPrimaryOwnerProtected)
 		return nil, errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
 			"The tenant's primary owner can only be removed by a platform administrator.")
 	}
@@ -499,6 +503,7 @@ func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput)
 		return nil, tenantInternalError(ctx, "remove the tenant member", err)
 	}
 	if !allowed {
+		h.svc.AuditMemberRemovalDenied(ctx, in.TenantID, in.UserUUID, errcode.TenantMemberNotRemovable)
 		return nil, errcode.Forbidden(errcode.TenantMemberNotRemovable,
 			"You cannot remove a member whose tenant role carries permissions you do not hold.")
 	}

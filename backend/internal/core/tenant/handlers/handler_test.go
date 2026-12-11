@@ -22,6 +22,7 @@ import (
 // methods panic so a regression that wanders past the intended call site
 // fails loud rather than silently returning zero values.
 type fakeTenantSvc struct {
+	deniedRemovals           [][3]string
 	getTenantFn              func(ctx context.Context, tenantUUID string) (*iface.Tenant, error)
 	getTenantModelFn         func(ctx context.Context, tenantUUID string) (*models.Tenant, error)
 	listUserMembershipsFn    func(ctx context.Context, userUUID string) ([]iface.TenantMembership, error)
@@ -226,6 +227,12 @@ func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string)
 
 // CanRemoveMember defaults to yes: only the tests of the cascade rule on the
 // member route set it.
+// AuditMemberRemovalDenied records the refusals the member route reports
+// through the service, as [tenant, target, code].
+func (f *fakeTenantSvc) AuditMemberRemovalDenied(_ context.Context, tenantUUID, userUUID, code string) {
+	f.deniedRemovals = append(f.deniedRemovals, [3]string{tenantUUID, userUUID, code})
+}
+
 func (f *fakeTenantSvc) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
 	if f.canRemoveMemberFn != nil {
 		return f.canRemoveMemberFn(ctx, actor, tenantUUID, targetUUID)

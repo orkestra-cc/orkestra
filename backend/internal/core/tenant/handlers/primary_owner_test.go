@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/orkestra/backend/internal/shared/errcode"
@@ -38,12 +39,16 @@ func authzRegistry(allow bool) *module.ServiceRegistry {
 func TestRemoveMemberScoped_PrimaryOwnerRefusedForTenantActor(t *testing.T) {
 	t.Parallel()
 	var removed []string
-	h := New(ownerSvc(&removed), authzRegistry(false))
+	svc := ownerSvc(&removed)
+	h := New(svc, authzRegistry(false))
 	_, err := h.removeMemberScoped(scopedCtx("u-co", "t-1"), &removeMemberInput{TenantID: "t-1", UserUUID: "u-owner"})
 	assertStatus(t, err, 403)
 	assertErrorCode(t, err, errcode.TenantPrimaryOwnerProtected)
 	if len(removed) != 0 {
 		t.Fatalf("RemoveMember was called for %v", removed)
+	}
+	if want := [][3]string{{"t-1", "u-owner", errcode.TenantPrimaryOwnerProtected}}; !reflect.DeepEqual(svc.deniedRemovals, want) {
+		t.Fatalf("denied removals audited = %v, want %v", svc.deniedRemovals, want)
 	}
 }
 
@@ -96,6 +101,9 @@ func TestRemoveMemberScoped_RefusedWhenActorCannotGrantTargetRole(t *testing.T) 
 	if asked != [3]string{"u-admin", "t-1", "u-co-owner"} {
 		t.Fatalf("CanRemoveMember asked %v", asked)
 	}
+	if want := [][3]string{{"t-1", "u-co-owner", errcode.TenantMemberNotRemovable}}; !reflect.DeepEqual(svc.deniedRemovals, want) {
+		t.Fatalf("denied removals audited = %v, want %v", svc.deniedRemovals, want)
+	}
 }
 
 // A failing check is not a yes: the removal does not happen.
@@ -111,5 +119,8 @@ func TestRemoveMemberScoped_CheckFailureFailsClosed(t *testing.T) {
 	assertStatus(t, err, 500)
 	if len(removed) != 0 {
 		t.Fatalf("RemoveMember was called for %v", removed)
+	}
+	if len(svc.deniedRemovals) != 0 {
+		t.Fatalf("a failed check was audited as a refusal: %v", svc.deniedRemovals)
 	}
 }
