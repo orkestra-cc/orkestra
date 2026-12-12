@@ -946,7 +946,8 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 
 	// Rule 2b: at GLOBAL scope (tenantID == ""), the seeded platform role
 	// named by the user's system role conveys its permission set — the
-	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin;
+	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin
+	// and the user-management keys, see platformUserAdminKeys;
 	// operator: .read/.self; guest: .read — both without user.read, see
 	// platformUserDirectoryKey; administrator: every key;
 	// developer: every key, or read-only in production). Until this rule a
@@ -1176,17 +1177,30 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 
 // --- System role seeding ---
 
-// platformUserDirectoryKey gates every read of the platform user
-// directory: GET /v1/users*, /v1/admin/client-users*, another user's
-// profile sections and PIN state — operators and Tier-2 users alike, with
-// their email addresses. It is not a System key: the manager runs the
-// operators through it (rule 2b), and the org_* rows keep it, inert at
-// tenant scope. But operator and guest do not get it from the ".read"
-// suffix rule: the directory is personal data, not part of the read-only
-// view of the platform. The seeded rows are rewritten at every boot, so a
-// database seeded before the decision loses the key on the next restart.
-// platform.cedar and user.cedar mirror it.
+// platformUserDirectoryKey gates every read of the platform user directory: GET /v1/users*,
+// /v1/admin/client-users*, another user's profile sections and PIN state — operators and Tier-2 users alike, with
+// their email addresses. It is not a System key: administrator and developer reach it through rule 2b, and the
+// org_* rows keep it, inert at tenant scope. But operator and guest do not get it from the ".read" suffix rule,
+// nor the manager (platformUserAdminKeys): the directory is personal data, not part of the read-only view of the
+// platform. The seeded rows are rewritten at every boot, so a database seeded before the decision loses the key
+// on the next restart. platform.cedar and user.cedar mirror it.
 const platformUserDirectoryKey = "user.read"
+
+// platformUserAdminKeys are the keys that run platform users: the user
+// directory (platformUserDirectoryKey) and creating, inviting and updating
+// operators and Tier-2 users, their roles, status, PIN and password reset
+// included. The manager does not get them from its "no .delete, no .admin"
+// rule: user management stays with administrator and super_admin (and
+// developer, which mirrors administrator outside production). user.delete
+// was never the manager's (suffix rule); user.self and user.avatar.self
+// stay, as for everyone. The seeded rows are rewritten at every boot, so a
+// database seeded before the decision loses the keys on the next restart.
+// platform.cedar and user.cedar mirror it.
+var platformUserAdminKeys = map[string]struct{}{
+	platformUserDirectoryKey: {},
+	"user.create":            {},
+	"user.update":            {},
+}
 
 // tenantMemberDirectoryKey gates GET /v1/tenants/{id}/members: every
 // member of the tenant with their e-mail. Only who manages the tenant
@@ -1210,7 +1224,7 @@ const tenantMemberDirectoryKey = "tenant.member.read"
 //	  super_admin   — wildcard, full power, can assign every other role
 //	  administrator — all permissions, cannot elevate peers to admin
 //	  developer     — all permissions in dev/staging; .read/.view/.self in prod
-//	  manager       — read/create/update, no delete, no admin
+//	  manager       — read/create/update, no delete, no admin, no user management
 //	  operator      — read + self-service, except the user directory
 //	  guest         — read-only, except the user directory
 //
@@ -1248,8 +1262,12 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return p == "auth.pin_login" || strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".self")
 	})
 
-	// Manager: read + create + update (no admin, no delete)
+	// Manager: read + create + update (no admin, no delete), without
+	// platform user management (platformUserAdminKeys).
 	manager := filter(allKeys, func(p string) bool {
+		if _, userAdmin := platformUserAdminKeys[p]; userAdmin {
+			return false
+		}
 		if strings.HasSuffix(p, ".delete") || strings.HasSuffix(p, ".admin") {
 			return false
 		}
@@ -1328,7 +1346,7 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		{UUID: uuid.NewString(), Name: "super_admin", Description: "Full power — wildcard permission, can assign every role.", Permissions: []string{"*"}, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "administrator", Description: "Organization administrator — all permissions. Cannot elevate peers to administrator or super_admin.", Permissions: allKeys, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "developer", Description: developerDescription, Permissions: developerPermissions, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write, no admin, no delete.", Permissions: manager, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write, no admin, no delete, without platform user management.", Permissions: manager, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service, without the platform user directory.", Permissions: operator, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_owner", Description: "Tenant owner — every non-system permission within this tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
