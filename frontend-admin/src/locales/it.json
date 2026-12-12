@@ -851,7 +851,8 @@
     "deleteModal": {
       "title": "Elimina tenant",
       "intro": "Stai per eliminare logicamente il tenant <code>{{name}}</code>. Smetterà di apparire nell'elenco predefinito e nessun utente potrà accedervi. Potrai comunque visualizzarlo con il toggle \"Includi eliminati\".",
-      "bindingsRemain": "<strong>Binding e membership restano in vigore.</strong> Se devi anche crypto-shred-are la chiave di cifratura del tenant (diritto GDPR all'oblio), apri il modal di dettaglio del tenant e usa l'azione <em>Purge</em>.",
+      "archiveEffects": "<strong>Appartenenze e binding dei ruoli del tenant vengono tolti: i membri non vi accedono più.</strong> I suoi dati restano finché il tenant non viene purgato. Per cancellare anche quelli (diritto all'oblio del GDPR, distruzione della chiave di cifratura), usa <em>Purge</em> nella riga del tenant archiviato, in questo elenco.",
+      "clientOwnerEvicted": "Per un tenant cliente, anche il proprietario che non appartiene ad altri tenant viene disattivato.",
       "typeToConfirm": "Digita <code>{{slug}}</code> per confermare",
       "cancel": "Annulla",
       "delete": "Elimina tenant",

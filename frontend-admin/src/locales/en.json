@@ -851,7 +851,8 @@
     "deleteModal": {
       "title": "Delete tenant",
       "intro": "You are about to soft-delete tenant <code>{{name}}</code>. It will stop appearing in the default tenant list and no user will be able to access it. You can still view it with the \"Include soft-deleted\" toggle.",
-      "bindingsRemain": "<strong>Bindings and memberships remain in place.</strong> If you also need to crypto-shred the tenant's encryption key (GDPR right-to-erasure), open the tenant's detail modal and use the <em>Purge</em> action instead.",
+      "archiveEffects": "<strong>Its memberships and role bindings are removed: its members lose access to it.</strong> Its data stays until the tenant is purged. To erase it as well (GDPR right to erasure, crypto-shredding of its encryption key), use <em>Purge</em> on the archived tenant's row in this list.",
+      "clientOwnerEvicted": "For a client tenant, an owner who belongs to no other tenant is deactivated too.",
       "typeToConfirm": "Type <code>{{slug}}</code> to confirm",
       "cancel": "Cancel",
       "delete": "Delete tenant",
