@@ -2822,11 +2822,61 @@
         "action": "Azione",
         "actor": "Autore",
         "resource": "Risorsa",
-        "outcome": "Esito"
+        "outcome": "Esito",
+        "subject": "Su chi"
       },
       "emptyMessage": "Nessun evento di audit.",
       "emptyHint": "Le azioni rilevanti per la sicurezza sulla piattaforma vengono registrate qui.",
-      "searchPlaceholder": "Cerca per azione, autore o risorsa"
+      "searchPlaceholder": "Cerca per azione, autore, utente o risorsa",
+      "impersonated": "impersonando",
+      "codes": {
+        "authz": {
+          "permissions_not_held": "Il ruolo darebbe permessi che l’autore non ha.",
+          "platform_admin_required": "Solo un amministratore di piattaforma può attivare o disattivare un ruolo di sistema.",
+          "permission_unknown": "L’elenco dei permessi conteneva una chiave che nessun modulo registra.",
+          "system_permission_forbidden": "L’elenco dei permessi conteneva una chiave riservata alla piattaforma.",
+          "role_permissions_required": "Un ruolo deve avere almeno un permesso.",
+          "role_inactive": "Il ruolo è disattivato.",
+          "system_role_immutable": "I ruoli di sistema non si modificano né si cancellano.",
+          "role_name_required": "Il nome del ruolo era vuoto.",
+          "role_exists": "Nel tenant esiste già un ruolo con quel nome.",
+          "binding_user_required": "L’assegnazione non indicava nessun utente.",
+          "granter_required": "La richiesta non aveva un utente che agiva.",
+          "binding_exists": "L’utente ha già questo ruolo nel tenant.",
+          "role_not_found": "Il ruolo non esiste.",
+          "role_not_in_tenant": "Il ruolo appartiene a un altro tenant (al client si è risposto come se non esistesse).",
+          "binding_not_found": "L’assegnazione non è in questo tenant."
+        },
+        "tenant": {
+          "default_reassignment_required": "Prima va riassegnato il tenant predefinito della piattaforma."
+        }
+      },
+      "detail": {
+        "open": "Dettagli",
+        "openAria": "Dettagli di {{action}}",
+        "title": "Evento di audit",
+        "code": "Codice del rifiuto",
+        "impersonation": "Impersonificazione",
+        "impersonatedValue": "Sì — impersonando il tenant {{tenant}}",
+        "notImpersonated": "No",
+        "yes": "Sì",
+        "no": "No",
+        "tenant": "Tenant",
+        "ip": "Indirizzo IP",
+        "field": "Campo",
+        "before": "Prima",
+        "after": "Dopo",
+        "fields": {
+          "roles": "Ruoli",
+          "owner": "Proprietario",
+          "plan": "Piano",
+          "name": "Nome",
+          "active": "Attivo",
+          "permissions": "Permessi"
+        },
+        "otherMetadata": "Altri dati registrati",
+        "close": "Chiudi"
+      }
     },
     "policies": {
       "new": "Nuova policy",

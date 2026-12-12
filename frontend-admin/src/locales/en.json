@@ -2822,11 +2822,61 @@
         "action": "Action",
         "actor": "Actor",
         "resource": "Resource",
-        "outcome": "Outcome"
+        "outcome": "Outcome",
+        "subject": "Subject"
       },
       "emptyMessage": "No audit events.",
       "emptyHint": "Security-relevant actions across the platform are recorded here.",
-      "searchPlaceholder": "Search by action, actor or resource"
+      "searchPlaceholder": "Search by action, actor, subject or resource",
+      "impersonated": "impersonating",
+      "codes": {
+        "authz": {
+          "permissions_not_held": "The role would confer permissions the actor does not hold.",
+          "platform_admin_required": "Only a platform administrator can enable or disable a system role.",
+          "permission_unknown": "The permission list named a key no module registers.",
+          "system_permission_forbidden": "The permission list named a platform-reserved key.",
+          "role_permissions_required": "A role must carry at least one permission.",
+          "role_inactive": "The role is disabled.",
+          "system_role_immutable": "System roles cannot be edited or deleted.",
+          "role_name_required": "The role name was empty.",
+          "role_exists": "A role with that name already exists in the tenant.",
+          "binding_user_required": "The grant named no user.",
+          "granter_required": "The request had no acting user.",
+          "binding_exists": "The user already holds this role in the tenant.",
+          "role_not_found": "The role does not exist.",
+          "role_not_in_tenant": "The role belongs to another tenant (the client was answered as if it did not exist).",
+          "binding_not_found": "The binding is not in this tenant."
+        },
+        "tenant": {
+          "default_reassignment_required": "The platform default tenant must be reassigned first."
+        }
+      },
+      "detail": {
+        "open": "Details",
+        "openAria": "Details of {{action}}",
+        "title": "Audit event",
+        "code": "Refusal code",
+        "impersonation": "Impersonation",
+        "impersonatedValue": "Yes — while impersonating tenant {{tenant}}",
+        "notImpersonated": "No",
+        "yes": "Yes",
+        "no": "No",
+        "tenant": "Tenant",
+        "ip": "IP address",
+        "field": "Field",
+        "before": "Before",
+        "after": "After",
+        "fields": {
+          "roles": "Roles",
+          "owner": "Owner flag",
+          "plan": "Plan",
+          "name": "Name",
+          "active": "Active",
+          "permissions": "Permissions"
+        },
+        "otherMetadata": "Other recorded data",
+        "close": "Close"
+      }
     },
     "policies": {
       "new": "New policy",

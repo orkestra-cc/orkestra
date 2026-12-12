@@ -55,7 +55,7 @@ func assertMemberAuditHead(t *testing.T, e iface.AuditEvent, tenantUUID, outcome
 		t.Fatalf("event = %+v\nwant tenant=%s actor=u-actor outcome=%q resource=%s/%s", e, tenantUUID, outcome, resourceType, resourceID)
 	}
 	if e.ActorEmail != "" {
-		t.Fatalf("ActorEmail = %q: the rows of tenant.member.attached carry no e-mail", e.ActorEmail)
+		t.Fatalf("ActorEmail = %q: these tests carry no request e-mail", e.ActorEmail)
 	}
 }
 
@@ -289,5 +289,38 @@ func TestMemberAudit_PlanChangeOfMissingTenantWritesNothing(t *testing.T) {
 	}
 	if got := sink.all(); len(got) != 0 {
 		t.Fatalf("events = %+v, want none", got)
+	}
+}
+
+// The membership rows named the actor by UUID only, while the tenant
+// lifecycle rows of the same trail (tenant.lifecycle.*, tenant.deleted,
+// tenant.default.*) carry the actor's e-mail from the request. They now
+// carry it the same way; the subject of the write stays a UUID
+// (metadata.userUUID).
+func TestMemberAudit_ActorEmailFromTheRequest(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	ctx = context.WithValue(ctx, ctxauth.KeyUserEmail, "actor@example.test")
+	if _, err := svc.AttachMember(ctx, tn.UUID, "u-target", "org_member", false); err != nil {
+		t.Fatalf("AttachMember: %v", err)
+	}
+	if err := svc.SetMemberRoles(ctx, tn.UUID, "u-target", []string{"org_admin"}); err != nil {
+		t.Fatalf("SetMemberRoles: %v", err)
+	}
+	if err := svc.RemoveMember(ctx, tn.UUID, "u-target"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	if err := svc.UpdatePlan(ctx, tn.UUID, models.UpdatePlanInput{Plan: "pro"}); err != nil {
+		t.Fatalf("UpdatePlan: %v", err)
+	}
+	for _, action := range []string{"tenant.member.attached", "tenant.member.role_changed", "tenant.membership.removed", "tenant.plan.changed"} {
+		e := onlyEvent(t, sink, action)
+		if e.ActorUserID != "u-actor" || e.ActorEmail != "actor@example.test" {
+			t.Fatalf("%s actor = %q <%q>, want u-actor <actor@example.test>", action, e.ActorUserID, e.ActorEmail)
+		}
+		for k, v := range e.Metadata {
+			if v == "actor@example.test" {
+				t.Fatalf("%s metadata[%q] carries the e-mail", action, k)
+			}
+		}
 	}
 }

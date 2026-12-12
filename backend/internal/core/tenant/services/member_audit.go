@@ -46,18 +46,20 @@ func markImpersonation(ctx context.Context, metadata map[string]any) {
 }
 
 // emitMemberAudit writes one row for a membership or invite write, on the
-// model of tenant.member.attached: the tenant, the actor's UUID from the
-// request (never their e-mail), the resource and what changed. An empty
-// actor is a system write (ActorType "system", no actor UUID).
+// model of tenant.member.attached: the tenant, the actor's UUID and e-mail
+// from the request (as the tenant lifecycle rows carry them), the resource
+// and what changed. The subject of the write stays a UUID in the metadata.
+// An empty actor is a system write (ActorType "system", no actor UUID).
 func (s *Service) emitMemberAudit(ctx context.Context, tenantUUID, action, outcome, resourceType, resourceID string, metadata map[string]any) {
 	if s.auditSink == nil {
 		return
 	}
-	actor, _, actorType := actorFromContext(ctx)
+	actor, email, actorType := actorFromContext(ctx)
 	markImpersonation(ctx, metadata)
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     tenantUUID,
 		ActorUserID:  actor,
+		ActorEmail:   email,
 		ActorType:    actorType,
 		Action:       action,
 		Outcome:      outcome,
@@ -80,8 +82,7 @@ func (s *Service) AuditMemberRemovalDenied(ctx context.Context, tenantUUID, user
 // change (tenant.plan.changed) of an internal tenant that the member route
 // refused because the caller is neither its primary owner nor a platform
 // tenant administrator (tenant.primary_owner_required). Same denied-event
-// convention as AuditMemberRemovalDenied; the actor is a UUID, never an
-// e-mail.
+// convention as AuditMemberRemovalDenied.
 func (s *Service) AuditLifecycleDenied(ctx context.Context, tenantUUID, action, code string) {
 	s.emitMemberAudit(ctx, tenantUUID, action, "denied", "tenant", tenantUUID,
 		map[string]any{"code": code})

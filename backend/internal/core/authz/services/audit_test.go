@@ -71,7 +71,7 @@ func assertAuditHead(t *testing.T, e iface.AuditEvent, action, outcome, actor, r
 			e, action, outcome, actor, resourceType, resourceID)
 	}
 	if e.ActorEmail != "" {
-		t.Fatalf("ActorEmail = %q: the rows of tenant.member.attached carry no e-mail", e.ActorEmail)
+		t.Fatalf("ActorEmail = %q: these tests carry no request e-mail", e.ActorEmail)
 	}
 }
 

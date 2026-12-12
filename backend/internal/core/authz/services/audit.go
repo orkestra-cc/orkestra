@@ -66,10 +66,12 @@ func (s *Service) SetAuditSink(sink iface.AuditSink) { s.auditSink = sink }
 
 // emitAudit writes one row for a role or binding write, on the model of
 // the tenant module's tenant.member.attached: the tenant, the actor's UUID
-// (never their e-mail), the resource, and the metadata needed to
-// reconstruct the change. A write made while impersonating the tenant
-// (ctxauth.IsImpersonating) says so; the actor is always the authenticated
-// user. Best effort like every emit: the sink never fails the write.
+// and, when the actor is the request's user, their e-mail (as the tenant
+// lifecycle and auth rows of the same trail carry it), the resource, and
+// the metadata needed to reconstruct the change. A write made while
+// impersonating the tenant (ctxauth.IsImpersonating) says so; the actor is
+// always the authenticated user. Best effort like every emit: the sink
+// never fails the write.
 func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcome, resourceType, resourceID string, metadata map[string]any) {
 	if s.auditSink == nil {
 		return
@@ -77,6 +79,10 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 	actorType := "user"
 	if actor == "" || actor == granterSystem {
 		actor, actorType = "", "system"
+	}
+	actorEmail := ""
+	if reqUser, ok := ctxauth.GetUserUUID(ctx); ok && actor != "" && reqUser == actor {
+		actorEmail, _ = ctxauth.GetUserEmail(ctx)
 	}
 	if ctxauth.IsImpersonating(ctx) {
 		metadata["impersonated"] = true
@@ -87,6 +93,7 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 	s.auditSink.Emit(ctx, iface.AuditEvent{
 		TenantID:     tenantID,
 		ActorUserID:  actor,
+		ActorEmail:   actorEmail,
 		ActorType:    actorType,
 		Action:       action,
 		Outcome:      outcome,

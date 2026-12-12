@@ -1898,7 +1898,7 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 			return nil, fmt.Errorf("tenant: bind role on attach: %w", err)
 		}
 	}
-	actor, _, _ := actorFromContext(ctx)
+	actor, actorEmail, _ := actorFromContext(ctx)
 	if actor == "" {
 		actor = "system"
 	}
@@ -1911,6 +1911,7 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     tenantUUID,
 		ActorUserID:  actor,
+		ActorEmail:   actorEmail,
 		Action:       auditActionMemberAttached,
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
@@ -2097,9 +2098,16 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 		"invitedBy":  inv.InvitedBy,
 	}
 	markImpersonation(ctx, acceptedMD)
+	// The actor is the accepting user; their e-mail comes from the request
+	// only when the request is theirs.
+	acceptEmail := ""
+	if ctxUser, email, _ := actorFromContext(ctx); ctxUser == userUUID {
+		acceptEmail = email
+	}
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     inv.TenantUUID,
 		ActorUserID:  userUUID,
+		ActorEmail:   acceptEmail,
 		Action:       auditActionInviteAccepted,
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
