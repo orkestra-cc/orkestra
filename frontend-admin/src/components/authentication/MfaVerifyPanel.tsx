@@ -72,6 +72,7 @@ const MfaVerifyPanel = ({
     register,
     handleSubmit,
     resetField,
+    setError,
     formState: { errors }
   } = useForm<MfaCodeForm>({
     resolver: yupResolver(schema),
@@ -95,7 +96,14 @@ const MfaVerifyPanel = ({
     } catch (err: unknown) {
       const anyErr = err as { status?: number; data?: { detail?: string } };
       if (anyErr?.status === 401) {
-        setServerError(t('auth.mfa.errors.incorrectCode'));
+        // A verdict on the code: the challenge stays open (the backend
+        // allows five attempts), so the message goes under the field and
+        // the next code goes to the same challenge.
+        setError(
+          'code',
+          { type: 'server', message: t('auth.mfa.errors.incorrectCode') },
+          { shouldFocus: true }
+        );
       } else if (anyErr?.status === 429) {
         setServerError(t('auth.mfa.errors.tooMany'));
       } else {
@@ -200,6 +208,7 @@ const MfaVerifyPanel = ({
                 autoComplete="one-time-code"
                 autoFocus
                 isInvalid={!!errors.code}
+                aria-invalid={!!errors.code}
                 placeholder={
                   useBackup
                     ? t('auth.mfa.backupPlaceholder')

@@ -107,4 +107,60 @@ describe('LoginMfaVerify', () => {
     ).toBeInTheDocument();
     expect(calls).toBe(0);
   });
+
+  // A wrong code is a verdict on the code, not on the session. The backend
+  // keeps the challenge open (five attempts), so the page must too: the
+  // message sits under the field and the next code goes to the same
+  // challenge, without typing the password again.
+  it('keeps the challenge open after a wrong code and says so under the field', async () => {
+    const challenges: string[] = [];
+    let attempt = 0;
+    server.use(
+      http.post('*/v1/auth/operator/mfa/login/verify', async ({ request }) => {
+        const body = (await request.json()) as { challengeId: string };
+        challenges.push(body.challengeId);
+        attempt += 1;
+        if (attempt === 1) {
+          return HttpResponse.json(
+            { code: 'auth.mfa_code_invalid', detail: 'invalid code' },
+            { status: 401 }
+          );
+        }
+        return HttpResponse.json({
+          success: true,
+          user: {
+            id: 'u-1',
+            email: 'op@example.com',
+            fullName: 'Op',
+            isActive: true,
+            roles: ['operator'],
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z'
+          }
+        });
+      })
+    );
+    renderMfa({ challengeId: 'challenge-abc', returnTo: '/admin/modules' });
+    const user = userEvent.setup();
+
+    await submitCode();
+
+    const field = screen.getByRole('textbox');
+    expect(
+      await screen.findByText('Incorrect code. Please try again.')
+    ).toHaveClass('invalid-feedback');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByTestId('login-pathname')).toBeNull();
+
+    await user.clear(field);
+    await user.type(field, '654321');
+    await user.click(
+      screen.getByRole('button', { name: /verify and sign in/i })
+    );
+
+    expect(await screen.findByTestId('deeplink-pathname')).toHaveTextContent(
+      '/admin/modules'
+    );
+    expect(challenges).toEqual(['challenge-abc', 'challenge-abc']);
+  });
 });

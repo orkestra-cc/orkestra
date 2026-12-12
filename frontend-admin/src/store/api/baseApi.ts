@@ -938,9 +938,19 @@ const baseQueryWithRetry: BaseQueryFn<
       return result; // Return early to avoid showing toast
     }
 
+    // A sign-in route (password, MFA or passkey at login, register…)
+    // answers 401 as its verdict on what the user typed, with no session to
+    // lose: the form that sent it shows the message. Treating it as an
+    // expired session toasted "Session expired" over "Invalid email or
+    // password" and sent the user back to /login after a mistyped MFA code,
+    // throwing away a challenge the backend still held open.
+    if (isAuthEndpoint(requestUrl)) {
+      return result;
+    }
+
     // Don't show error toast for auth failures during normal auth checks
     if (!isAuthCheck) {
-      toast.error('Session expired. Please log in again.', {
+      toast.error(i18n.t('auth.errors.sessionExpired'), {
         toastId: 'auth-expired',
         autoClose: 5000
       });

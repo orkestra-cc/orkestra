@@ -482,6 +482,7 @@
       "invalidCredentials": "Invalid email or password.",
       "emailNotVerified": "Your email has not been verified.",
       "tooManyAttempts": "Too many failed attempts. Please try again later.",
+      "sessionExpired": "Your session has expired. Please sign in again.",
       "unableToSignIn": "Unable to sign in. Please try again.",
       "registrationFailed": "Could not create the account. Please try again.",
       "resetRequestFailed": "Could not send the reset link. Please try again.",

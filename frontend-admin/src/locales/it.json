@@ -482,6 +482,7 @@
       "invalidCredentials": "Email o password non valide.",
       "emailNotVerified": "La tua email non è stata verificata.",
       "tooManyAttempts": "Troppi tentativi falliti. Riprova più tardi.",
+      "sessionExpired": "La sessione è scaduta. Accedi di nuovo.",
       "unableToSignIn": "Impossibile accedere. Riprova.",
       "registrationFailed": "Impossibile creare l'account. Riprova.",
       "resetRequestFailed": "Impossibile inviare il link di reset. Riprova.",
