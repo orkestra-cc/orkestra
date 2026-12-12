@@ -1177,13 +1177,17 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 
 // --- System role seeding ---
 
-// platformUserDirectoryKey gates every read of the platform user directory: GET /v1/users*,
-// /v1/admin/client-users*, another user's profile sections and PIN state — operators and Tier-2 users alike, with
-// their email addresses. It is not a System key: administrator and developer reach it through rule 2b, and the
-// org_* rows keep it, inert at tenant scope. But operator and guest do not get it from the ".read" suffix rule,
-// nor the manager (platformUserAdminKeys): the directory is personal data, not part of the read-only view of the
-// platform. The seeded rows are rewritten at every boot, so a database seeded before the decision loses the key
-// on the next restart. platform.cedar and user.cedar mirror it.
+// platformUserDirectoryKey gates every read of the platform user
+// directory: GET /v1/users*, /v1/admin/client-users*, another user's
+// profile sections and PIN state — operators and Tier-2 users alike, with
+// their email addresses. It is not a System key: administrator and
+// developer reach it through rule 2b, and the org_* rows keep it, inert
+// at tenant scope. But operator and guest do not get it from the ".read"
+// suffix rule, nor the manager (platformUserAdminKeys): the directory is
+// personal data, not part of the read-only view of the platform. The
+// seeded rows are rewritten at every boot, so a database seeded before
+// the decision loses the key on the next restart. platform.cedar and
+// user.cedar mirror it.
 const platformUserDirectoryKey = "user.read"
 
 // platformUserAdminKeys are the keys that run platform users: the user

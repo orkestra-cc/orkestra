@@ -459,7 +459,7 @@ const UserRoleLookupUnavailable = "user.role_lookup_unavailable"
 
 // UserTargetTierForbidden signals that the caller tried to update or
 // delete a user whose CURRENT system role sits higher in the tier ladder
-// than the caller's own (a manager editing an administrator). Companion of
+// than the caller's own (a developer editing an administrator). Companion of
 // UserRoleEscalationForbidden, which guards the role being ASSIGNED; this
 // one guards the target itself, so that holding user.update never lets a
 // lower tier rename, deactivate, re-email or delete a higher one. Wire

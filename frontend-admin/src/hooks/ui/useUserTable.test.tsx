@@ -291,12 +291,16 @@ describe('useUserTable row actions', () => {
   });
 });
 
-describe('useUserTable for a manager', () => {
+// A manager no longer reaches this table: the route is guarded by
+// PLATFORM_USER_ADMIN_ROLES and the backend refuses user.read/update. The
+// hook still hides the administrator-only actions from any caller outside
+// its role list — a stale session, for example.
+describe('useUserTable for a caller outside the user-admin roles', () => {
   beforeEach(() => {
     server.use(listHandler());
   });
 
-  it('hides the actions a manager does not hold', async () => {
+  it('hides the administrator-only actions (stale manager session)', async () => {
     const user = userEvent.setup();
     renderWithProviders(<UserTable />, {
       preloadedState: {
@@ -313,7 +317,8 @@ describe('useUserTable for a manager', () => {
     await waitFor(() => expect(screen.getByText('Op Two')).toBeInTheDocument());
     await openActionsForRow(user, 'Op Two');
 
-    // user.update: activation stays.
+    // The hook gates only the administrator-only items; the backend
+    // answers 403 to anything else such a caller tries.
     expect(await screen.findByText('Deactivate')).toBeInTheDocument();
     for (const label of [
       'Reset MFA',
