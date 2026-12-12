@@ -86,9 +86,7 @@ describe('the permission gate refusal is translated', () => {
     const error = await refuseWith(() =>
       gateRefusal('insufficient permissions')
     );
-    expect(error?.data?.detail).toBe(
-      'Non hai il permesso di farlo in questo spazio di lavoro.'
-    );
+    expect(error?.data?.detail).toBe('Non hai il permesso di farlo qui.');
   });
 
   it('tenant context required', async () => {
@@ -112,6 +110,11 @@ describe('the permission gate refusal is translated', () => {
       )
     );
     expect(error?.data?.detail).toBe('insufficient permissions');
+  });
+
+  it('does not read a prototype member as a known refusal', async () => {
+    const error = await refuseWith(() => gateRefusal('constructor'));
+    expect(error?.data?.detail).toBe('constructor');
   });
 
   it('leaves any other uncoded 403 as it is', async () => {

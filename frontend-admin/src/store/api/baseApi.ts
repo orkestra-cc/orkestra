@@ -565,10 +565,10 @@ const TENANT_NOT_MEMBER = 'tenant.not_member';
 // console puts its own sentence there, in the user's language, so every
 // page that reads the refusal reads it translated. A coded 403 keeps its
 // own translation (errors.<code>), and anything else is left untouched.
-const GATE_REFUSALS: Record<string, string> = {
-  'insufficient permissions': 'errors.insufficient_permissions',
-  'tenant context required': 'errors.tenant_context_required'
-};
+const GATE_REFUSALS = new Map<string, string>([
+  ['insufficient permissions', 'errors.insufficient_permissions'],
+  ['tenant context required', 'errors.tenant_context_required']
+]);
 
 interface GateRefusalBody {
   code?: string;
@@ -582,7 +582,7 @@ function localizeGateRefusal(error: FetchBaseQueryError): FetchBaseQueryError {
   const body = error.data as GateRefusalBody | undefined;
   if (!body || typeof body !== 'object' || body.code) return error;
   if (body.errors?.[0]?.value !== 'INSUFFICIENT_PERMISSIONS') return error;
-  const key = body.detail ? GATE_REFUSALS[body.detail] : undefined;
+  const key = body.detail ? GATE_REFUSALS.get(body.detail) : undefined;
   if (!key) return error;
   const message = i18n.t(key);
   return {
