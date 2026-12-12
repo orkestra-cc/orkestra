@@ -67,9 +67,11 @@ const tenants = [
 ];
 
 const purges: string[] = [];
+const planChanges: Array<{ id: string; body: unknown }> = [];
 
 beforeEach(() => {
   purges.length = 0;
+  planChanges.length = 0;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.warning).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -156,6 +158,91 @@ describe('TenantManagementPage — purge from the list', () => {
     await rowFor('Purged Tenant');
     expect(
       screen.queryByRole('button', { name: /purge/i })
+    ).not.toBeInTheDocument();
+  });
+});
+
+// The plan change is reached from the row of the list, in a modal,
+// only by whoever holds system.tenants.admin (the admin route's gate).
+describe('TenantManagementPage — plan change from the list', () => {
+  const armPlan = (answer: () => Response) =>
+    server.use(
+      http.patch('*/v1/admin/tenants/:id/plan', async ({ params, request }) => {
+        planChanges.push({ id: String(params.id), body: await request.json() });
+        return answer();
+      })
+    );
+
+  const openPlanModal = async () => {
+    fireEvent.click(
+      within(await rowFor('Active Tenant')).getByRole('button', {
+        name: 'Change plan'
+      })
+    );
+    return screen.findByRole('dialog');
+  };
+
+  it('changes the plan of the row through the admin route', async () => {
+    mockedUseAuth.mockReturnValue(authWith(['system.tenants.admin']));
+    armPlan(() =>
+      HttpResponse.json(org({ id: 't-active', name: 'Active Tenant' }))
+    );
+    renderPage();
+
+    const dialog = await openPlanModal();
+    const select = within(dialog).getByRole('combobox');
+    expect(select).toHaveValue('free');
+    const save = within(dialog).getByRole('button', { name: 'Save plan' });
+    // Nothing to save while the plan is the current one.
+    expect(save).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: 'pro' } });
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(planChanges).toEqual([{ id: 't-active', body: { plan: 'pro' } }])
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+  });
+
+  it('shows a refusal by its translated sentence, not the server detail', async () => {
+    mockedUseAuth.mockReturnValue(authWith(['system.tenants.admin']));
+    armPlan(() =>
+      HttpResponse.json(
+        {
+          status: 403,
+          code: 'tenant.primary_owner_required',
+          detail: 'server english detail'
+        },
+        { status: 403 }
+      )
+    );
+    renderPage();
+
+    const dialog = await openPlanModal();
+    fireEvent.change(within(dialog).getByRole('combobox'), {
+      target: { value: 'enterprise' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save plan' }));
+
+    expect(
+      await within(dialog).findByText(
+        "Only the tenant's primary owner or a platform administrator can archive this tenant or change its plan."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/server english detail/)).not.toBeInTheDocument();
+  });
+
+  it('offers no plan change to a caller without system.tenants.admin', async () => {
+    mockedUseAuth.mockReturnValue(authWith([]));
+    renderPage();
+
+    await rowFor('Active Tenant');
+    expect(
+      screen.queryByRole('button', { name: 'Change plan' })
     ).not.toBeInTheDocument();
   });
 });

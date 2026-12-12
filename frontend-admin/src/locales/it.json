@@ -899,6 +899,22 @@
       "repeatSuccessToast": "Purge di \"{{name}}\" ripetuto: dati di tutti i moduli cancellati.",
       "incompleteToast": "\"{{name}}\" è cancellato, ma alcuni moduli hanno tenuto i suoi dati (vedi il registro di audit). Ripeti il purge per finire."
     },
+    "planModal": {
+      "title": "Cambia piano",
+      "intro": "Piano di <strong>{{name}}</strong>.",
+      "planLabel": "Piano",
+      "plans": {
+        "free": "Free",
+        "pro": "Pro",
+        "enterprise": "Enterprise"
+      },
+      "help": "Un'etichetta del tenant, registrata nel registro di audit con il piano prima e dopo. Gli entitlement provengono dalle sottoscrizioni, non da questo valore.",
+      "cancel": "Annulla",
+      "save": "Salva piano",
+      "saving": "Salvataggio…",
+      "successToast": "Piano di \"{{name}}\" cambiato in {{plan}}.",
+      "unknownError": "Non è stato possibile cambiare il piano. Riprova."
+    },
     "detailModal": {
       "badgePurged": "purged",
       "badgeDeleted": "eliminato",
@@ -1014,6 +1030,8 @@
       "purgeTitle": "Purge del tenant archiviato (crypto-shred, irreversibile)",
       "repeatPurge": "Ripeti il purge",
       "repeatPurgeTitle": "Riesegue la cancellazione nei moduli, per togliere ciò che il primo purge ha lasciato",
+      "changePlan": "Cambia piano",
+      "changePlanTitle": "Cambia l'etichetta del piano di questo tenant",
       "empty": "Nessun tenant corrisponde ai filtri attuali.",
       "totalOne": "{{count}} tenant totale · ne vengono mostrati {{shown}}",
       "totalOther": "{{count}} tenant totali · ne vengono mostrati {{shown}}",
@@ -1061,7 +1079,7 @@
       "labelOwner": "Proprietario",
       "labelCreated": "Creato",
       "labelUpdated": "Aggiornato",
-      "planHelp": "Modifica l'etichetta del piano dal menu della riga nella pagina elenco; gli entitlement provengono dalle sottoscrizioni, non dal valore del piano.",
+      "planHelp": "Cambia il piano con l'azione «Cambia piano» nella riga del tenant, nella pagina elenco; gli entitlement provengono dalle sottoscrizioni, non dal valore del piano.",
       "save": "Salva modifiche",
       "saving": "Salvataggio…",
       "toastSaved": "Gruppo esterno aggiornato",

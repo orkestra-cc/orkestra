@@ -146,7 +146,8 @@ export interface AdminOrgListQuery {
 
 export interface UpdatePlanInput {
   plan: string;
-  features: string[];
+  /** Not read by the backend (UpdatePlanInput carries the plan alone). */
+  features?: string[];
 }
 
 export interface CreateInviteInput {

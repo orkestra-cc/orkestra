@@ -23,6 +23,7 @@ import TenantDetailModal from './TenantDetailModal';
 import CreateTenantModal from './CreateTenantModal';
 import DeleteTenantModal from './DeleteTenantModal';
 import PurgeTenantModal from './PurgeTenantModal';
+import ChangePlanModal from './ChangePlanModal';
 
 const planAccent: Record<string, BadgeColor> = {
   free: 'secondary',
@@ -79,6 +80,8 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
   // backend asks for on the request). The rows offer the purge only to
   // whoever could make it.
   const canPurge = hasPermission('system.tenants.admin');
+  // The plan change goes through the same platform route group.
+  const canChangePlan = canPurge;
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -124,6 +127,7 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
   const [pendingPurge, setPendingPurge] = useState<AdminOrgListItem | null>(
     null
   );
+  const [pendingPlan, setPendingPlan] = useState<AdminOrgListItem | null>(null);
 
   const stats = useMemo(() => {
     const orgs = data?.tenants ?? [];
@@ -289,6 +293,7 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
         onCreateClick={() => setShowCreate(true)}
         onDeleteClick={handleDelete}
         onPurgeClick={canPurge ? setPendingPurge : undefined}
+        onPlanClick={canChangePlan ? setPendingPlan : undefined}
         title={labels?.toolbarTitle}
         createLabel={labels?.createLabel}
       />
@@ -325,6 +330,12 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
         org={pendingPurge}
         show={!!pendingPurge}
         onHide={() => setPendingPurge(null)}
+      />
+
+      <ChangePlanModal
+        org={pendingPlan}
+        show={!!pendingPlan}
+        onHide={() => setPendingPlan(null)}
       />
     </>
   );

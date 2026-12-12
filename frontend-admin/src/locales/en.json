@@ -899,6 +899,22 @@
       "repeatSuccessToast": "Purge of \"{{name}}\" repeated: every module's data erased.",
       "incompleteToast": "\"{{name}}\" is purged, but some modules kept its data (see the audit trail). Repeat the purge to finish."
     },
+    "planModal": {
+      "title": "Change plan",
+      "intro": "Plan of <strong>{{name}}</strong>.",
+      "planLabel": "Plan",
+      "plans": {
+        "free": "Free",
+        "pro": "Pro",
+        "enterprise": "Enterprise"
+      },
+      "help": "A label on the tenant, recorded in the audit trail with the plan before and after. Entitlements come from subscriptions, not from this value.",
+      "cancel": "Cancel",
+      "save": "Save plan",
+      "saving": "Saving…",
+      "successToast": "Plan of \"{{name}}\" changed to {{plan}}.",
+      "unknownError": "The plan could not be changed. Please try again."
+    },
     "detailModal": {
       "badgePurged": "purged",
       "badgeDeleted": "deleted",
@@ -1014,6 +1030,8 @@
       "purgeTitle": "Purge the archived tenant (crypto-shred, irreversible)",
       "repeatPurge": "Repeat purge",
       "repeatPurgeTitle": "Run the module purges again, to erase what the first purge kept",
+      "changePlan": "Change plan",
+      "changePlanTitle": "Change the plan label of this tenant",
       "empty": "No tenants match the current filters.",
       "totalOne": "{{count}} tenant total · showing {{shown}}",
       "totalOther": "{{count}} tenants total · showing {{shown}}",
@@ -1061,7 +1079,7 @@
       "labelOwner": "Owner",
       "labelCreated": "Created",
       "labelUpdated": "Updated",
-      "planHelp": "Edit plan label from the list page's row menu; entitlements come from subscriptions, not the plan value.",
+      "planHelp": "Change the plan from the “Change plan” action on this tenant's row in the list; entitlements come from subscriptions, not from the plan value.",
       "save": "Save changes",
       "saving": "Saving…",
       "toastSaved": "Client updated",

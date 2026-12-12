@@ -60,6 +60,10 @@ interface Props {
    * rows offer neither. It opens PurgeTenantModal, whose double confirm
    * (warning, then the slug typed) stays the only way to fire the purge. */
   onPurgeClick?: (org: AdminOrgListItem) => void;
+  /** Plan change of a live tenant. The page passes it only to a caller
+   * holding system.tenants.admin, the gate of the admin plan route; without
+   * it the rows do not offer it. It opens ChangePlanModal. */
+  onPlanClick?: (org: AdminOrgListItem) => void;
   /** Toolbar heading — see TenantTableHeader.Props.title. */
   title?: string;
   /** "New …" button label — see TenantTableHeader.Props.createLabel. */
@@ -81,6 +85,7 @@ const TenantTable: React.FC<Props> = ({
   onCreateClick,
   onDeleteClick,
   onPurgeClick,
+  onPlanClick,
   title,
   createLabel
 }) => {
@@ -283,6 +288,21 @@ const TenantTable: React.FC<Props> = ({
                       >
                         {t('adminTenants.table.manage')}
                       </Button>
+                      {onPlanClick && !deleted && !purged && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="p-0 me-3 text-decoration-none"
+                          onClick={() => onPlanClick(org)}
+                          title={t('adminTenants.table.changePlanTitle')}
+                        >
+                          <FontAwesomeIcon
+                            icon="layer-group"
+                            className="me-1"
+                          />
+                          {t('adminTenants.table.changePlan')}
+                        </Button>
+                      )}
                       {canSetAsDefault(org) && (
                         <Button
                           variant="link"
