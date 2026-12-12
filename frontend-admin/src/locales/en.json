@@ -398,6 +398,7 @@
         "missingCode": "Enter the code shown in your authenticator app.",
         "incorrectCode": "Incorrect code. Please try again.",
         "tooMany": "Too many attempts. Sign in again from the login page.",
+        "challengeExpired": "This sign-in has expired. Sign in again.",
         "generic": "Unable to verify the code. Please try again.",
         "passkeyCancelled": "The passkey prompt was cancelled or timed out.",
         "passkeyFailed": "Passkey verification failed. Try again or use your authenticator app.",

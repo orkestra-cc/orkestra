@@ -398,6 +398,7 @@
         "missingCode": "Inserisci il codice mostrato nella tua app di autenticazione.",
         "incorrectCode": "Codice errato. Riprova.",
         "tooMany": "Troppi tentativi. Effettua di nuovo l'accesso dalla pagina di login.",
+        "challengeExpired": "Questo accesso è scaduto. Accedi di nuovo.",
         "generic": "Impossibile verificare il codice. Riprova.",
         "passkeyCancelled": "La richiesta della passkey è stata annullata o è scaduta.",
         "passkeyFailed": "Verifica della passkey non riuscita. Riprova o usa l'app di autenticazione.",

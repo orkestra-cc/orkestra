@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
+import { toast } from 'react-toastify';
 import AuthCardLayout from 'layouts/AuthCardLayout';
 import { useAppDispatch } from 'store/hooks';
 import {
@@ -94,8 +95,14 @@ const MfaVerifyPanel = ({
       dispatch(loginAction({ userData: res.user }));
       navigate(returnTo, { replace: true });
     } catch (err: unknown) {
-      const anyErr = err as { status?: number; data?: { detail?: string } };
-      if (anyErr?.status === 401) {
+      const anyErr = err as {
+        status?: number;
+        data?: { detail?: string; code?: string };
+      };
+      if (
+        anyErr?.status === 401 &&
+        anyErr.data?.code === 'auth.mfa_code_invalid'
+      ) {
         // A verdict on the code: the challenge stays open (the backend
         // allows five attempts), so the message goes under the field and
         // the next code goes to the same challenge.
@@ -104,8 +111,23 @@ const MfaVerifyPanel = ({
           { type: 'server', message: t('auth.mfa.errors.incorrectCode') },
           { shouldFocus: true }
         );
-      } else if (anyErr?.status === 429) {
-        setServerError(t('auth.mfa.errors.tooMany'));
+      } else if (anyErr?.status === 401 || anyErr?.status === 429) {
+        // The challenge is over: expired (5 minutes), spent or past its
+        // budget (a 401 with no code), or the attempts are locked (429).
+        // No code can complete it, so back to the login page, saying why,
+        // with the page the user was going to.
+        toast.error(
+          t(
+            anyErr.status === 429
+              ? 'auth.mfa.errors.tooMany'
+              : 'auth.mfa.errors.challengeExpired'
+          ),
+          { toastId: 'mfa-challenge-over', autoClose: 8000 }
+        );
+        navigate('/login', {
+          replace: true,
+          state: { from: { pathname: returnTo } }
+        });
       } else {
         setServerError(anyErr?.data?.detail ?? t('auth.mfa.errors.generic'));
       }

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { toast } from 'react-toastify';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route, useLocation } from 'react-router';
 import { screen } from '@testing-library/react';
@@ -7,6 +8,20 @@ import { renderWithProviders } from 'test/render';
 import { server } from 'test/server';
 import LoginMfaVerify from './LoginMfaVerify';
 import { DEFAULT_POST_LOGIN } from 'utils/returnTo';
+
+vi.mock('react-toastify', async importOriginal => {
+  const actual = await importOriginal<typeof import('react-toastify')>();
+  return {
+    ...actual,
+    toast: Object.assign(vi.fn(), {
+      ...actual.toast,
+      success: vi.fn(),
+      error: vi.fn(),
+      warning: vi.fn(),
+      info: vi.fn()
+    })
+  };
+});
 
 const Probe = ({ label }: { label: string }) => {
   const location = useLocation();
@@ -163,4 +178,41 @@ describe('LoginMfaVerify', () => {
     );
     expect(challenges).toEqual(['challenge-abc', 'challenge-abc']);
   });
+
+  // A challenge that is over — expired (5 minutes), spent, or past its
+  // budget (a 401 with no code), or the attempts lock (429) — cannot take
+  // another code: back to the login page, saying why, with the page the
+  // user was going to kept.
+  it.each([
+    [
+      'an expired challenge',
+      401,
+      { detail: 'invalid or expired challenge' },
+      'This sign-in has expired. Sign in again.'
+    ],
+    [
+      'the attempts lock',
+      429,
+      { detail: 'too many attempts' },
+      'Too many attempts. Sign in again from the login page.'
+    ]
+  ])(
+    '%s sends back to the login page with its message',
+    async (_, status, body, message) => {
+      vi.mocked(toast.error).mockClear();
+      server.use(
+        http.post('*/v1/auth/operator/mfa/login/verify', () =>
+          HttpResponse.json(body, { status })
+        )
+      );
+      renderMfa({ challengeId: 'challenge-abc', returnTo: '/admin/modules' });
+
+      await submitCode();
+
+      expect(await screen.findByTestId('login-pathname')).toHaveTextContent(
+        '/login'
+      );
+      expect(toast.error).toHaveBeenCalledWith(message, expect.anything());
+    }
+  );
 });
