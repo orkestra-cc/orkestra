@@ -1797,6 +1797,8 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 	roles = trimmed
 	for _, r := range roles {
 		if err := s.checkTenantRole(ctx, r); err != nil {
+			s.auditRoleRefused(ctx, tenantUUID, auditActionMemberRoleChanged, auditResourceMembership, "",
+				auditRoles(map[string]any{"userUUID": userUUID}, roles), err)
 			return err
 		}
 	}
@@ -1856,11 +1858,14 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 	if strings.TrimSpace(tenantUUID) == "" || strings.TrimSpace(userUUID) == "" || strings.TrimSpace(roleName) == "" {
 		return nil, ErrAttachInput
 	}
-	if err := s.checkTenantRole(ctx, roleName); err != nil {
-		return nil, err
+	roleErr := s.checkTenantRole(ctx, roleName)
+	if roleErr == nil && isOwner && roleName != ownerRoleName {
+		roleErr = ErrOwnerFlagRequiresOwnerRole
 	}
-	if isOwner && roleName != ownerRoleName {
-		return nil, ErrOwnerFlagRequiresOwnerRole
+	if roleErr != nil {
+		s.auditRoleRefused(ctx, tenantUUID, auditActionMemberAttached, auditResourceMembership, "",
+			map[string]any{"userUUID": userUUID, "role": roleName, "isOwner": isOwner}, roleErr)
+		return nil, roleErr
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, tenantUUID)
 	if err != nil {
@@ -1906,7 +1911,7 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     tenantUUID,
 		ActorUserID:  actor,
-		Action:       "tenant.member.attached",
+		Action:       auditActionMemberAttached,
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
 		Metadata:     attachedMD,
@@ -1930,13 +1935,21 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 		return nil, ErrInviteInput
 	}
 	if len(input.Roles) != 1 {
-		return nil, fmt.Errorf("%w: an invite carries exactly one role, got %d", ErrTenantRoleInvalid, len(input.Roles))
+		err := fmt.Errorf("%w: an invite carries exactly one role, got %d", ErrTenantRoleInvalid, len(input.Roles))
+		s.auditRoleRefused(ctx, tenantUUID, auditActionMembershipInvited, auditResourceInvite, "",
+			auditRoles(map[string]any{"invitedBy": invitedBy}, input.Roles), err)
+		return nil, err
 	}
 	role := strings.TrimSpace(input.Roles[0])
 	if role == "" {
-		return nil, fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+		err := fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+		s.auditRoleRefused(ctx, tenantUUID, auditActionMembershipInvited, auditResourceInvite, "",
+			map[string]any{"role": role, "invitedBy": invitedBy}, err)
+		return nil, err
 	}
 	if err := s.checkTenantRole(ctx, role); err != nil {
+		s.auditRoleRefused(ctx, tenantUUID, auditActionMembershipInvited, auditResourceInvite, "",
+			map[string]any{"role": role, "invitedBy": invitedBy}, err)
 		return nil, err
 	}
 	if err := s.checkInviterCanGrant(ctx, invitedBy, tenantUUID, role); err != nil {
@@ -2017,14 +2030,22 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 		return nil, ErrInviteEmailMismatch
 	}
 	if len(inv.Roles) != 1 {
-		return nil, fmt.Errorf("%w: the invite carries %d roles", ErrTenantRoleInvalid, len(inv.Roles))
+		err := fmt.Errorf("%w: the invite carries %d roles", ErrTenantRoleInvalid, len(inv.Roles))
+		s.auditRoleRefused(ctx, inv.TenantUUID, auditActionInviteAccepted, auditResourceInvite, inv.UUID,
+			auditRoles(map[string]any{"invitedBy": inv.InvitedBy}, inv.Roles), err)
+		return nil, err
 	}
 	role := strings.TrimSpace(inv.Roles[0])
+	var roleErr error
 	if role == "" {
-		return nil, fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+		roleErr = fmt.Errorf("%w: empty role", ErrTenantRoleInvalid)
+	} else {
+		roleErr = s.checkTenantRole(ctx, role)
 	}
-	if err := s.checkTenantRole(ctx, role); err != nil {
-		return nil, err
+	if roleErr != nil {
+		s.auditRoleRefused(ctx, inv.TenantUUID, auditActionInviteAccepted, auditResourceInvite, inv.UUID,
+			map[string]any{"role": role, "invitedBy": inv.InvitedBy}, roleErr)
+		return nil, roleErr
 	}
 	// The role is bound below as the platform granter, which skips the
 	// authz cascade rule: check it against the inviter instead, again at

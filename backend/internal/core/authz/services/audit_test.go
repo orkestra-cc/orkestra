@@ -10,7 +10,7 @@ package services
 // authz.binding_not_revocable) and of the primary-owner guard
 // (tenant.primary_owner_protected) follow the existing denied-event
 // convention: the action of the success, Outcome "denied", the error code in
-// metadata.code.
+// metadata.code. Every other refusal does too: audit_refusals_test.go.
 
 import (
 	"context"
@@ -150,16 +150,6 @@ func TestAudit_UpdateRoleRefusedIsDenied(t *testing.T) {
 	}
 }
 
-// Other refusals (not found, immutable system role, validation) are not
-// among the decisions this change records.
-func TestAudit_UpdateRoleOtherRefusalsWriteNothing(t *testing.T) {
-	svc, _, sink := auditFixture(t)
-	if _, err := svc.UpdateRole(context.Background(), "t-1", "r-missing", "u-owner", models.UpdateRoleInput{IsActive: boolPtr(false)}); err == nil {
-		t.Fatal("UpdateRole on a missing role succeeded")
-	}
-	sink.none(t)
-}
-
 func TestAudit_DeleteRole(t *testing.T) {
 	svc, _, sink := auditFixture(t)
 	if err := svc.DeleteRole(context.Background(), "t-1", "r-closer", "u-owner"); err != nil {
@@ -226,14 +216,6 @@ func TestAudit_DeleteBinding(t *testing.T) {
 	if !reflect.DeepEqual(e.Metadata, want) {
 		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
 	}
-}
-
-func TestAudit_DeleteBindingMissWritesNothing(t *testing.T) {
-	svc, _, sink := auditFixture(t)
-	if err := svc.DeleteBinding(context.Background(), "t-1", "b-missing", "u-owner"); err == nil {
-		t.Fatal("DeleteBinding of a missing binding succeeded")
-	}
-	sink.none(t)
 }
 
 func TestAudit_DeleteBindingNotRevocableIsDenied(t *testing.T) {
@@ -363,21 +345,4 @@ func TestAudit_CreateBindingBeyondActorIsDenied(t *testing.T) {
 	if !reflect.DeepEqual(e.Metadata, want) {
 		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
 	}
-}
-
-// The other refusals of a grant or a role write (unknown key, inactive or
-// missing role, …) are validation, not the cascade rule: no row.
-func TestAudit_GrantValidationRefusalsWriteNothing(t *testing.T) {
-	svc, _, sink := auditFixture(t)
-	if _, err := svc.CreateBinding(context.Background(), "t-1", "u-owner", models.CreateBindingInput{
-		UserUUID: "u-new", RoleUUID: "r-dormant",
-	}); !errors.Is(err, ErrRoleInactive) {
-		t.Fatalf("CreateBinding of an inactive role = %v, want ErrRoleInactive", err)
-	}
-	if _, err := svc.CreateRole(context.Background(), "t-1", "u-owner", models.CreateRoleInput{
-		Name: "odd", Permissions: []string{"no.such.key"},
-	}); !errors.Is(err, ErrUnknownPermission) {
-		t.Fatalf("CreateRole with an unknown key = %v, want ErrUnknownPermission", err)
-	}
-	sink.none(t)
 }

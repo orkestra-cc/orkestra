@@ -44,6 +44,14 @@ var ErrSystemRoleImmutable = errors.New("authz: system role name/description/per
 // tenant. See assertPlatformAdmin.
 var ErrPlatformAdminRequired = errors.New("authz: only a platform administrator may enable or disable a system role")
 
+// errRoleNotInTenant is how a write refuses a custom role of another
+// tenant (a grant that names it, an update or a delete through this
+// tenant's path). It wraps repository.ErrNotFound, so every caller and the
+// handler answer it exactly like a role that does not exist; only
+// the denied row of the audit trail tells the two apart
+// (authz.role_not_in_tenant, see deniedAuditCode).
+var errRoleNotInTenant = fmt.Errorf("authz: role of another tenant: %w", repository.ErrNotFound)
+
 // ErrRoleInactive is returned when CreateBinding is called with a role that
 // has been disabled. Operators should re-enable the role before granting.
 var ErrRoleInactive = errors.New("authz: role is disabled")
@@ -1365,15 +1373,27 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 // directly), and this package's own tests are its only users. The
 // catalog and platform-key checks bind every caller, "system" included —
 // see validateCustomRolePermissions.
+//
+// Every refusal leaves a denied authz.role.created row (deniedAuditCode).
 func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input models.CreateRoleInput) (*models.Role, error) {
+	role, err := s.createRole(ctx, tenantID, actor, input)
+	if err != nil {
+		md := map[string]any{}
+		if name := strings.TrimSpace(input.Name); name != "" {
+			md["name"] = name
+		}
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleCreated, auditResourceRole, "", err, md)
+	}
+	return role, err
+}
+
+func (s *Service) createRole(ctx context.Context, tenantID, actor string, input models.CreateRoleInput) (*models.Role, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, ErrRoleNameRequired
 	}
 	perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 	if err != nil {
-		s.emitDenied(ctx, tenantID, actor, auditActionRoleCreated, auditResourceRole, "", err,
-			map[string]any{"name": name})
 		return nil, err
 	}
 	role := &models.Role{
@@ -1415,10 +1435,31 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 // must cover it, a key no module registers counting for nothing. The
 // literal "system" waives both cascades for platform-issued writes; no
 // in-tree caller passes it today.
+//
+// Every refusal leaves a denied authz.role.updated row (deniedAuditCode).
 func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor string, input models.UpdateRoleInput) (*models.Role, error) {
+	existing, written, err := s.updateRole(ctx, tenantID, roleUUID, actor, input)
+	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
+			deniedRoleMetadata(existing, err))
+		return nil, err
+	}
+	if !written {
+		return existing, nil
+	}
+	// Read back outside updateRole: the write is done and has its row, so a
+	// failure here (a concurrent delete answering not found) is not a
+	// refusal and must not add a denied row.
+	return s.repo.GetRoleByUUID(ctx, roleUUID)
+}
+
+// updateRole is UpdateRole without the denied row and the read-back. It
+// returns the role as it stood (for the denied row, or as the answer to a
+// patch that changes nothing) and whether a write happened.
+func (s *Service) updateRole(ctx context.Context, tenantID, roleUUID, actor string, input models.UpdateRoleInput) (*models.Role, bool, error) {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// Tenant-scope guard: a custom role may only be edited from within its own
@@ -1427,12 +1468,12 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// B's custom role. System roles (TenantID=="") are global platform config and
 	// keep the immutable-except-IsActive behaviour enforced just below.
 	if !existing.IsSystem && existing.TenantID != tenantID {
-		return nil, repository.ErrNotFound
+		return existing, false, errRoleNotInTenant
 	}
 
 	touchesImmutable := input.Name != nil || input.Description != nil || input.Permissions != nil
 	if existing.IsSystem && touchesImmutable {
-		return nil, ErrSystemRoleImmutable
+		return existing, false, ErrSystemRoleImmutable
 	}
 
 	// IsActive is the one field a system row still exposes, and on a system
@@ -1448,7 +1489,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// does not.
 	if existing.IsSystem && input.IsActive != nil {
 		if err := s.assertPlatformAdmin(ctx, actor); err != nil {
-			return nil, err
+			return existing, false, err
 		}
 	}
 
@@ -1463,9 +1504,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// checked.
 	if !existing.IsSystem && (input.Permissions != nil || input.IsActive != nil) {
 		if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
-			s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
-				map[string]any{"name": existing.Name})
-			return nil, err
+			return existing, false, err
 		}
 	}
 
@@ -1473,7 +1512,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
 		if name == "" {
-			return nil, ErrRoleNameRequired
+			return existing, false, ErrRoleNameRequired
 		}
 		fields["name"] = name
 	}
@@ -1487,9 +1526,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		// (edge case 13).
 		perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 		if err != nil {
-			s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
-				map[string]any{"name": existing.Name})
-			return nil, err
+			return existing, false, err
 		}
 		fields["permissions"] = perms
 		// The direction of this patch (P25), from the two lists already
@@ -1512,7 +1549,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	}
 
 	if len(fields) == 0 {
-		return existing, nil
+		return existing, false, nil
 	}
 
 	// The generation bump lands HERE, not at the top of the method: every
@@ -1554,11 +1591,11 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		werr = s.withGeneration(ctx, globalScope(), mutate)
 	}
 	if werr != nil {
-		return nil, werr
+		return existing, false, werr
 	}
 	s.emitAudit(ctx, tenantID, actor, auditActionRoleUpdated, "", auditResourceRole, roleUUID, auditMD)
 
-	return s.repo.GetRoleByUUID(ctx, roleUUID)
+	return existing, true, nil
 }
 
 // assertRoleChangeable refuses a change to what a custom role confers — a
@@ -1871,26 +1908,37 @@ func (s *Service) ensureSeeded(ctx context.Context) error {
 // ends up refused (system role), the binding cleanup will have been a
 // no-op because nothing is bound to a system role via this UUID unless an
 // operator did it explicitly, and in that case we'd want them gone anyway.
+//
+// Every refusal leaves a denied authz.role.deleted row (deniedAuditCode).
 func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor string) error {
+	existing, err := s.deleteRole(ctx, tenantID, roleUUID, actor)
+	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleDeleted, auditResourceRole, roleUUID, err,
+			deniedRoleMetadata(existing, err))
+	}
+	return err
+}
+
+// deleteRole is DeleteRole without the denied row. It returns the role as
+// it stood, for that row.
+func (s *Service) deleteRole(ctx context.Context, tenantID, roleUUID, actor string) (*models.Role, error) {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if existing.IsSystem {
-		return ErrSystemRoleImmutable
+		return existing, ErrSystemRoleImmutable
 	}
 	// Tenant-scope guard: only a custom role owned by the acting tenant may be
 	// deleted here — otherwise the {tenantId} path was decorative and a member of
 	// tenant A could delete tenant B's role (cascading B's bindings).
 	if existing.TenantID != tenantID {
-		return repository.ErrNotFound
+		return existing, errRoleNotInTenant
 	}
 	// Whoever could not grant the role cannot delete it from under its
 	// holders (the cascade rule read backwards).
 	if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
-		s.emitDenied(ctx, tenantID, actor, auditActionRoleDeleted, auditResourceRole, roleUUID, err,
-			map[string]any{"name": existing.Name})
-		return err
+		return existing, err
 	}
 	// A role delete is a REVOCATION: every binding pointing at it goes
 	// with it. Write-then-report, never a refusal (D27 as amended by
@@ -1912,14 +1960,14 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor stri
 		}
 		return s.repo.DeleteRole(ctx, roleUUID)
 	}); err != nil {
-		return err
+		return existing, err
 	}
 	s.emitAudit(ctx, tenantID, actor, auditActionRoleDeleted, "", auditResourceRole, roleUUID, map[string]any{
 		"name":            existing.Name,
 		"permissions":     slices.Clone(existing.Permissions),
 		"bindingsRemoved": removed,
 	})
-	return nil
+	return existing, nil
 }
 
 func (s *Service) ListPermissions(ctx context.Context) ([]models.Permission, error) {
@@ -1962,30 +2010,32 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 	// a role that does not exist, and before the active check, so the
 	// answer reveals nothing about roles elsewhere.
 	if !roleInBindingTenant(role, tenantID) {
-		return nil, repository.ErrNotFound
+		return nil, errRoleNotInTenant
 	}
+	// From here on a refusal returns the role with the error, for the
+	// denied row (emitGrantDenied); a role of another tenant never does.
 	if !role.IsActive {
-		return nil, ErrRoleInactive
+		return role, ErrRoleInactive
 	}
 	// Separation rule: system roles only via global bindings, tenant-scope
 	// roles only via tenant-scoped bindings. Applies always, even to the
 	// "system" sentinel granter — a platform-issued auto-grant must still
 	// respect the tier discipline.
 	if err := validateBindingScope(role, tenantID); err != nil {
-		return nil, err
+		return role, err
 	}
 	// Cascade rule: caller cannot grant a role whose permissions exceed
 	// their own. Bypassed for the platform-issued "system" granter.
 	if grantedBy == "" {
-		return nil, ErrGranterRequired
+		return role, ErrGranterRequired
 	}
 	if grantedBy != granterSystem {
 		granterPerms, err := s.GetEffectivePermissions(ctx, grantedBy, tenantID)
 		if err != nil {
-			return nil, fmt.Errorf("authz: resolve granter perms: %w", err)
+			return role, fmt.Errorf("authz: resolve granter perms: %w", err)
 		}
 		if err := validateBindingCascade(role, granterPerms); err != nil {
-			return nil, err
+			return role, err
 		}
 	}
 	return role, nil
@@ -2013,11 +2063,23 @@ func (s *Service) afterBindingGrant(ctx context.Context, userUUID, roleName stri
 	}
 }
 
+// CreateBinding grants a role to a user in a tenant. Every refusal leaves a
+// denied authz.binding.granted row (emitGrantDenied).
 func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, error) {
+	b, role, err := s.createBinding(ctx, tenantID, grantedBy, input)
+	if err != nil {
+		s.emitGrantDenied(ctx, tenantID, grantedBy, input, role, err)
+		return nil, err
+	}
+	return b, nil
+}
+
+// createBinding is CreateBinding without the denied row. It also returns
+// the role validateBindingGrant resolved, for that row.
+func (s *Service) createBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, *models.Role, error) {
 	role, err := s.validateBindingGrant(ctx, tenantID, grantedBy, input)
 	if err != nil {
-		s.emitGrantDenied(ctx, tenantID, grantedBy, input, err)
-		return nil, err
+		return nil, role, err
 	}
 	b := &models.Binding{
 		UUID:      uuid.NewString(),
@@ -2058,7 +2120,7 @@ func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string,
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, role, err
 	}
 	s.afterBindingGrant(ctx, input.UserUUID, role.Name)
 	md := map[string]any{"userUUID": b.UserUUID, "roleUUID": b.RoleUUID, "roleName": b.RoleName}
@@ -2066,7 +2128,7 @@ func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string,
 		md["expiresAt"] = *b.ExpiresAt
 	}
 	s.emitAudit(ctx, tenantID, grantedBy, auditActionBindingGranted, "", auditResourceBinding, b.UUID, md)
-	return b, nil
+	return b, role, nil
 }
 
 // EnsureBinding grants the (tenantID, input.UserUUID, input.RoleUUID) tuple
@@ -2150,6 +2212,8 @@ func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor strin
 	if err := s.writeThenInvalidate(ctx, globalScope(), func() error {
 		return s.repo.DeleteBinding(ctx, tenantID, uuid)
 	}); err != nil {
+		// A binding that is not in this tenant: authz.binding_not_found.
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
 		return err
 	}
 	s.emitAudit(ctx, tenantID, actor, auditActionBindingRevoked, "", auditResourceBinding, uuid, md)
