@@ -473,7 +473,7 @@ Roles, in descending privilege:
 | `super_admin`   | Full system access. Assigned to the first user on a fresh install via bootstrap heuristic |
 | `administrator` | Module admin, system config, admin endpoints                                           |
 | `developer`     | Dev tooling, internal endpoints. Prod downgrade keeps read-only access                 |
-| `manager`       | Team / operational oversight                                                           |
+| `manager`       | Team / operational oversight. Does not read, create or update platform users           |
 | `operator`      | Default for new users post-bootstrap                                                   |
 | `guest`         | Read-only                                                                              |
 
