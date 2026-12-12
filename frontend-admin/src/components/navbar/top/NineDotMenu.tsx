@@ -36,9 +36,13 @@ const NineDotMenu = () => {
   const isImpersonating = useAppSelector(selectIsImpersonating);
   const impersonation = useAppSelector(selectImpersonation);
 
+  // Acting from an internal workspace — or from none at all: a platform
+  // administrator who belongs to no tenant impersonates from here too, the
+  // only place impersonation starts. The backend checks the permission
+  // itself, whatever the user's memberships.
   const canImpersonate =
     hasPermission('system.tenants.admin') &&
-    currentMembership?.kind === 'internal';
+    (memberships.length === 0 || currentMembership?.kind === 'internal');
 
   const [show, setShow] = useState<boolean>(false);
   const [search, setSearch] = useState('');
@@ -70,7 +74,6 @@ const NineDotMenu = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  if (memberships.length === 0) return null;
   if (memberships.length <= 1 && !canImpersonate) return null;
 
   // The theme compiles Bootstrap with $prefix: 'orkestra-', so --bs-*
@@ -155,44 +158,46 @@ const NineDotMenu = () => {
         <Card className="dropdown-menu-end shadow-none" style={{ width: 340 }}>
           <SimpleBar style={{ maxHeight: 520 }}>
             <Card.Body className="p-0">
-              <div className="px-3 pt-3 pb-2">
-                <h6 className="mb-2 text-uppercase text-700 fs-11 fw-bold">
-                  {t('nav.nineDots.yourWorkspaces')}
-                </h6>
-                {memberships.map(m => {
-                  const active = m.tenantId === currentMembership?.tenantId;
-                  return (
-                    <button
-                      key={m.tenantId}
-                      type="button"
-                      className={`btn btn-sm w-100 text-start mb-1 ${
-                        active
-                          ? 'btn-soft-primary'
-                          : 'btn-link text-decoration-none'
-                      }`}
-                      onClick={() => onPickMembership(m.tenantId)}
-                    >
-                      <div className="d-flex justify-content-between align-items-center">
-                        <span className="fw-semibold text-truncate">
-                          {m.name}
-                        </span>
-                        <small className="text-muted ms-2 flex-shrink-0">
-                          {m.plan}
-                        </small>
-                      </div>
-                      {m.roles.length > 0 && (
-                        <small className="text-muted d-block text-truncate">
-                          {m.roles.join(', ')}
-                        </small>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              {memberships.length > 0 && (
+                <div className="px-3 pt-3 pb-2">
+                  <h6 className="mb-2 text-uppercase text-700 fs-11 fw-bold">
+                    {t('nav.nineDots.yourWorkspaces')}
+                  </h6>
+                  {memberships.map(m => {
+                    const active = m.tenantId === currentMembership?.tenantId;
+                    return (
+                      <button
+                        key={m.tenantId}
+                        type="button"
+                        className={`btn btn-sm w-100 text-start mb-1 ${
+                          active
+                            ? 'btn-soft-primary'
+                            : 'btn-link text-decoration-none'
+                        }`}
+                        onClick={() => onPickMembership(m.tenantId)}
+                      >
+                        <div className="d-flex justify-content-between align-items-center">
+                          <span className="fw-semibold text-truncate">
+                            {m.name}
+                          </span>
+                          <small className="text-muted ms-2 flex-shrink-0">
+                            {m.plan}
+                          </small>
+                        </div>
+                        {m.roles.length > 0 && (
+                          <small className="text-muted d-block text-truncate">
+                            {m.roles.join(', ')}
+                          </small>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {canImpersonate && (
                 <>
-                  <hr className="my-0" />
+                  {memberships.length > 0 && <hr className="my-0" />}
                   <div className="px-3 pt-3 pb-3">
                     <h6 className="mb-2 text-uppercase text-700 fs-11 fw-bold">
                       {t('nav.nineDots.impersonateTenant')}

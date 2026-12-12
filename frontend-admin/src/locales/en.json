@@ -287,6 +287,11 @@
       "stop": "Stop impersonating",
       "fallback": "tenant"
     },
+    "noWorkspace": {
+      "text": "You are not a member of any workspace: the pages that work on a tenant’s data have nothing to show.",
+      "impersonateHint": "To act in a tenant, impersonate it from the nine-dot menu at the top.",
+      "askHint": "Ask an administrator to add you to a workspace."
+    },
     "mfa": {
       "title": "Two-factor authentication required",
       "expired": "Your grace window has expired. You will be locked out on next sign-in until you enroll.",

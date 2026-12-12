@@ -10,8 +10,9 @@ import NineDotMenu from './NineDotMenu';
 // NineDotMenu consumes useAuth only for the hasPermission gate — mock the
 // hook to test the component's own branching (same pattern as
 // ProtectedRoute's tests, sanctioned by src/test conventions).
+const auth = vi.hoisted(() => ({ tenantsAdmin: true }));
 vi.mock('hooks/auth/useAuthRTK', () => ({
-  useAuth: () => ({ hasPermission: () => true })
+  useAuth: () => ({ hasPermission: () => auth.tenantsAdmin })
 }));
 
 const memberships = [
@@ -106,5 +107,60 @@ describe('NineDotMenu', () => {
     // Whatever variable it references, a literal fallback must be present —
     // a bare var() to a token the theme doesn't emit renders fill:none.
     expect(fill).toMatch(/^var\(--[\w-]+, #[0-9a-fA-F]{6}\)$/);
+  });
+});
+
+// Impersonating is done from this menu only, and it was not drawn at all
+// for a user with no membership — a platform administrator who belongs
+// to no tenant could not impersonate.
+describe('NineDotMenu without memberships', () => {
+  const noMemberships = {
+    ...tenantState(false),
+    memberships: [],
+    currentOrgId: null,
+    permissionsOrgId: null
+  };
+
+  it('offers the impersonation section alone to a tenants administrator', async () => {
+    auth.tenantsAdmin = true;
+    server.use(
+      http.get('*/v1/admin/tenants', () =>
+        HttpResponse.json({
+          tenants: [
+            {
+              id: 'org-x',
+              name: 'X Corp',
+              slug: 'x',
+              plan: 'free',
+              kind: 'internal',
+              status: 'active',
+              memberCount: 1,
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z'
+            }
+          ]
+        })
+      )
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<NineDotMenu />, {
+      preloadedState: { tenant: noMemberships }
+    });
+
+    await user.click(screen.getByTitle('Workspaces'));
+
+    expect(screen.getByText('Impersonate tenant')).toBeInTheDocument();
+    expect(screen.queryByText('Your workspaces')).not.toBeInTheDocument();
+    expect(await screen.findByText('X Corp')).toBeInTheDocument();
+  });
+
+  it('draws nothing for a user without the permission', () => {
+    auth.tenantsAdmin = false;
+    renderWithProviders(<NineDotMenu />, {
+      preloadedState: { tenant: noMemberships }
+    });
+
+    expect(screen.queryByTitle('Workspaces')).not.toBeInTheDocument();
+    auth.tenantsAdmin = true;
   });
 });

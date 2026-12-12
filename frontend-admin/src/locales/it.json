@@ -287,6 +287,11 @@
       "stop": "Termina impersonificazione",
       "fallback": "tenant"
     },
+    "noWorkspace": {
+      "text": "Non sei membro di nessuno spazio di lavoro: le pagine che lavorano sui dati di un tenant non hanno niente da mostrare.",
+      "impersonateHint": "Per agire in un tenant, impersonalo dal menu a nove punti in alto.",
+      "askHint": "Chiedi a un amministratore di aggiungerti a uno spazio di lavoro."
+    },
     "mfa": {
       "title": "Autenticazione a due fattori richiesta",
       "expired": "Il periodo di tolleranza è scaduto. Al prossimo accesso non potrai entrare finché non avrai configurato l'MFA.",
