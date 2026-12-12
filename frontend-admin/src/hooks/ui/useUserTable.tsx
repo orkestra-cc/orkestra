@@ -126,10 +126,11 @@ const UserActivationModal: React.FC<UserActivationModalProps> = ({
 
 // Platform roles that hold the administrator-only user actions: delete
 // (user.delete) and the credential triggers behind the system.users.* keys
-// (MFA reset, password reset, resend verification). A manager reaches
-// this table through user.read/update but holds none of them, so those
-// items are hidden rather than left to fail with a 403. Role names, not
-// keys: /authz/me is tenant-scoped and never lists global permissions.
+// (MFA reset, password reset, resend verification). Only these roles reach
+// the table (PLATFORM_USER_ADMIN_ROLES guards the route); the check stays
+// so a caller below them — a manager with a stale session, say — sees no
+// item that would fail with a 403. Role names, not keys: /authz/me is
+// tenant-scoped and never lists global permissions.
 const USER_ADMIN_ROLES = ['super_admin', 'administrator', 'developer'];
 
 const useUserTable = (options?: any) => {

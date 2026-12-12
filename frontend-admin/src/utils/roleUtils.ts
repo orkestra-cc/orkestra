@@ -5,7 +5,7 @@
  *   super_admin   — full power, wildcard permission, assigns every role
  *   administrator — all org permissions, cannot elevate peers to admin
  *   developer     — technical power user, cannot manage admin/super_admin
- *   manager       — read/create/update, no delete, no admin
+ *   manager       — read/create/update, no delete, no admin, no user management
  *   operator      — read + self-service
  *   guest         — read-only
  */
@@ -28,6 +28,19 @@ export const ROLE_HIERARCHY: UserRole[] = [
   'manager',
   'operator',
   'guest'
+];
+
+/**
+ * The platform roles that run platform users: they hold user.read at
+ * global scope (authz rule 2b), so they reach the user directory pages
+ * (/admin/users, /admin/user/profile/:userId). Role names, not `user.read`:
+ * /authz/me is tenant-scoped and never lists global keys. The manager is
+ * not here, nor operator and guest.
+ */
+export const PLATFORM_USER_ADMIN_ROLES: readonly UserRole[] = [
+  'super_admin',
+  'administrator',
+  'developer'
 ];
 
 /**
