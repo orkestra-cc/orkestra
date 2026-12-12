@@ -278,7 +278,9 @@
       "siwc_exchange_failed": "OpenAI non ha completato l'accesso. Riprova a collegare più tardi.",
       "siwc_id_token_invalid": "L'identità restituita da OpenAI non è verificabile, oppure appartiene a un altro account. Non è stato modificato nulla."
     },
-    "mfa_enrollment_required": "Questa azione richiede una verifica recente con un secondo fattore. Configura un'app di autenticazione o una passkey nelle impostazioni di sicurezza, poi riprova."
+    "mfa_enrollment_required": "Questa azione richiede una verifica recente con un secondo fattore. Configura un'app di autenticazione o una passkey nelle impostazioni di sicurezza, poi riprova.",
+    "insufficient_permissions": "Non hai il permesso di farlo in questo spazio di lavoro.",
+    "tenant_context_required": "Serve uno spazio di lavoro: non stai agendo in nessun tenant."
   },
   "banner": {
     "impersonation": {
