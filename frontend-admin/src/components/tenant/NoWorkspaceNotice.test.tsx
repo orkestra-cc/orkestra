@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from 'test/server';
 import { renderWithProviders } from 'test/render';
 import NoWorkspaceNotice from './NoWorkspaceNotice';
 
@@ -48,6 +50,17 @@ describe('NoWorkspaceNotice', () => {
     render(tenant());
     expect(screen.getByRole('status')).toHaveTextContent('nine-dot menu');
     auth.tenantsAdmin = false;
+  });
+
+  it('points to impersonation whoever the platform tenant list answers', async () => {
+    auth.tenantsAdmin = false;
+    server.use(
+      http.get('*/v1/admin/tenants', () => HttpResponse.json({ tenants: [] }))
+    );
+    render(tenant());
+    expect(
+      await screen.findByText(/impersonate it from the nine-dot menu/)
+    ).toBeInTheDocument();
   });
 
   it('stays quiet while the memberships are loading', () => {

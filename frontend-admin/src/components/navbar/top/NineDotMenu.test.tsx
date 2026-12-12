@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router';
 import { http, HttpResponse } from 'msw';
@@ -154,12 +154,60 @@ describe('NineDotMenu without memberships', () => {
     expect(await screen.findByText('X Corp')).toBeInTheDocument();
   });
 
-  it('draws nothing for a user without the permission', () => {
+  // Without a workspace the console cannot ask authz/me which system keys
+  // the user holds: only super_admin's "*" is known. An administrator (or
+  // a developer outside production) holds system.tenants.admin through the
+  // backend's role shortcut, and the platform tenant list — the one the
+  // menu shows — answers them: the backend decides.
+  it('offers it when the platform tenant list answers, though the key is not known', async () => {
     auth.tenantsAdmin = false;
+    server.use(
+      http.get('*/v1/admin/tenants', () =>
+        HttpResponse.json({
+          tenants: [
+            {
+              id: 'org-x',
+              name: 'X Corp',
+              slug: 'x',
+              plan: 'free',
+              kind: 'internal',
+              status: 'active',
+              memberCount: 1,
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z'
+            }
+          ]
+        })
+      )
+    );
+    const user = userEvent.setup();
     renderWithProviders(<NineDotMenu />, {
       preloadedState: { tenant: noMemberships }
     });
 
+    await user.click(await screen.findByTitle('Workspaces'));
+    expect(screen.getByText('Impersonate tenant')).toBeInTheDocument();
+    expect(await screen.findByText('X Corp')).toBeInTheDocument();
+    auth.tenantsAdmin = true;
+  });
+
+  it('draws nothing when the platform tenant list refuses', async () => {
+    auth.tenantsAdmin = false;
+    let asked = 0;
+    server.use(
+      http.get('*/v1/admin/tenants', () => {
+        asked += 1;
+        return HttpResponse.json(
+          { status: 403, detail: 'insufficient permissions' },
+          { status: 403 }
+        );
+      })
+    );
+    renderWithProviders(<NineDotMenu />, {
+      preloadedState: { tenant: noMemberships }
+    });
+
+    await waitFor(() => expect(asked).toBe(1));
     expect(screen.queryByTitle('Workspaces')).not.toBeInTheDocument();
     auth.tenantsAdmin = true;
   });

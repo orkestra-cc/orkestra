@@ -14,6 +14,7 @@ import {
 } from 'store/slices/tenantSlice';
 import { useListAllOrgsAdminQuery } from 'store/api/tenantApi';
 import { useAuth } from 'hooks/auth/useAuthRTK';
+import { useTenantsAdmin } from 'hooks/useTenantsAdmin';
 import { baseApi, getTenantScopedTags } from 'store/api/baseApi';
 
 type TierFilter = 'all' | 'internal' | 'external';
@@ -38,11 +39,15 @@ const NineDotMenu = () => {
 
   // Acting from an internal workspace — or from none at all: a platform
   // administrator who belongs to no tenant impersonates from here too, the
-  // only place impersonation starts. The backend checks the permission
-  // itself, whatever the user's memberships.
+  // only place impersonation starts. Without a workspace the console does
+  // not know the user's system keys, and useTenantsAdmin asks the backend;
+  // the backend checks the permission on every request anyway.
+  const tenantsAdmin = useTenantsAdmin();
   const canImpersonate =
-    hasPermission('system.tenants.admin') &&
-    (memberships.length === 0 || currentMembership?.kind === 'internal');
+    memberships.length === 0
+      ? tenantsAdmin
+      : hasPermission('system.tenants.admin') &&
+        currentMembership?.kind === 'internal';
 
   const [show, setShow] = useState<boolean>(false);
   const [search, setSearch] = useState('');

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useAppSelector } from 'store/hooks';
-import { useAuth } from 'hooks/auth/useAuthRTK';
+import { useTenantsAdmin } from 'hooks/useTenantsAdmin';
 
 /**
  * Thin information bar for a user who belongs to no tenant and is not
@@ -14,7 +14,7 @@ import { useAuth } from 'hooks/auth/useAuthRTK';
  */
 export default function NoWorkspaceNotice() {
   const { t } = useTranslation();
-  const { hasPermission } = useAuth();
+  const tenantsAdmin = useTenantsAdmin();
   const { membershipsLoaded, memberships, impersonatedTenantId } =
     useAppSelector(state => state.tenant);
 
@@ -30,7 +30,7 @@ export default function NoWorkspaceNotice() {
       <FontAwesomeIcon icon="info-circle" className="me-2 flex-shrink-0" />
       <span>
         {t('banner.noWorkspace.text')}{' '}
-        {hasPermission('system.tenants.admin')
+        {tenantsAdmin
           ? t('banner.noWorkspace.impersonateHint')
           : t('banner.noWorkspace.askHint')}
       </span>
