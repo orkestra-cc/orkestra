@@ -118,6 +118,8 @@ var goldenCodes = map[string]string{
 	"AuthzCacheUnavailable":                  "authz.cache_unavailable",
 	"AuthzBindingNotRevocable":               "authz.binding_not_revocable",
 	"AuthzRoleNotChangeable":                 "authz.role_not_changeable",
+	"AuthzPlatformRoleNotGrantableInTenant":  "authz.platform_role_not_grantable_in_tenant",
+	"AuthzTenantRoleNotGrantableGlobally":    "authz.tenant_role_not_grantable_globally",
 	"TenantSlugAlreadyInUse":                 "tenant.slug_already_in_use",
 	"TenantProvisioningLocked":               "tenant.provisioning_locked",
 	"TenantInternalModeInvalid":              "tenant.internal_mode_invalid",

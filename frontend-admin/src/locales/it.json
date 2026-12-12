@@ -188,7 +188,9 @@
     },
     "authz": {
       "binding_not_revocable": "Non puoi revocare un ruolo che ha permessi che tu non hai in questo tenant.",
-      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant: non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo."
+      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant: non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo.",
+      "platform_role_not_grantable_in_tenant": "I ruoli di piattaforma (super_admin, administrator, developer, manager, operator, guest) non si assegnano dentro un tenant: scegli un ruolo del tenant.",
+      "tenant_role_not_grantable_globally": "I ruoli del tenant si assegnano solo dentro un tenant."
     },
     "tenant": {
       "slug_already_in_use": "Esiste già un'organizzazione con questo slug.",

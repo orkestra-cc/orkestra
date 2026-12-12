@@ -54,8 +54,6 @@ const (
 	auditCodeGranterRequired         = "authz.granter_required"
 	auditCodeBindingUserRequired     = "authz.binding_user_required"
 	auditCodeBindingExists           = "authz.binding_exists"
-	auditCodePlatformRoleInTenant    = "authz.platform_role_not_grantable_in_tenant"
-	auditCodeTenantRoleGlobally      = "authz.tenant_role_not_grantable_globally"
 )
 
 // The compliance module finds the service through this interface: a
@@ -124,9 +122,9 @@ func deniedAuditCode(err error, action string) (string, bool) {
 	case errors.Is(err, ErrSystemPermissionInCustomRole):
 		return errcode.AuthzSystemPermissionForbidden, true
 	case errors.Is(err, ErrSystemRoleNotGrantableInTenant):
-		return auditCodePlatformRoleInTenant, true
+		return errcode.AuthzPlatformRoleNotGrantableInTenant, true
 	case errors.Is(err, ErrTenantRoleNotGrantableGlobally):
-		return auditCodeTenantRoleGlobally, true
+		return errcode.AuthzTenantRoleNotGrantableGlobally, true
 	case errors.Is(err, ErrRoleInactive):
 		return auditCodeRoleInactive, true
 	case errors.Is(err, ErrSystemRoleImmutable):

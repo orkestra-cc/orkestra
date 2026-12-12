@@ -105,7 +105,7 @@ Each mutation carries its own key — `authz.role.create` / `authz.role.update` 
 | POST | `/v1/tenants/{tenantId}/authz/roles` | Create a custom role |
 | PATCH | `/v1/tenants/{tenantId}/authz/roles/{roleId}` | Update role — custom: name/description/permissions/isActive (permissions and isActive only by a caller covering the role, 403 `authz.role_not_changeable`); system: `isActive` only, and only for a platform administrator |
 | DELETE | `/v1/tenants/{tenantId}/authz/roles/{roleId}` | Delete custom role — cascades bindings; only by a caller covering the role (403 `authz.role_not_changeable`) |
-| POST | `/v1/tenants/{tenantId}/authz/bindings` | Grant a role with optional expiration |
+| POST | `/v1/tenants/{tenantId}/authz/bindings` | Grant a role with optional expiration; a platform role in a tenant → 400 `authz.platform_role_not_grantable_in_tenant` |
 | DELETE | `/v1/tenants/{tenantId}/authz/bindings/{bindingId}` | Revoke a binding — another member's only when the caller could grant its role (403 `authz.binding_not_revocable`) |
 
 Route registration in `handlers/handler.go::RegisterGlobalRoutes`, `::RegisterScopedReadRoutes`, and `::RegisterScopedMutationRoutes`.
@@ -270,7 +270,7 @@ Every role and binding write that succeeds leaves one row in `compliance_audit_e
   | primary-owner guard (`ErrPrimaryOwnerProtected`) | `tenant.primary_owner_protected` | same code |
   | a system role toggled by a non-platform actor (`ErrPlatformAdminRequired`) | `authz.platform_admin_required` | same code |
   | permission list (`ErrUnknownPermission`, `ErrSystemPermissionInCustomRole`, `ErrRolePermissionsRequired`) | `authz.permission_unknown`, `authz.system_permission_forbidden`, `authz.role_permissions_required` | the first two |
-  | platform role in a tenant / tenant role globally (`ErrSystemRoleNotGrantableInTenant`, `ErrTenantRoleNotGrantableGlobally`) | `authz.platform_role_not_grantable_in_tenant`, `authz.tenant_role_not_grantable_globally` | 400, no code |
+  | platform role in a tenant / tenant role globally (`ErrSystemRoleNotGrantableInTenant`, `ErrTenantRoleNotGrantableGlobally`) | `authz.platform_role_not_grantable_in_tenant`, `authz.tenant_role_not_grantable_globally` | same code (400) |
   | role disabled, system role edited or deleted, name empty or taken (`ErrRoleInactive`, `ErrSystemRoleImmutable`, `ErrRoleNameRequired`, `repository.ErrRoleExists`) | `authz.role_inactive`, `authz.system_role_immutable`, `authz.role_name_required`, `authz.role_exists` | no code |
   | grant with no user, no actor, already bound (`ErrBindingUserRequired`, `ErrGranterRequired`, `ErrBindingExists`) | `authz.binding_user_required`, `authz.granter_required`, `authz.binding_exists` | no code |
   | role that does not exist / custom role of **another tenant** (`errRoleNotInTenant`) | `authz.role_not_found` / `authz.role_not_in_tenant` | both 404 "role not found" |

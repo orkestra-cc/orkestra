@@ -292,6 +292,18 @@ const AuthzBindingNotRevocable = "authz.binding_not_revocable"
 // /v1/tenants/{tenantId}/authz/roles/{roleId}. 403.
 const AuthzRoleNotChangeable = "authz.role_not_changeable"
 
+// AuthzPlatformRoleNotGrantableInTenant signals that a role binding inside
+// a tenant named a platform role (super_admin, administrator, developer,
+// manager, operator, guest): those are granted only globally, never in a
+// tenant. Emitted by POST /v1/tenants/{tenantId}/authz/bindings. 400.
+const AuthzPlatformRoleNotGrantableInTenant = "authz.platform_role_not_grantable_in_tenant"
+
+// AuthzTenantRoleNotGrantableGlobally signals that a global role binding
+// named a tenant-scope role (org_* or a custom role): those are granted
+// only inside a tenant. No route creates global bindings today; the code
+// keeps the twin of the rule above stable. 400.
+const AuthzTenantRoleNotGrantableGlobally = "authz.tenant_role_not_grantable_globally"
+
 // --- tenant ---
 
 // TenantSlugAlreadyInUse signals that a tenant create or update would reuse an

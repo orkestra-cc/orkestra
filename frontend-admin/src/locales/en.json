@@ -188,7 +188,9 @@
     },
     "authz": {
       "binding_not_revocable": "You cannot revoke a role that carries permissions you do not hold in this tenant.",
-      "role_not_changeable": "This role carries permissions you do not hold in this tenant: you cannot change what it grants, disable, enable or delete it."
+      "role_not_changeable": "This role carries permissions you do not hold in this tenant: you cannot change what it grants, disable, enable or delete it.",
+      "platform_role_not_grantable_in_tenant": "Platform roles (super_admin, administrator, developer, manager, operator, guest) cannot be granted inside a tenant: choose a tenant role.",
+      "tenant_role_not_grantable_globally": "Tenant roles can only be granted inside a tenant."
     },
     "tenant": {
       "slug_already_in_use": "An organization with this slug already exists.",

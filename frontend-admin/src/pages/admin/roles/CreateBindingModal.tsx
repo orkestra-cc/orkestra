@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Form, Modal, Spinner } from 'react-bootstrap';
 import { toast } from 'react-toastify';
 import { Trans, useTranslation } from 'react-i18next';
+import { resolveErrorMessage } from 'helpers/errorMessage';
 import {
   useCreateBindingMutation,
   useListRolesQuery
@@ -167,10 +168,15 @@ const CreateBindingModal: React.FC<Props> = ({ tenantId, show, onHide }) => {
   );
 };
 
+// A code the console translates (errors.<code>, e.g.
+// authz.platform_role_not_grantable_in_tenant) wins over the backend's
+// English detail.
 function extractError(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'data' in err) {
-    const data = (err as { data?: { detail?: string; title?: string } }).data;
-    return data?.detail || data?.title || fallback;
+    const data = (
+      err as { data?: { code?: string; detail?: string; title?: string } }
+    ).data;
+    return resolveErrorMessage(data, data?.title || fallback);
   }
   return String(err);
 }
