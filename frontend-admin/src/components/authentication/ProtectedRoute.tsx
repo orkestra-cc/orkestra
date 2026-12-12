@@ -22,7 +22,8 @@ const ProtectedRoute = ({
     hasPermission,
     hasAnyPermission,
     permissions,
-    tenantPermissionsResolved
+    tenantPermissionsResolved,
+    signedOut
   } = useAuth();
 
   // Debug logging removed to reduce console noise
@@ -36,7 +37,12 @@ const ProtectedRoute = ({
   if (requireAuth) {
     // Check if user is authenticated
     if (!isAuthenticated) {
-      // Save the attempted location for redirect after login
+      // Save the attempted location for redirect after login — unless the
+      // user signed out on purpose: whoever signs in next may be someone
+      // else, and this page may be one they cannot see.
+      if (signedOut) {
+        return <Navigate to={fallbackUrl} replace />;
+      }
       return <Navigate to={fallbackUrl} state={{ from: location }} replace />;
     }
 

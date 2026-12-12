@@ -1,6 +1,6 @@
 import { baseApi } from './baseApi';
 import type { PinMethodView } from './pinApi';
-import { setAccessToken } from '../slices/authSlice';
+import { setAccessToken, logout as logoutAction } from '../slices/authSlice';
 
 // Backend OAuth types matching the Go models
 export type OAuthProvider = 'google' | 'apple' | 'discord' | 'github';
@@ -566,6 +566,11 @@ export const authApi = baseApi.injectEndpoints({
         try {
           // Wait for logout to complete
           await queryFulfilled;
+
+          // Signed out, by the user's own choice: the auth slice says so at
+          // once, and the sign-out cleanup (store/signOutCleanup.ts) drops
+          // the tenant state and the API cache.
+          dispatch(logoutAction({ explicit: true }));
 
           // Clear all RTK Query cache
           dispatch(baseApi.util.resetApiState());

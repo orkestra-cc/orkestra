@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
 import ProtectedRoute from './ProtectedRoute';
 
 // useAuth aggregates several RTK Query calls + tenant slice. ProtectedRoute
@@ -16,6 +16,7 @@ interface AuthState {
   isLoading?: boolean;
   permissions?: string[];
   tenantPermissionsResolved?: boolean;
+  signedOut?: boolean;
   hasPermission?: (p: string) => boolean;
   hasAnyPermission?: (p: string[]) => boolean;
 }
@@ -27,6 +28,7 @@ const setAuth = (state: AuthState) => {
     isLoading: state.isLoading ?? false,
     permissions,
     tenantPermissionsResolved: state.tenantPermissionsResolved ?? true,
+    signedOut: state.signedOut ?? false,
     hasPermission:
       state.hasPermission ??
       ((p: string) => permissions.includes('*') || permissions.includes(p)),
@@ -72,6 +74,43 @@ describe('ProtectedRoute', () => {
     setAuth({ isAuthenticated: false });
     renderProtected(<ProtectedRoute>SECRET</ProtectedRoute>);
     expect(screen.getByText('LOGIN_PAGE')).toBeInTheDocument();
+  });
+
+  // The login page sends the next sign-in back to `state.from`. After a
+  // session that ended that is the same person, and the deep link is the
+  // point. After the user's own Logout the next one may be someone else, for
+  // whom the previous user's page may be off limits (or name their data).
+  describe('the page handed to the login page', () => {
+    const LoginProbe = () => {
+      const location = useLocation();
+      const from = (location.state as { from?: { pathname?: string } } | null)
+        ?.from;
+      return <div>LOGIN_PAGE from={from?.pathname ?? 'none'}</div>;
+    };
+    const renderWithProbe = () =>
+      render(
+        <MemoryRouter initialEntries={['/secret']}>
+          <Routes>
+            <Route
+              path="/secret"
+              element={<ProtectedRoute>SECRET</ProtectedRoute>}
+            />
+            <Route path="/login" element={<LoginProbe />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+    it('is the current page when the session ended', () => {
+      setAuth({ isAuthenticated: false, signedOut: false });
+      renderWithProbe();
+      expect(screen.getByText('LOGIN_PAGE from=/secret')).toBeInTheDocument();
+    });
+
+    it('is none after the user signed out', () => {
+      setAuth({ isAuthenticated: false, signedOut: true });
+      renderWithProbe();
+      expect(screen.getByText('LOGIN_PAGE from=none')).toBeInTheDocument();
+    });
   });
 
   it('honors a custom fallbackUrl', () => {

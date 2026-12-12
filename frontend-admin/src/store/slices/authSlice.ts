@@ -26,6 +26,13 @@ interface AuthState {
   _isLoggingOut: boolean;
   accessToken: string | null;
   tokenExpiry: string | null; // ISO date string
+  /**
+   * The last sign-out was the user's own (the avatar menu's Logout), not a
+   * session that ended. The login page is then not handed the page the
+   * previous user was on: whoever signs in next may be someone else, and
+   * that page may be one they cannot see. Cleared by the next sign-in.
+   */
+  signedOut?: boolean;
 }
 
 interface LoginPayload {
@@ -46,7 +53,8 @@ const initialState: AuthState = {
   },
   _isLoggingOut: false,
   accessToken: null,
-  tokenExpiry: null
+  tokenExpiry: null,
+  signedOut: false
 };
 
 const authSlice = createSlice({
@@ -62,13 +70,18 @@ const authSlice = createSlice({
       state.isAuthenticated = true;
       state.isLoading = false;
       state.error = null;
+      state.signedOut = false;
       state.sessionExpiry = new Date(
         Date.now() + 24 * 60 * 60 * 1000
       ).toISOString();
       state.permissions = userData.role ? [userData.role] : [];
     },
 
-    logout: state => {
+    logout: (
+      state,
+      action: PayloadAction<{ explicit?: boolean } | undefined>
+    ) => {
+      state.signedOut = action.payload?.explicit === true;
       state._isLoggingOut = true;
       state.user = null;
       state.isAuthenticated = false;
@@ -155,6 +168,7 @@ const authSlice = createSlice({
         state.isAuthenticated = true;
         state.isLoading = false;
         state.error = null;
+        state.signedOut = false;
         state.sessionExpiry = new Date(
           Date.now() + 24 * 60 * 60 * 1000
         ).toISOString();
@@ -162,10 +176,13 @@ const authSlice = createSlice({
         // Set permissions based on role (simplified RBAC)
         state.permissions = userData.role ? [userData.role] : [];
       } else {
-        // User is not authenticated or data is null, clear state
+        // User is not authenticated or data is null, clear state. The
+        // explicit sign-out mark survives: the session check that follows a
+        // Logout lands here, and must not turn it back into an ended session.
         Object.assign(state, {
           ...initialState,
-          isLoading: false
+          isLoading: false,
+          signedOut: state.signedOut
         });
       }
     },

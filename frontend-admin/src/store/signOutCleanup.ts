@@ -1,0 +1,37 @@
+import { createListenerMiddleware } from '@reduxjs/toolkit';
+import { baseApi } from './api/baseApi';
+import { resetTenantState } from './slices/tenantSlice';
+
+/**
+ * Whatever ends a session — the avatar menu's Logout, a refresh the server
+ * refused (baseApi → navigateToLogin), a session check that finds no user —
+ * the next person to sign in in this tab may be someone else. Nothing of the
+ * console of the user who left may reach them:
+ *
+ *  - the tenant state: the workspace they picked, their memberships and
+ *    permissions, an impersonation, and the stored choices
+ *    (`orkestra.currentOrgId`, `orkestra.impersonatedTenant`). Otherwise the
+ *    next user's first requests carry X-Tenant-ID of a tenant that is not
+ *    theirs, and the console "loses" it with a toast naming it;
+ *  - the RTK Query cache, kept 300 s after a page unmounts: the tenant list,
+ *    the effective permissions, the menu and page data fetched under the
+ *    previous token would be served to the next user from cache.
+ *
+ * It reacts to the transition signed in → signed out of the auth slice, the
+ * single place every one of those paths goes through, so a new path to a
+ * sign-out cannot forget it. A store that was never signed in is left to the
+ * bootstrap (useTenantBootstrap).
+ */
+export const signOutCleanup = createListenerMiddleware();
+
+signOutCleanup.startListening({
+  predicate: (_action, current, previous) => {
+    const before = (previous as { auth?: { isAuthenticated?: boolean } }).auth;
+    const after = (current as { auth?: { isAuthenticated?: boolean } }).auth;
+    return before?.isAuthenticated === true && after?.isAuthenticated !== true;
+  },
+  effect: (_action, api) => {
+    api.dispatch(resetTenantState());
+    api.dispatch(baseApi.util.resetApiState());
+  }
+});
