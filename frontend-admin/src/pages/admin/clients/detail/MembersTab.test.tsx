@@ -92,9 +92,16 @@ describe('MembersTab — role menu', () => {
 
 // The per-row actions menu is the last button of the row (an icon-only
 // toggle).
+// The row's actions toggle (the last of its two toggles, after the role
+// menu), not its last button: with the menu open the last button is
+// "Remove from tenant", which this helper used to click.
 const openActions = async (row: HTMLElement) => {
-  const buttons = within(row).getAllByRole('button');
-  await userEvent.click(buttons[buttons.length - 1]);
+  const toggle = within(row)
+    .getAllByRole('button')
+    .filter(b => b.hasAttribute('aria-expanded'))
+    .pop();
+  if (!toggle) throw new Error('no actions toggle in the row');
+  await userEvent.click(toggle);
 };
 
 describe('MembersTab — remove action', () => {
@@ -145,8 +152,51 @@ describe('MembersTab — remove action', () => {
     await userEvent.click(
       await within(flagged).findByText('Remove from tenant')
     );
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Remove'
+      })
+    );
 
     await waitFor(() => expect(removed).toEqual(['u-flagged']));
+  });
+
+  // The entry used to remove the member at the first click, with no
+  // confirmation. It now asks first, naming who and from where.
+  it('asks before removing, and removes nothing when cancelled', async () => {
+    const removed: string[] = [];
+    server.use(
+      http.get('*/v1/admin/tenants/tenant-1/members', () =>
+        HttpResponse.json({
+          members: [member({ userUUID: 'u-x', email: 'x@acme.test' })]
+        })
+      ),
+      http.delete(
+        '*/v1/admin/tenants/tenant-1/members/:userUUID',
+        ({ params }) => {
+          removed.push(String(params.userUUID));
+          return new HttpResponse(null, { status: 204 });
+        }
+      )
+    );
+    renderWithProviders(<MembersTab org={org} />);
+
+    const row = await rowOf('x@acme.test');
+    await openActions(row);
+    await userEvent.click(await within(row).findByText('Remove from tenant'));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('x@acme.test');
+    expect(dialog).toHaveTextContent('Acme');
+    expect(removed).toEqual([]);
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Cancel' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(removed).toEqual([]);
   });
 });
 

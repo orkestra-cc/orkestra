@@ -1114,6 +1114,12 @@
       "actionSendPasswordReset": "Invia reset password",
       "actionResetMfa": "Reset MFA…",
       "actionRemove": "Rimuovi dal tenant",
+      "removeConfirm": {
+        "title": "Rimuovi dal tenant",
+        "body": "Rimuovere <strong>{{member}}</strong> da <strong>{{tenant}}</strong>? Perde l’accesso al tenant e i ruoli che vi aveva.",
+        "cancel": "Annulla",
+        "confirm": "Rimuovi"
+      },
       "empty": "Nessun membro al momento.",
       "toastRemoved": "Membro rimosso",
       "toastRemoveFailed": "Rimozione fallita: {{error}}",
