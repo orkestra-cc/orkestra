@@ -4,6 +4,7 @@ import { server } from 'test/server';
 import { setupStore } from 'test/render';
 import { baseApi, setNavigateToLogin } from './baseApi';
 import { setupApi } from './setupApi';
+import { logout } from 'store/slices/authSlice';
 
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('react-toastify', () => ({
@@ -105,5 +106,38 @@ describe('a 401 from a sign-in route is not a session that ended', () => {
       'Your session has expired. Please sign in again.',
       expect.objectContaining({ toastId: 'auth-expired' })
     );
+  });
+});
+
+// After the user's own Logout the API cache is reset, and a query still
+// mounted for a moment goes out again with the revoked token. Its 401
+// session_revoked used to toast "Your session has been revoked" and
+// redirect to /login with the page of the user who left as the return path
+// — the next user landed on it. Nobody is signed in any more: there is no
+// session to lose, and nothing to say about it.
+describe('a 401 after the user signed out', () => {
+  const navigateToLogin = vi.fn();
+  beforeEach(() => {
+    toastError.mockClear();
+    navigateToLogin.mockClear();
+    setNavigateToLogin(navigateToLogin);
+  });
+  afterEach(() => setNavigateToLogin(() => {}));
+
+  it('neither toasts nor redirects', async () => {
+    server.use(
+      http.get('*/v1/admin/modules', () =>
+        HttpResponse.json({ code: 'session_revoked' }, { status: 401 })
+      )
+    );
+    const store = await loginPageStore();
+    store.dispatch(logout({ explicit: true }));
+
+    await store.dispatch(
+      probeApi.endpoints.loginVerdictGet.initiate('/v1/admin/modules')
+    );
+
+    expect(toastError).not.toHaveBeenCalled();
+    expect(navigateToLogin).not.toHaveBeenCalled();
   });
 });

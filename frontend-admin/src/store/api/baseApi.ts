@@ -703,6 +703,14 @@ const baseQueryWithRetry: BaseQueryFn<
 
   // Handle authentication errors
   if (result.error && result.error.status === 401) {
+    // The user signed out on purpose (authSlice signedOut): there is no
+    // session to lose. A query still mounted for a moment after the Logout
+    // goes out again with the revoked token; its 401 must neither toast
+    // "session revoked/expired" nor redirect with the page of the user who
+    // left as the next user's return path.
+    if ((api.getState() as RootState).auth?.signedOut) {
+      return result;
+    }
     // Note: No localStorage cleanup needed - using HttpOnly cookies only
 
     const requestUrl = typeof args === 'string' ? args : args.url;
