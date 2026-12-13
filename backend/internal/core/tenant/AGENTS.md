@@ -258,7 +258,7 @@ Registered by `handlers.RegisterAdminDestructiveRoutes` and mounted in a second 
 |---|---|---|
 | PUT | `/v1/admin/tenants/default` | Transfer the platform default Tier-1 tenant. Body `{"tenantId": "<uuid>"}`. 409 `tenant.default_reassignment_required` is not reachable on this route (that guard belongs to the lifecycle mutations below); a non-operational target 409s with a fixed detail instead. |
 | DELETE | `/v1/admin/tenants/{tenantId}` | Soft-delete any tenant — bypasses the owner-only check. 409 `tenant.default_reassignment_required` if the target is the platform default. |
-| POST | `/v1/admin/tenants/{tenantId}/purge` | Crypto-shred a tenant and erase every module's rows of it (irreversible; see purge handler docs). 409 `tenant.default_reassignment_required` if the target is the platform default; 409 `tenant.purge_incomplete` when the purge is recorded but a module kept rows of the tenant — call it again on the purged tenant to repeat the module purges only. |
+| POST | `/v1/admin/tenants/{tenantId}/purge` | Crypto-shred a tenant and erase every module's rows of it (irreversible; see purge handler docs). 409 `tenant.default_reassignment_required` if the target is the platform default; 409 `tenant.purge_incomplete` when the purge is recorded but a module kept rows of the tenant (a hook failed, or a user its rows name is under legal hold) — call it again on the purged tenant to repeat the module purges only. |
 
 ### Tier-2 self-service — Client surface, `RequireGlobal()`
 

@@ -8,8 +8,12 @@ import (
 // TenantPurge implements module.HasTenantPurge. The tenant's credentials,
 // models, grants, linked user accounts and budgets go. The usage ledgers are
 // kept: they are cost records with their own retention (90 days and 24
-// months), the same as for a live tenant. Tokens held by an external provider
-// are not revoked here.
+// months), the same as for a live tenant. While a user the tenant's rows name
+// — the grantee of an access, the owner of a linked account, a budget
+// recipient, or the operator who created, granted or changed a row — is
+// under legal hold (or the holds cannot be read) no llm row of the tenant is
+// deleted and the hook fails; purging the tenant again after the release
+// finishes it. Tokens held by an external provider are not revoked here.
 func (m *Module) TenantPurge() module.TenantPurgeSpec {
 	return module.TenantPurgeSpec{
 		Delete: []module.PurgeTarget{
@@ -19,6 +23,16 @@ func (m *Module) TenantPurge() module.TenantPurgeSpec {
 			{Collection: repository.CollUserAccounts, Field: "tenantId"},
 			{Collection: repository.CollBudgets, Field: "tenantId"},
 			{Collection: repository.CollBudgetOutbox, Field: "tenantId"},
+		},
+		LegalHoldOwners: []module.PurgeTarget{
+			{Collection: repository.CollCredentials, Field: "createdBy"},
+			{Collection: repository.CollModels, Field: "createdBy"},
+			{Collection: repository.CollGrants, Field: "userUuid"},
+			{Collection: repository.CollGrants, Field: "grantedBy"},
+			{Collection: repository.CollUserAccounts, Field: "userUuid"},
+			{Collection: repository.CollBudgets, Field: "notifyExtraUserUuids"},
+			{Collection: repository.CollBudgets, Field: "updatedBy"},
+			{Collection: repository.CollBudgetOutbox, Field: "deliveredTo"},
 		},
 		Exempt: map[string]string{
 			repository.CollInstallation: "installation-level singleton, no tenant key",
