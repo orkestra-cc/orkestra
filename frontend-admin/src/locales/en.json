@@ -2388,8 +2388,8 @@
       },
       "roleDescriptions": {
         "guest": "Read-only access",
-        "operator": "Read + self-service",
-        "manager": "Read/write without delete or admin",
+        "operator": "Read + self-service at platform level; inside a tenant the tenant role decides",
+        "manager": "Read/write at platform level, without delete, admin or user management; inside a tenant the tenant role decides",
         "developer": "Technical power user — cannot manage admin/super_admin",
         "administrator": "Organization administrator — cannot elevate peers to admin",
         "super_admin": "Full power, wildcard permission"

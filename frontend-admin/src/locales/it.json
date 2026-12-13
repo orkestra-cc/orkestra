@@ -2388,8 +2388,8 @@
       },
       "roleDescriptions": {
         "guest": "Accesso in sola lettura",
-        "operator": "Lettura + self-service",
-        "manager": "Lettura/scrittura senza eliminazione o admin",
+        "operator": "Lettura + self-service a livello di piattaforma; in un tenant decide il ruolo di tenant",
+        "manager": "Lettura/scrittura a livello di piattaforma, senza eliminazione, admin o gestione utenti; in un tenant decide il ruolo di tenant",
         "developer": "Utente tecnico avanzato — non può gestire admin/super_admin",
         "administrator": "Amministratore dell'organizzazione — non può promuovere pari a admin",
         "super_admin": "Pieni poteri, permesso wildcard"
