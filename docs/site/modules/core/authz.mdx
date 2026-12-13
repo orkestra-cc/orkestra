@@ -49,7 +49,7 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `super_admin` | `*` — a wildcard that overrides every check; the only holder by design |
 | `administrator` | Every registered permission |
 | `developer` | Everything in dev and staging; read and self scopes in production |
-| `manager` | Everything except delete and admin suffixes, platform user management (`user.read`, `user.create`, `user.update`), tenant administration (`authz.*`, `tenant.*`, which come from the tenant role) and platform-reserved keys, except those a module marks `PlatformRoleGrant` |
+| `manager` | Everything except delete and admin suffixes, platform user management (`user.read`, `user.create`, `user.update`), tenant administration (`authz.*`, `tenant.*`, which come from the tenant role) and platform-reserved keys, except those a module marks for platform roles (`PlatformRoleGrant`) |
 | `operator` | Read plus self-service at platform level, except the platform user directory (`user.read`). Inside a tenant the tenant role decides: with `org_owner` or `org_admin` an operator writes, with `org_viewer` it only reads |
 | `guest` | Read-only, except the platform user directory (`user.read`). Inside a tenant a guest also only reads, whatever tenant role it holds (see below) |
 

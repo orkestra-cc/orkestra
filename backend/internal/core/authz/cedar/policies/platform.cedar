@@ -83,7 +83,13 @@ permit (
 // are excluded from its permit, as from its seeded row.
 
 // manager: read + create + update, no delete, no admin, no platform user
-// management — global scope.
+// management, no tenant administration (authz.*, tenant.*: they come from
+// the tenant role inside a tenant, and the seeded row leaves them out) —
+// global scope. The row also leaves out every platform-reserved key
+// without PlatformRoleGrant; Cedar has no System flag, so the ones
+// outside the "system" module (auth.service_ accounts.*, llm.*.admin,
+// notification administration) still diverge here in shadow logs only, as
+// the note above says.
 @id("platform.manager.global_no_delete_no_admin")
 permit (
     principal,
@@ -93,6 +99,7 @@ permit (
     principal has system_role && principal.system_role == "manager" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    context.action_module != "authz" && context.action_module != "tenant" &&
     action != Action::"user.read" &&
     action != Action::"user.create" &&
     action != Action::"user.update" &&

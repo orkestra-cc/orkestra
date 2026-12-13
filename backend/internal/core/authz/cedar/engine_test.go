@@ -997,6 +997,25 @@ func TestABACUserAdminFromPublicIPInProd(t *testing.T) {
 	}
 }
 
+// The manager's seeded row carries no tenant administration key (authz.*,
+// tenant.*); the global manager permit mirrors it, as it mirrors the
+// user-management exclusion. Work keys stay.
+func TestManagerGlobalPermitMirrorsTheRowWithoutTenantAdministration(t *testing.T) {
+	e := newTestEngine(t, "production")
+	p := Principal{UserUUID: "u-m", SystemRole: "manager", MFAEnrolled: true}
+	global := Resource{}
+	for _, act := range []string{"tenant.update", "tenant.member.invite", "tenant.read", "authz.role.create", "authz.binding.create", "authz.role.read"} {
+		if d := e.IsAuthorized(p, act, global); d.Allowed {
+			t.Errorf("manager / %s at global scope = allowed, want denied: %+v", act, d)
+		}
+	}
+	for _, act := range []string{"crm.contact.write", "crm.contact.read", "sample.run.create"} {
+		if d := e.IsAuthorized(p, act, global); !d.Allowed {
+			t.Errorf("manager / %s at global scope = denied, want allowed: %+v", act, d)
+		}
+	}
+}
+
 // TestPINLoginPermitForOperatorAtGlobalScope mirrors the SeedSystemRoles
 // grant of auth.pin_login to operator.
 func TestPINLoginPermitForOperatorAtGlobalScope(t *testing.T) {

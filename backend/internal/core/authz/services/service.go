@@ -946,8 +946,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 
 	// Rule 2b: at GLOBAL scope (tenantID == ""), the seeded platform role
 	// named by the user's system role conveys its permission set — the
-	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin
-	// and the user-management keys, see platformUserAdminKeys;
+	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin,
+	// the user-management keys (platformUserAdminKeys), the tenant
+	// administration keys and the System keys without PlatformRoleGrant;
 	// operator: .read/.self; guest: .read — both without user.read, see
 	// platformUserDirectoryKey; administrator: every key;
 	// developer: every key, or read-only in production). Until this rule a
@@ -961,9 +962,10 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// implicit membership (a platform manager is not org_admin of every
 	// tenant). Platform-reserved (System:true) keys are skipped: those stay
 	// with rule 2 — administrator and developer through the shortcuts
-	// above, nobody else — so a seeded manager row that happens to carry a
-	// System key without a .delete/.admin suffix (auth.service_accounts.
-	// manage, system.users.password_reset, …) does not hand it out. No
+	// above, nobody else — so a seeded row that carries a System key (the
+	// operator and guest rows carry their .read ones; the manager row
+	// carried auth.service_accounts.manage, system.users.password_reset,
+	// …) does not hand it out. No
 	// verdict existing before this rule changes: every key checked at
 	// global scope was System:true, and those are exactly the ones this
 	// rule leaves alone. An inactive or missing seeded row conveys nothing
@@ -974,7 +976,7 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// role conveys it when the row carries it, at EVERY scope, like rule
 	// 2's shortcuts: it is a platform grant, not a membership, and the
 	// console reads it from the tenant-scoped /authz/me. The seeded matrix
-	// decides who gets it (manager: every key but .delete/.admin; operator
+	// decides who gets it (manager: every marked key but .delete/.admin; operator
 	// .read/.self; guest .read; a production developer .read/.view/.self),
 	// so a key marked by its module reaches no role the matrix leaves out.
 	// A module marks, for example, the keys a platform manager needs to run
