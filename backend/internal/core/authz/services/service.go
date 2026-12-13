@@ -231,6 +231,7 @@ type repoBackend interface {
 	UpsertRole(ctx context.Context, role *models.Role) error
 	InsertRole(ctx context.Context, role *models.Role) error
 	UpdateRoleFields(ctx context.Context, uuid string, fields bson.M) error
+	AddPermissionToCustomRoles(ctx context.Context, from, key string) ([]models.Role, error)
 	GetRoleByName(ctx context.Context, tenantID, name string) (*models.Role, error)
 	GetRoleByUUID(ctx context.Context, uuid string) (*models.Role, error)
 	CountSystemRoles(ctx context.Context) (int64, error)
@@ -1183,7 +1184,40 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 	s.cachedPermSpecs = append(s.cachedPermSpecs[:0], specs...)
 	s.mu.Unlock()
 
+	// Split keys (GrantedWith) are copied onto the custom roles holding the
+	// key they come from, before their permission row is written: the row
+	// is the marker that the copy ran. A copy that fails leaves the key
+	// unregistered, so the next boot tries again rather than losing it.
+	var registered, failed map[string]struct{}
+	var copyErrs []error
 	for _, spec := range specs {
+		if spec.System || spec.GrantedWith == "" {
+			continue
+		}
+		if registered == nil {
+			keys, err := s.repo.ListAllPermissionKeys(ctx)
+			if err != nil {
+				return fmt.Errorf("list registered permissions: %w", err)
+			}
+			registered = make(map[string]struct{}, len(keys))
+			for _, k := range keys {
+				registered[k] = struct{}{}
+			}
+			failed = map[string]struct{}{}
+		}
+		if _, done := registered[spec.Key]; done {
+			continue
+		}
+		if err := s.copyGrantOntoCustomRoles(ctx, spec.GrantedWith, spec.Key); err != nil {
+			copyErrs = append(copyErrs, err)
+			failed[spec.Key] = struct{}{}
+		}
+	}
+
+	for _, spec := range specs {
+		if _, retry := failed[spec.Key]; retry {
+			continue
+		}
 		p := &models.Permission{
 			Key:         spec.Key,
 			Module:      spec.Module,
@@ -1193,6 +1227,37 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 		if err := s.repo.UpsertPermission(ctx, p); err != nil {
 			return fmt.Errorf("upsert permission %s: %w", spec.Key, err)
 		}
+	}
+	return errors.Join(copyErrs...)
+}
+
+// copyGrantOntoCustomRoles gives key to every custom role holding from, the
+// first time key is registered (iface.PermissionSpec.GrantedWith), and
+// records each change as an authz.role.updated row by the system. A
+// platform-issued grant: written first, then the cache is retired, and a
+// cache wobble never refuses it.
+func (s *Service) copyGrantOntoCustomRoles(ctx context.Context, from, key string) error {
+	var changed []models.Role
+	err := s.writeThenInvalidate(ctx, globalScope(), func() error {
+		var err error
+		changed, err = s.repo.AddPermissionToCustomRoles(ctx, from, key)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("copy %q onto the custom roles holding %q: %w", key, from, err)
+	}
+	for _, role := range changed {
+		s.emitAudit(ctx, role.TenantID, granterSystem, auditActionRoleUpdated, "", auditResourceRole, role.UUID, map[string]any{
+			"name":             role.Name,
+			"permissionsAdded": []string{key},
+			"grantedWith":      from,
+		})
+	}
+	if len(changed) > 0 && s.logger != nil {
+		s.logger.Info("authz: split permission copied onto custom roles",
+			slog.String("permission", key),
+			slog.String("granted_with", from),
+			slog.Int("roles", len(changed)))
 	}
 	return nil
 }

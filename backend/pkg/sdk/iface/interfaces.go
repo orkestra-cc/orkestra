@@ -1016,6 +1016,16 @@ type PermissionSpec struct {
 	// writes: .read/.view to org_viewer, plus .self/.own to org_member,
 	// every key but .delete to org_admin. Ignored when System is true.
 	TenantAccess TenantAccess
+	// GrantedWith names an existing key whose custom roles receive this
+	// one too, once, the first time this key is registered: a key split out
+	// of an older one (a delete or send action that used to ride a write
+	// key) must not silently take the action away from a custom role that
+	// had it. The permission row is the marker that the copy ran, so an
+	// administrator who later takes the new key off a role is not
+	// overruled at the next boot. Each copy leaves an authz.role.updated
+	// audit row. Empty for a key that is not a split; ignored when System
+	// is true.
+	GrantedWith string
 }
 
 // TenantAccess is the class of a non-System permission key in the seeded

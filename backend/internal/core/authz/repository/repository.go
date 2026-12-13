@@ -167,6 +167,35 @@ func (r *Repository) UpdateRoleFields(ctx context.Context, uuid string, fields b
 	return nil
 }
 
+// AddPermissionToCustomRoles adds key to every custom role (isSystem=false)
+// that holds from and lacks key, and returns those roles as they were
+// before. Used once per split key (iface.PermissionSpec.GrantedWith); the
+// $addToSet keeps a re-run harmless.
+func (r *Repository) AddPermissionToCustomRoles(ctx context.Context, from, key string) ([]models.Role, error) {
+	filter := bson.M{"isSystem": false, "$and": bson.A{
+		bson.M{"permissions": from},
+		bson.M{"permissions": bson.M{"$ne": key}},
+	}}
+	cur, err := r.db.Collection(CollRoles).Find(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	var roles []models.Role
+	if err := cur.All(ctx, &roles); err != nil {
+		return nil, err
+	}
+	if len(roles) == 0 {
+		return nil, nil
+	}
+	if _, err := r.db.Collection(CollRoles).UpdateMany(ctx, filter, bson.M{
+		"$addToSet": bson.M{"permissions": key},
+		"$set":      bson.M{"updatedAt": time.Now()},
+	}); err != nil {
+		return nil, err
+	}
+	return roles, nil
+}
+
 func (r *Repository) GetRoleByName(ctx context.Context, tenantID, name string) (*models.Role, error) {
 	var role models.Role
 	err := r.db.Collection(CollRoles).FindOne(ctx, bson.M{"tenantId": tenantID, "name": name}).Decode(&role)
