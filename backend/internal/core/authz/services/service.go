@@ -326,10 +326,15 @@ type Service struct {
 	enforcedActions map[string]struct{}
 
 	mu                  sync.RWMutex
-	systemPermissionSet map[string]struct{}    // keys declared with System=true
-	platformRoleGrants  map[string]struct{}    // System keys also declared PlatformRoleGrant (rule 2c)
-	allPermissionSet    map[string]struct{}    // every registered permission
-	cachedPermSpecs     []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
+	systemPermissionSet map[string]struct{} // keys declared with System=true
+	platformRoleGrants  map[string]struct{} // System keys also declared PlatformRoleGrant (rule 2c)
+	allPermissionSet    map[string]struct{} // every registered permission
+	// tenantAccess holds the declared class of each non-System key
+	// (PermissionSpec.TenantAccess) that declares one: what the seeded
+	// tenant roles carry, and what Cedar reads as context.tenant_access.
+	// Written lazily by RegisterPermissions, so a zero Service reads it nil.
+	tenantAccess    map[string]iface.TenantAccess
+	cachedPermSpecs []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
 }
 
 // UserKindLookup resolves a user's kind from the user module:
@@ -732,10 +737,11 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 	// ABAC policies. RequiredCapability stays empty here; callers that
 	// want capability enforcement still go through the dedicated path.
 	decision = s.cedarEngine.Evaluate(cedar.Request{
-		Principal: principal,
-		Action:    permission,
-		Resource:  resource,
-		ClientIP:  clientIP,
+		Principal:    principal,
+		Action:       permission,
+		Resource:     resource,
+		ClientIP:     clientIP,
+		TenantAccess: string(s.TenantAccessOf(permission)),
 	})
 	attrs := []any{
 		slog.String("user_uuid", userUUID),
@@ -1156,6 +1162,11 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 			if spec.PlatformRoleGrant {
 				s.platformRoleGrants[spec.Key] = struct{}{}
 			}
+		} else if spec.TenantAccess.Valid() {
+			if s.tenantAccess == nil {
+				s.tenantAccess = make(map[string]iface.TenantAccess)
+			}
+			s.tenantAccess[spec.Key] = spec.TenantAccess
 		}
 	}
 	// Remember the full specs so ensureSeeded can re-upsert the catalog
@@ -1229,6 +1240,75 @@ func managerOmitsTenantAdministration(key string) bool {
 // at every boot, so a database seeded before the decision loses the key
 // on the next restart. tenant_roles.cedar mirrors it.
 const tenantMemberDirectoryKey = "tenant.member.read"
+
+// The four ordered tenant roles of the seeded catalog.
+const (
+	roleOrgViewer = "org_viewer"
+	roleOrgMember = "org_member"
+	roleOrgAdmin  = "org_admin"
+	roleOrgOwner  = "org_owner"
+)
+
+// tenantRoleCarries reports whether the seeded tenant role carries the
+// non-System key of the given class (PermissionSpec.TenantAccess):
+// org_viewer reads; org_member also acts on its own things and works on
+// the tenant's data; org_admin also deletes and administers; org_owner
+// holds everything, the owner-only keys included.
+//
+// A key with no class keeps the suffix rule the roles had before the
+// classes, under which org_member never writes, so a key a module adds
+// without classifying it reaches org_member only if it reads (cmd/server's
+// guard fails on it in this tree). In both cases the member list
+// (tenantMemberDirectoryKey) stays with org_admin and org_owner.
+// tenant_roles.cedar mirrors this through context.tenant_access.
+func tenantRoleCarries(role, key string, class iface.TenantAccess) bool {
+	if class.Valid() {
+		switch role {
+		case roleOrgOwner:
+			return true
+		case roleOrgAdmin:
+			return class != iface.TenantAccessOwner
+		case roleOrgMember:
+			return class == iface.TenantAccessRead || class == iface.TenantAccessSelf || class == iface.TenantAccessWork
+		case roleOrgViewer:
+			return class == iface.TenantAccessRead
+		}
+		return false
+	}
+	reads := strings.HasSuffix(key, ".read") || strings.HasSuffix(key, ".view")
+	switch role {
+	case roleOrgOwner:
+		return true
+	case roleOrgAdmin:
+		return !strings.HasSuffix(key, ".delete")
+	case roleOrgMember:
+		return key != tenantMemberDirectoryKey && (reads ||
+			strings.HasSuffix(key, ".self") || strings.HasSuffix(key, ".own"))
+	case roleOrgViewer:
+		return key != tenantMemberDirectoryKey && reads
+	}
+	return false
+}
+
+// tenantAccessSnapshot copies the declared classes under one read lock.
+func (s *Service) tenantAccessSnapshot() map[string]iface.TenantAccess {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]iface.TenantAccess, len(s.tenantAccess))
+	for k, v := range s.tenantAccess {
+		out[k] = v
+	}
+	return out
+}
+
+// TenantAccessOf returns the declared class of key, or "" when it declares
+// none (a System key, an unknown one, or one left unclassified). Read by
+// the Cedar evaluation as context.tenant_access.
+func (s *Service) TenantAccessOf(key string) iface.TenantAccess {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tenantAccess[key]
+}
 
 // SeedSystemRoles creates the six default system roles on first boot. They
 // have tenantId="" and IsSystem=true. Permission lists are derived from the
@@ -1358,19 +1438,17 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	})
 	s.mu.RUnlock()
 
-	orgOwner := nonSystem
-	orgAdmin := filter(nonSystem, func(p string) bool {
-		return !strings.HasSuffix(p, ".delete")
-	})
-	orgMember := filter(nonSystem, func(p string) bool {
-		if p == tenantMemberDirectoryKey {
-			return false
-		}
-		return strings.HasSuffix(p, ".read") ||
-			strings.HasSuffix(p, ".view") ||
-			strings.HasSuffix(p, ".self") ||
-			strings.HasSuffix(p, ".own")
-	})
+	// The four ordered tenant roles carry what the key's class gives them
+	// (tenantRoleCarries).
+	access := s.tenantAccessSnapshot()
+	tenantRole := func(name string) []string {
+		return filter(nonSystem, func(p string) bool {
+			return tenantRoleCarries(name, p, access[p])
+		})
+	}
+	orgOwner := tenantRole(roleOrgOwner)
+	orgAdmin := tenantRole(roleOrgAdmin)
+	orgMember := tenantRole(roleOrgMember)
 	// org_billing scopes to the three finance-surface modules. Module
 	// prefix matches the catalog naming convention (billing.invoice.read,
 	// payments.transaction.refund, subscriptions.subscription.manage, …).
@@ -1379,12 +1457,7 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 			strings.HasPrefix(p, "payments.") ||
 			strings.HasPrefix(p, "subscriptions.")
 	})
-	orgViewer := filter(nonSystem, func(p string) bool {
-		if p == tenantMemberDirectoryKey {
-			return false
-		}
-		return strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".view")
-	})
+	orgViewer := tenantRole(roleOrgViewer)
 
 	roles := []models.Role{
 		{UUID: uuid.NewString(), Name: "super_admin", Description: "Full power — wildcard permission, can assign every role.", Permissions: []string{"*"}, IsSystem: true, IsActive: true},
@@ -1393,11 +1466,11 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write at platform level, no admin, no delete, no platform user management; inside a tenant the tenant role decides.", Permissions: manager, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service at platform level, without the platform user directory; inside a tenant the tenant role decides.", Permissions: operator, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_owner", Description: "Tenant owner — every non-system permission within this tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_admin", Description: "Tenant admin — every non-system permission except deletes. Cannot remove tenant resources.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_member", Description: "Tenant member — read across the tenant plus self/own scopes for personal resources, without the member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgOwner, Description: "Tenant owner — every non-system permission within this tenant; the only tenant role that names or removes an org_admin or org_owner, and archives the tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgAdmin, Description: "Tenant admin — what org_member does, plus deleting, sending campaigns, bulk import and export, settings, members and roles. Cannot name or remove an org_admin or org_owner, nor archive the tenant.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgMember, Description: "Tenant member — reads and works on the tenant's data (contacts, forms, events, campaign drafts…). No deletes, settings, members or roles, no sending, bulk import or export, and no member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_billing", Description: "Tenant billing — billing, payments, and subscriptions surface only.", Permissions: orgBilling, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_viewer", Description: "Tenant viewer — read-only access to every read/view permission, without the member list.", Permissions: orgViewer, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgViewer, Description: "Tenant viewer — read-only access across the tenant, without the member list.", Permissions: orgViewer, IsSystem: true, IsActive: true},
 	}
 
 	for i := range roles {

@@ -255,9 +255,9 @@ func (m *Module) Permissions() []iface.PermissionSpec {
 		{Key: "llm.usage.read", Module: "llm", Description: "Read the organization's LLM usage report", System: true},
 		{Key: "llm.budgets.admin", Module: "llm", Description: "Set the organization's monthly LLM budget", System: true},
 		{Key: "llm.accounts.admin", Module: "llm", Description: "Force-unlink any user's linked ChatGPT account in the organization", System: true},
-		{Key: "llm.models.self", Module: "llm", Description: "List the LLM models you may use"},
-		{Key: "llm.usage.self", Module: "llm", Description: "See your own LLM usage this month"},
-		{Key: "llm.accounts.self", Module: "llm", Description: "Link, select and unlink your own ChatGPT accounts"},
+		{Key: "llm.models.self", Module: "llm", Description: "List the LLM models you may use", TenantAccess: iface.TenantAccessSelf},
+		{Key: "llm.usage.self", Module: "llm", Description: "See your own LLM usage this month", TenantAccess: iface.TenantAccessSelf},
+		{Key: "llm.accounts.self", Module: "llm", Description: "Link, select and unlink your own ChatGPT accounts", TenantAccess: iface.TenantAccessSelf},
 	}
 }
 

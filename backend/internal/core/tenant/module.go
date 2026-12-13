@@ -193,13 +193,13 @@ func (m *Module) Collections() []module.CollectionSpec {
 
 func (m *Module) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "tenant.read", Module: "tenant", Description: "Read tenant details"},
-		{Key: "tenant.update", Module: "tenant", Description: "Update tenant name, slug, settings"},
-		{Key: "tenant.delete", Module: "tenant", Description: "Archive the tenant"},
-		{Key: "tenant.plan.update", Module: "tenant", Description: "Change plan and features"},
-		{Key: "tenant.member.read", Module: "tenant", Description: "List tenant members"},
-		{Key: "tenant.member.invite", Module: "tenant", Description: "Invite new members"},
-		{Key: "tenant.member.remove", Module: "tenant", Description: "Remove members from the tenant"},
+		{Key: "tenant.read", Module: "tenant", Description: "Read tenant details", TenantAccess: iface.TenantAccessRead},
+		{Key: "tenant.update", Module: "tenant", Description: "Update tenant name, slug, settings", TenantAccess: iface.TenantAccessManage},
+		{Key: "tenant.delete", Module: "tenant", Description: "Archive the tenant", TenantAccess: iface.TenantAccessOwner},
+		{Key: "tenant.plan.update", Module: "tenant", Description: "Change plan and features", TenantAccess: iface.TenantAccessManage},
+		{Key: "tenant.member.read", Module: "tenant", Description: "List tenant members", TenantAccess: iface.TenantAccessManage},
+		{Key: "tenant.member.invite", Module: "tenant", Description: "Invite new members", TenantAccess: iface.TenantAccessManage},
+		{Key: "tenant.member.remove", Module: "tenant", Description: "Remove members from the tenant", TenantAccess: iface.TenantAccessManage},
 		{Key: "system.tenants.admin", Module: "tenant", Description: "Administer all tenants platform-wide", System: true},
 	}
 }

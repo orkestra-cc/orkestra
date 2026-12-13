@@ -56,7 +56,7 @@ func TestShadowEvaluate_ThirdPartyUsesTheTargetsRoles(t *testing.T) {
 	// the member policy rather than the caller's owner one.
 	repo.seedBinding("b-member", "target", "tenant-1", "role-member")
 	decision, ok = svc.shadowEvaluate(callerCtx(), "target", "tenant-1", "people.self", true)
-	if !ok || !decision.Allowed || !decisionDecidedBy(decision, "tenant_roles.org_member.read_self_own") {
+	if !ok || !decision.Allowed || !decisionDecidedBy(decision, "tenant_roles.org_member.read_self_work") {
 		t.Fatalf("member target: ok=%v allowed=%v reasons=%v", ok, decision.Allowed, decision.Reasons)
 	}
 	if decisionDecidedBy(decision, "tenant_roles.org_owner.all_in_tenant") {

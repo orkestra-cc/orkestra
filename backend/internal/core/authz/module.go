@@ -118,13 +118,13 @@ func (m *Module) Collections() []module.CollectionSpec {
 
 func (m *Module) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "authz.role.read", Module: "authz", Description: "List roles"},
-		{Key: "authz.role.create", Module: "authz", Description: "Create custom roles"},
-		{Key: "authz.role.update", Module: "authz", Description: "Update custom roles and toggle any role's active state"},
-		{Key: "authz.role.delete", Module: "authz", Description: "Delete custom roles"},
-		{Key: "authz.binding.read", Module: "authz", Description: "List role bindings"},
-		{Key: "authz.binding.create", Module: "authz", Description: "Grant roles to users"},
-		{Key: "authz.binding.delete", Module: "authz", Description: "Revoke role bindings"},
+		{Key: "authz.role.read", Module: "authz", Description: "List roles", TenantAccess: iface.TenantAccessRead},
+		{Key: "authz.role.create", Module: "authz", Description: "Create custom roles", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.role.update", Module: "authz", Description: "Update custom roles and toggle any role's active state", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.role.delete", Module: "authz", Description: "Delete custom roles", TenantAccess: iface.TenantAccessDelete},
+		{Key: "authz.binding.read", Module: "authz", Description: "List role bindings", TenantAccess: iface.TenantAccessRead},
+		{Key: "authz.binding.create", Module: "authz", Description: "Grant roles to users", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.binding.delete", Module: "authz", Description: "Revoke role bindings", TenantAccess: iface.TenantAccessDelete},
 
 		// Platform-level system permissions granted by the user's system role.
 		{Key: "system.modules.admin", Module: "system", Description: "Manage module catalog and runtime state", System: true},

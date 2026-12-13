@@ -287,8 +287,8 @@ func (m *Module) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
 		{Key: "retrieval.corpus.read", Module: "retrieval", Description: "Read corpus states, generations, engine and inference health and counters (never content or scores)", System: true},
 		{Key: "retrieval.corpus.admin", Module: "retrieval", Description: "Run per-stage score diagnostics and drop orphan corpora", System: true},
-		{Key: "retrieval.tenant.read", Module: "retrieval", Description: "Read the organization's indexing state and backlog counts"},
-		{Key: "retrieval.searchlog.admin", Module: "retrieval", Description: "Read the organization's search log (who searched what, and whom the results described)"},
+		{Key: "retrieval.tenant.read", Module: "retrieval", Description: "Read the organization's indexing state and backlog counts", TenantAccess: iface.TenantAccessRead},
+		{Key: "retrieval.searchlog.admin", Module: "retrieval", Description: "Read the organization's search log (who searched what, and whom the results described)", TenantAccess: iface.TenantAccessManage},
 	}
 }
 

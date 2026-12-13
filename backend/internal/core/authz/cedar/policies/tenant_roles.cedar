@@ -37,9 +37,18 @@ permit (
     resource is Orkestra::Tenant
 };
 
-// org_admin — every action except deletes. Mirrors the manager pattern
-// (read + create + update without removal authority).
-@id("tenant_roles.org_admin.all_except_delete")
+// The four ordered org roles below dispatch on context.tenant_access, the
+// class the action's permission key declares (iface.PermissionSpec
+// .TenantAccess: read, self, work, delete, manage, owner). They mirror
+// services.tenantRoleCarries, which builds the seeded org_* rows:
+// org_viewer reads; org_member also acts on its own things and works on the
+// tenant's data; org_admin also deletes and administers; org_owner (above)
+// holds everything. A key that declares no class (tenant_access == "")
+// keeps the suffix rule the roles had before the classes.
+
+// org_admin — every class but owner; an unclassified action unless it is
+// a delete.
+@id("tenant_roles.org_admin.all_but_owner")
 permit (
     principal,
     action,
@@ -48,17 +57,18 @@ permit (
     principal has tenant_roles &&
     principal.tenant_roles.contains("org_admin") &&
     resource is Orkestra::Tenant &&
+    context has tenant_access &&
     context has action_suffix &&
-    context.action_suffix != "delete"
+    ((context.tenant_access != "" && context.tenant_access != "owner") ||
+     (context.tenant_access == "" && context.action_suffix != "delete"))
 };
 
-// org_member — read across the tenant plus self/own scopes for
-// personal resources. Suffix list mirrors the Go-side org_member
-// predicate in services.SeedSystemRoles, and so does the one exception:
-// the tenant member list (every member with their e-mail) is read only by
-// who manages the tenant, org_owner and org_admin
-// (services.tenantMemberDirectoryKey).
-@id("tenant_roles.org_member.read_self_own")
+// org_member — reads, its own things, and work on the tenant's data
+// (classes read, self, work); an unclassified action only if it reads or is
+// its own (the suffixes the role had before the classes). Never the tenant
+// member list (every member with their e-mail): only who manages the tenant
+// reads it (services.tenantMemberDirectoryKey, classed manage).
+@id("tenant_roles.org_member.read_self_work")
 permit (
     principal,
     action,
@@ -68,11 +78,16 @@ permit (
     principal.tenant_roles.contains("org_member") &&
     resource is Orkestra::Tenant &&
     action != Action::"tenant.member.read" &&
+    context has tenant_access &&
     context has action_suffix &&
-    (context.action_suffix == "read" ||
-     context.action_suffix == "view" ||
-     context.action_suffix == "self" ||
-     context.action_suffix == "own")
+    (context.tenant_access == "read" ||
+     context.tenant_access == "self" ||
+     context.tenant_access == "work" ||
+     (context.tenant_access == "" &&
+      (context.action_suffix == "read" ||
+       context.action_suffix == "view" ||
+       context.action_suffix == "self" ||
+       context.action_suffix == "own")))
 };
 
 // org_billing — every action whose action_module is one of the three
@@ -94,8 +109,8 @@ permit (
      context.action_module == "subscriptions")
 };
 
-// org_viewer — read-only across the tenant, without the member list
-// (as org_member above).
+// org_viewer — read-only across the tenant (class read; an unclassified
+// action only if it reads), without the member list (as org_member above).
 @id("tenant_roles.org_viewer.read_only")
 permit (
     principal,
@@ -106,8 +121,11 @@ permit (
     principal.tenant_roles.contains("org_viewer") &&
     resource is Orkestra::Tenant &&
     action != Action::"tenant.member.read" &&
+    context has tenant_access &&
     context has action_suffix &&
-    (context.action_suffix == "read" || context.action_suffix == "view")
+    (context.tenant_access == "read" ||
+     (context.tenant_access == "" &&
+      (context.action_suffix == "read" || context.action_suffix == "view")))
 };
 
 // ----- Legacy tenant-role permits (pre-split, deprecated) ------------

@@ -58,7 +58,7 @@ func (m *NotificationModule) NavItems() []module.NavItemSpec {
 
 func (m *NotificationModule) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "notification.preferences.self", Module: "notification", Description: "View and edit your own notification preferences"},
+		{Key: "notification.preferences.self", Module: "notification", Description: "View and edit your own notification preferences", TenantAccess: iface.TenantAccessSelf},
 		{Key: "notification.log.read", Module: "notification", Description: "Read the delivery log", System: true},
 		{Key: "notification.template.manage", Module: "notification", Description: "Create and override email templates", System: true},
 		{Key: "notification.test", Module: "notification", Description: "Send test emails", System: true},

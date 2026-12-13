@@ -179,13 +179,13 @@ func (m *AuthModule) ProvidedServices() []module.ServiceKey {
 
 func (m *AuthModule) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "auth.self", Module: "auth", Description: "Edit your own password and sessions"},
-		{Key: "auth.mfa.self", Module: "auth", Description: "Enroll, verify, and remove your own MFA factors"},
+		{Key: "auth.self", Module: "auth", Description: "Edit your own password and sessions", TenantAccess: iface.TenantAccessSelf},
+		{Key: "auth.mfa.self", Module: "auth", Description: "Enroll, verify, and remove your own MFA factors", TenantAccess: iface.TenantAccessSelf},
 		// PIN sign-in. Checked by the PIN service at
 		// sign-in and whenever a PIN is set, not by a route gate. Granted to
 		// the operator platform role by name in SeedSystemRoles; never to a
 		// privileged role in effect, because the PIN service refuses those.
-		{Key: "auth.pin_login", Module: "auth", Description: "May hold a PIN and sign in with username + PIN"},
+		{Key: "auth.pin_login", Module: "auth", Description: "May hold a PIN and sign in with username + PIN", TenantAccess: iface.TenantAccessManage},
 		// System: true on the four admin-user-credential keys so they
 		// land in the authz `systemPermissionSet` and the
 		// `super_admin` / `administrator` / `developer` shortcuts grant
