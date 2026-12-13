@@ -527,6 +527,17 @@ func wireErasure(deps *module.Dependencies, svc *services.Service, states *repos
 	if reg, ok := module.GetTyped[*iface.PIIProducerRegistry](deps.Services, module.ServicePIIProducerRegistry); ok {
 		reg.Register(services.NewPIIProducer(store, logs, finalizer, time.Now, logger))
 	}
+	// The tenant's search log names the users who searched and the user
+	// subjects returned; while one is under legal hold the tenant's index
+	// and log are kept. The checker is resolved at purge time: compliance
+	// registers it after this module's Init.
+	erasure.SetTenantHoldCheck(func(ctx context.Context, tenantID string) error {
+		ids, err := logs.UserRefsByTenant(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("retrieval: read the users the tenant's search log names: %w", err)
+		}
+		return module.CheckLegalHolds(ctx, deps.Services, ids)
+	})
 	if hooksOK {
 		hooks.RegisterTenantPurgeHook(erasure.PurgeTenant)
 	}

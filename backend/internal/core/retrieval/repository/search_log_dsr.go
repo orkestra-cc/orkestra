@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"strings"
 
 	"github.com/orkestra/backend/internal/core/retrieval/models"
 	"go.mongodb.org/mongo-driver/bson"
@@ -52,6 +53,34 @@ func (r *SearchLogDSR) CountByUserAllTenants(ctx context.Context, userUUID strin
 // DeleteBySubject deletes the tenant's rows that returned subject.
 func (r *SearchLogDSR) DeleteBySubject(ctx context.Context, tenantID, subject string) (int64, error) {
 	return deleteInBatches(ctx, r.coll, bson.M{"tenantId": tenantID, "subjects": subject}, allowDSR)
+}
+
+// UserRefsByTenant returns the platform users the tenant's rows name: who
+// searched, and every "user:<id>" subject a search returned. The tenant
+// purge checks them against legal holds before erasing anything.
+func (r *SearchLogDSR) UserRefsByTenant(ctx context.Context, tenantID string) ([]string, error) {
+	searchers, err := r.coll.Distinct(ctx, "userUuid", bson.M{"tenantId": tenantID})
+	if err != nil {
+		return nil, err
+	}
+	subjects, err := r.coll.Distinct(ctx, "subjects", bson.M{"tenantId": tenantID, "subjects": bson.M{"$regex": "^" + userSubjectPrefix}})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, v := range searchers {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	for _, v := range subjects {
+		if s, ok := v.(string); ok {
+			if id, ok := strings.CutPrefix(s, userSubjectPrefix); ok && id != "" {
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
 }
 
 // DeleteByTenant deletes every row of the tenant.

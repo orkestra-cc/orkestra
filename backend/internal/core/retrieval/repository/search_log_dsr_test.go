@@ -122,3 +122,22 @@ func TestSearchLogDSR_DeleteByTenantBatches(t *testing.T) {
 		t.Fatalf("rows left = %d, want 1", left)
 	}
 }
+
+func TestSearchLogDSR_UserRefsByTenantNamesSearchersAndUserSubjects(t *testing.T) {
+	r, _ := seedDSR(t)
+	for tenant, want := range map[string][]string{
+		"tA": {"u1", "u2"},
+		"tB": {"u1", "u2", "u3"},
+		"tC": nil,
+	} {
+		got, err := r.UserRefsByTenant(context.Background(), tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		got = slices.Compact(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: users = %v, want %v", tenant, got, want)
+		}
+	}
+}
