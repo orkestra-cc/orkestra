@@ -259,7 +259,12 @@ var userRefNotAHoldOwner = map[string]map[string]string{
 // that names a platform user but that the module's purge declaration ignores:
 // in a module the purge deletes from, every bson field that reads like a user
 // reference must be part of a legal hold owner field, or be listed in
-// userRefNotAHoldOwner with the reason it is not one.
+// userRefNotAHoldOwner with the reason it is not one. It matches names per
+// module, not per collection (the test does not know which struct a
+// collection stores): a name declared on one collection covers it on every
+// other collection of the module, so a new createdBy on a HoldFree
+// collection of a module that already declares createdBy elsewhere passes
+// here and must be declared by hand.
 func TestEveryUserLikeFieldIsDeclared(t *testing.T) {
 	for _, m := range purgeCatalogModules() {
 		spec := module.TenantPurgeOf(m)

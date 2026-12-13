@@ -13,7 +13,10 @@ import (
 // recipient, or the operator who created, granted or changed a row — is
 // under legal hold (or the holds cannot be read) no llm row of the tenant is
 // deleted and the hook fails; purging the tenant again after the release
-// finishes it. Tokens held by an external provider are not revoked here.
+// finishes it. The credential secrets and linked-account tokens of rows kept
+// this way are already unreadable: the purge crypto-shreds the tenant's key
+// before any hook runs. Tokens held by an external provider are not revoked
+// here.
 func (m *Module) TenantPurge() module.TenantPurgeSpec {
 	return module.TenantPurgeSpec{
 		Delete: []module.PurgeTarget{
