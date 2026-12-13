@@ -50,8 +50,8 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `administrator` | Every registered permission |
 | `developer` | Everything in dev and staging; read and self scopes in production |
 | `manager` | Everything except delete and admin suffixes, platform user management (`user.read`, `user.create`, `user.update`), tenant administration (`authz.*`, `tenant.*`, which come from the tenant role) and platform-reserved keys, except those a module marks for platform roles (`PlatformRoleGrant`) |
-| `operator` | Read plus self-service at platform level, except the platform user directory (`user.read`). Inside a tenant the tenant role decides: with `org_owner`, `org_admin` or `org_member` an operator writes, with `org_viewer` it only reads |
-| `guest` | Read-only, except the platform user directory (`user.read`). Inside a tenant a guest also only reads, whatever tenant role it holds (see below) |
+| `operator` | Read plus self-service at platform level, except the platform user directory (`user.read`) and the platform-reserved keys. Inside a tenant the tenant role decides: with `org_owner`, `org_admin` or `org_member` an operator writes, with `org_viewer` it only reads |
+| `guest` | Read-only, except the platform user directory (`user.read`) and the platform-reserved keys. Inside a tenant a guest also only reads, whatever tenant role it holds (see below) |
 
 **The platform role does not limit what a person does inside a tenant**, except for `guest`. Inside a tenant the tenant role decides: `operator` and `manager` read-only applies at platform level, and an operator bound `org_owner` creates, edits and sends as any owner. To have a person only read in a tenant, give them `org_viewer` there, or the `guest` system role.
 

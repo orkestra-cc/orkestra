@@ -1462,8 +1462,11 @@ func tenantAdminGrantAllowed(keys, perms []string) bool {
 //	                  no platform-reserved key but the PlatformRoleGrant ones,
 //	                  no tenant administration (authz.*, tenant.*)
 //	  operator      — read + self-service at platform level, except the user
-//	                  directory; inside a tenant the tenant role decides
-//	  guest         — read-only, except the user directory
+//	                  directory and the platform-reserved keys but the
+//	                  PlatformRoleGrant ones; inside a tenant the tenant
+//	                  role decides
+//	  guest         — read-only, except the user directory and the
+//	                  platform-reserved keys but the PlatformRoleGrant ones
 //
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
 //	  org_owner   — every non-system permission within the tenant
@@ -1495,6 +1498,15 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	// and Cedar read it as held, so the manager, operator and guest rows
 	// leave it out. The rule reads the flags, not a list, so a System key a
 	// module adds later stays off those rows too.
+	//
+	// One path is not covered by that reasoning: a GLOBAL binding to a
+	// platform row (tenantId "") conveys every key of the row, System keys
+	// included (the global-binding union below is unfiltered on purpose).
+	// Nothing creates one: the binding route always names a tenant, and
+	// EnsureBinding is only called with one. A global binding to the
+	// manager, operator or guest row left in old data would lose these
+	// keys at the next boot reseed — check authz_bindings for tenantId ""
+	// on those role UUIDs before deploying a change to these filters.
 	s.mu.RLock()
 	platformGrant := make(map[string]bool, len(s.systemPermissionSet))
 	for k := range s.systemPermissionSet {

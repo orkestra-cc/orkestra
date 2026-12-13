@@ -164,3 +164,31 @@ func TestGetEffectivePermissions_OperatorAndGuestUnchangedByTheRowCleanup(t *tes
 		})
 	}
 }
+
+// The one path the cleanup does change (see dormantSystemKey): a GLOBAL
+// binding to the operator row conveys every key the row lists, System keys
+// included. Nothing creates such a binding — the binding route always
+// names a tenant — so only old data could hold one; after the reseed it
+// conveys what the row now lists. Pinned so the change is a known one:
+// deployments check authz_bindings for tenantId "" on these rows first.
+func TestGlobalBindingToTheOperatorRowFollowsTheCleanedRow(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup("administrator"))
+	if err := svc.RegisterPermissions(context.Background(), fieldRowCatalog()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Another user, system role manager, bound globally to the operator row.
+	svc.userRoles = staticRoleLookup("manager")
+	repo.seedBinding("b-global", "u-legacy", "", repo.roleByName("operator").UUID)
+	got := effective(t, svc, "u-legacy", "")
+	for _, k := range fieldRowDormant {
+		if slices.Contains(got, k) {
+			t.Errorf("a global binding to the cleaned operator row still conveys %s", k)
+		}
+	}
+	if !slices.Contains(got, "crm.contact.read") {
+		t.Errorf("a global binding to the operator row conveys its keys: %v", got)
+	}
+}

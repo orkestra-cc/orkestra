@@ -836,10 +836,11 @@ func (m *AuthMiddleware) recordImpersonationAudit(
 // tenant can be resolved.
 //
 // Tier resolution order (ADR-0001, amended):
-//  1. X-Tenant-ID header, for OPERATOR-audience tokens only, when it names a
-//     tenant the user is a member of — this is the operator org switcher.
-//     Operator tokens stamp ActingTenantID = TenantFallbackID merely as a
-//     default, so the header must be free to override it. A header naming a
+//  1. X-Tenant-ID header, for OPERATOR- and SERVICE-audience tokens, when it
+//     names a tenant the user is a member of — this is the operator org
+//     switcher, and how a service account picks one of its tenants.
+//     Both stamp ActingTenantID = TenantFallbackID merely as
+//     a default, so the header must be free to override it. A header naming a
 //     non-member tenant resolves NOTHING (ok=false) and stops here: admin
 //     impersonation of that tenant, or the 403, is setUserContext's job.
 //     It never falls back to the home tenant.

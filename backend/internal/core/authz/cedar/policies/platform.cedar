@@ -70,10 +70,13 @@ permit (
 // when no tenant is in scope (context.scope == "global": the platform user
 // routes, RequireSystemPermission). Inside a tenant the same principal is
 // an ordinary member and tenant_roles.cedar decides. Platform-reserved
-// keys stay with the administrator/developer permits above; Cedar has no
-// System flag, so `action_module != "system"` is the proxy — the handful
-// of System:true keys under other modules (auth.service_accounts.*,
-// notification.template.manage, llm.*.admin) diverge here in shadow logs
+// keys stay with the administrator/developer permits above. The engine
+// stamps the key's System and PlatformRoleGrant flags as
+// context.platform_reserved / context.platform_role_grant; the operator and
+// guest permits read them, the manager permit still uses `action_module !=
+// "system"` as the proxy, so the System:true keys it carries under other
+// modules (auth.service_accounts.*, notification.template.manage,
+// llm.*.admin) diverge there in shadow logs
 // only, and none of them is enforced through Cedar.
 //
 // operator and guest leave out every platform-reserved key their module
@@ -92,10 +95,10 @@ permit (
 // management, no tenant administration (authz.*, tenant.*: they come from
 // the tenant role inside a tenant, and the seeded row leaves them out) —
 // global scope. The row also leaves out every platform-reserved key
-// without PlatformRoleGrant; Cedar has no System flag, so the ones
-// outside the "system" module (auth.service_ accounts.*, llm.*.admin,
-// notification administration) still diverge here in shadow logs only, as
-// the note above says.
+// without PlatformRoleGrant; this permit does not read
+// context.platform_reserved yet, so the ones outside the "system" module
+// (auth.service_accounts.*, llm.*.admin, notification administration)
+// still diverge here in shadow logs only, as the note above says.
 @id("platform.manager.global_no_delete_no_admin")
 permit (
     principal,

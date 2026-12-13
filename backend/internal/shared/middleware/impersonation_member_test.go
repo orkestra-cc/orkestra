@@ -2,12 +2,14 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	authModels "github.com/orkestra/backend/internal/core/auth/models"
 	authServices "github.com/orkestra/backend/internal/core/auth/services"
+	"github.com/orkestra/backend/internal/shared/errcode"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 	"github.com/orkestra/backend/pkg/sdk/iface"
 )
@@ -302,7 +304,38 @@ func TestSetUserContext_ServiceAccountTenantHeader(t *testing.T) {
 				if got != c.want {
 					t.Fatalf("got %+v, want %+v", got, c.want)
 				}
+				if c.want.status == http.StatusForbidden {
+					if code := refusalCode(t, serviceClaims(c.memberships...), method, c.header, c.impersonate); code != errcode.TenantNotMember {
+						t.Fatalf("403 code = %q, want %q", code, errcode.TenantNotMember)
+					}
+				}
 			})
 		}
 	}
+}
+
+// refusalCode replays a refused request and returns the code of its 403
+// body: a service account, like an operator, can tell "the tenant I sent
+// is not mine" from any other refusal.
+func refusalCode(t *testing.T, claims *authModels.JWTClaims, method, header, impersonate string) string {
+	t.Helper()
+	m := newTestMiddleware(&fakeAuthz{allow: true, forPerm: "system.tenants.admin"}, twoTenants(), &capturingSink{})
+	req := httptest.NewRequest(method, "/v1/crm/persons", nil)
+	if header != "" {
+		req.Header.Set(TenantIDHeader, header)
+	}
+	if impersonate != "" {
+		req.Header.Set(ImpersonateTenantHeader, impersonate)
+	}
+	rec := httptest.NewRecorder()
+	m.setUserContext(rec, req, claims, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("handler must not run")
+	}))
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode 403 body: %v", err)
+	}
+	return body.Code
 }

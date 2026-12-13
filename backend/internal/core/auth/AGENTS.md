@@ -1772,7 +1772,14 @@ Invariants:
   the header was ignored for service tokens and the fallback tenant was
   served under any header. Pinned by
   `shared/middleware/impersonation_member_test.go`
-  (`TestSetUserContext_ServiceAccountTenantHeader`).
+  (`TestSetUserContext_ServiceAccountTenantHeader`, status and code). Two
+  residuals, neither mounted by any route today: `OptionalAuth` resolves no
+  tenant for a non-member header and lets the request continue without one
+  (as for operators) instead of answering 403; and the sidecar
+  `JWTValidator` (`jwt_validator.go`, no non-test caller) never parses `aud`,
+  so it treats every token like a client token and serves the acting tenant
+  whatever the header says. Mount either and this rule must be carried
+  there first.
 - **The lifecycle gate classifies its directory read; it does not collapse
   it.** `requireServiceAccount` (`services/service_account_service.go`) is the
   first thing all four `{id}` lifecycle methods run, and it used to fold
