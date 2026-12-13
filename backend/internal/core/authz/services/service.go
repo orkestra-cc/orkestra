@@ -1242,7 +1242,8 @@ const tenantMemberDirectoryKey = "tenant.member.read"
 //	  manager       — read/create/update, no delete, no admin, no user management,
 //	                  no platform-reserved key but the PlatformRoleGrant ones,
 //	                  no tenant administration (authz.*, tenant.*)
-//	  operator      — read + self-service, except the user directory
+//	  operator      — read + self-service at platform level, except the user
+//	                  directory; inside a tenant the tenant role decides
 //	  guest         — read-only, except the user directory
 //
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
@@ -1267,7 +1268,11 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return err
 	}
 
-	// Operator: read-only + self-service update permissions
+	// Operator: read-only + self-service at platform level. Inside a
+	// tenant the tenant role decides (rule 2b is global scope only):
+	// operator + org_owner writes across the tenant, operator + org_viewer
+	// reads, by design; who must only read gets org_viewer, or the guest
+	// system role.
 	// auth.pin_login has a neutral suffix, so it is
 	// granted by name: field staff on the operator role sign in with a PIN
 	// by default, and an administrator revokes it per user through roles.
@@ -1383,8 +1388,8 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		{UUID: uuid.NewString(), Name: "super_admin", Description: "Full power — wildcard permission, can assign every role.", Permissions: []string{"*"}, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "administrator", Description: "Organization administrator — all permissions. Cannot elevate peers to administrator or super_admin.", Permissions: allKeys, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "developer", Description: developerDescription, Permissions: developerPermissions, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write, no admin, no delete, without platform user management.", Permissions: manager, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service, without the platform user directory.", Permissions: operator, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write at platform level, no admin, no delete, no platform user management; inside a tenant the tenant role decides.", Permissions: manager, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service at platform level, without the platform user directory; inside a tenant the tenant role decides.", Permissions: operator, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_owner", Description: "Tenant owner — every non-system permission within this tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_admin", Description: "Tenant admin — every non-system permission except deletes. Cannot remove tenant resources.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
