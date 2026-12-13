@@ -904,9 +904,9 @@
       "successToast": "Tenant \"{{name}}\" purged — KMS key shredded.",
       "errorToast": "Purge failed: {{message}}",
       "unknownError": "unknown error",
-      "consequenceModules": "Every module's data of the tenant is erased; consent proofs and compliance records are kept.",
+      "consequenceModules": "Every module's data of the tenant is erased; consent proofs and compliance records are kept. A module whose data names a person under legal hold keeps it until the hold is released.",
       "repeatTitle": "Repeat purge",
-      "repeatBody": "This tenant is already purged. Repeating runs every module's purge again, to erase data a module kept the first time (for example while an owner was under legal hold). It deletes nothing the first purge would not have deleted, does not shred the key again, and is recorded in the audit trail.",
+      "repeatBody": "This tenant is already purged. Repeating runs every module's purge again, to erase data a module kept the first time (for example while a person its data names was under legal hold). It deletes nothing the first purge would not have deleted, does not shred the key again, and is recorded in the audit trail.",
       "repeatButton": "Repeat purge",
       "repeatSuccessToast": "Purge of \"{{name}}\" repeated: every module's data erased.",
       "incompleteToast": "\"{{name}}\" is purged, but some modules kept its data (see the audit trail). Repeat the purge to finish."
