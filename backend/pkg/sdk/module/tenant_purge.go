@@ -24,7 +24,9 @@ import (
 // Every collection the module declares in Collections() must appear in the
 // spec, either in Delete or in Exempt with a reason; the server's guard test
 // (cmd/server/tenant_purge_guard_test.go) fails otherwise, so a new
-// collection cannot silently survive a purge.
+// collection cannot silently survive a purge. Every Delete collection must
+// also say how it meets a legal hold: the fields naming a platform user in
+// LegalHoldOwners, or the reason it names none in HoldFree.
 type HasTenantPurge interface {
 	TenantPurge() TenantPurgeSpec
 }
@@ -61,14 +63,25 @@ type TenantPurgeSpec struct {
 	// key, a register that is kept on purpose, or data another path erases
 	// (named in the reason).
 	Exempt map[string]string
-	// LegalHoldOwners names, per collection, the field that holds the UUID
-	// of a person who owns the row (a dotted path reaches into an array of
-	// sub-documents). Before any delete, every owner of the tenant's rows
-	// (matched on "tenantId") is checked against the legal-hold checker
-	// (ServiceLegalHoldChecker): one held owner, a missing checker or a
+	// LegalHoldOwners names, per collection, every field that holds the
+	// UUID of a platform user the row is about: the person's own data
+	// (owner, grantee, recipient) and the trace of what the person did
+	// (createdBy, updatedBy, publishedBy, ...). A dotted path reaches into
+	// sub-documents and arrays of them; a field may hold one UUID or an
+	// array of them. Before any delete, every user so named in the tenant's
+	// rows (matched on the collection's Delete field, "tenantId" when the
+	// collection is not deleted) is checked against the legal-hold checker
+	// (ServiceLegalHoldChecker): one held user, a missing checker or a
 	// checker error keeps every row of the module and fails the hook. A
-	// tenant with no owned rows needs no checker.
+	// tenant whose rows name nobody needs no checker. Unindexed is ignored
+	// here.
 	LegalHoldOwners []PurgeTarget
+	// HoldFree maps every Delete collection with no LegalHoldOwners entry
+	// to the reason its rows name no platform user a legal hold can be
+	// placed on (ids only, contacts of a module that are not platform users,
+	// addresses, ...). The server's guard test requires one of the two for
+	// every Delete collection.
+	HoldFree map[string]string
 	// Precheck, when set, runs before any delete of this module, after the
 	// legal-hold check; an error keeps every row of the module and is
 	// returned by the hook (the tenant service audits it), so a later purge
@@ -115,7 +128,7 @@ func PurgeTenantData(ctx context.Context, env PurgeEnv, tenantUUID string, spec 
 	}
 	if len(spec.LegalHoldOwners) > 0 {
 		hctx, cancel := context.WithTimeout(ctx, tenantPurgeStepTimeout)
-		err := checkLegalHolds(hctx, env, tenantUUID, spec.LegalHoldOwners)
+		err := checkLegalHolds(hctx, env, tenantUUID, spec)
 		cancel()
 		if err != nil {
 			return err
@@ -172,32 +185,57 @@ func validateOwnerTarget(o PurgeTarget) error {
 	return nil
 }
 
-// checkLegalHolds refuses the purge while an owner of the tenant's rows is
+// checkLegalHolds refuses the purge while a user the tenant's rows name is
 // under legal hold, or when that cannot be known. The error counts the held
-// owners and never names them.
-func checkLegalHolds(ctx context.Context, env PurgeEnv, tenantUUID string, owners []PurgeTarget) error {
+// users and never names them.
+func checkLegalHolds(ctx context.Context, env PurgeEnv, tenantUUID string, spec TenantPurgeSpec) error {
 	if env.DB == nil {
 		return errors.New("tenant purge: no database for the legal hold check")
 	}
-	ids := map[string]bool{}
-	for _, o := range owners {
-		//tenantscope:allow system: tenant purge reads the owners of the purged tenant's rows only
-		vals, err := env.DB.Collection(o.Collection).Distinct(ctx, o.Field, bson.M{"tenantId": tenantUUID})
+	tenantField := map[string]string{}
+	for _, t := range spec.Delete {
+		tenantField[t.Collection] = t.Field
+	}
+	var ids []string
+	for _, o := range spec.LegalHoldOwners {
+		field := tenantField[o.Collection]
+		if field == "" {
+			field = "tenantId"
+		}
+		//tenantscope:allow system: tenant purge reads the users the purged tenant's rows name, and nothing else
+		vals, err := env.DB.Collection(o.Collection).Distinct(ctx, o.Field, bson.M{field: tenantUUID})
 		if err != nil {
-			return fmt.Errorf("tenant purge: read the owners of the tenant's rows: %w", err)
+			return fmt.Errorf("tenant purge: read the users the tenant's rows name: %w", err)
 		}
 		for _, v := range vals {
-			if s, ok := v.(string); ok && s != "" {
-				ids[s] = true
+			if s, ok := v.(string); ok {
+				ids = append(ids, s)
 			}
+		}
+	}
+	return CheckLegalHolds(ctx, env.Services, ids)
+}
+
+// CheckLegalHolds returns nil when none of userUUIDs is under legal hold, and
+// an error when one is, when the checker (ServiceLegalHoldChecker) is not
+// registered or when it fails: in each case the caller deletes nothing. Empty
+// and repeated ids are ignored; an empty list needs no checker. The error
+// counts the held users and never names them. A module whose own purge hook
+// erases data outside its TenantPurgeSpec (retrieval) calls it before
+// deleting.
+func CheckLegalHolds(ctx context.Context, services *ServiceRegistry, userUUIDs []string) error {
+	ids := map[string]bool{}
+	for _, id := range userUUIDs {
+		if id != "" {
+			ids[id] = true
 		}
 	}
 	if len(ids) == 0 {
 		return nil
 	}
 	var checker iface.LegalHoldChecker
-	if env.Services != nil {
-		checker, _ = GetTyped[iface.LegalHoldChecker](env.Services, ServiceLegalHoldChecker)
+	if services != nil {
+		checker, _ = GetTyped[iface.LegalHoldChecker](services, ServiceLegalHoldChecker)
 	}
 	if checker == nil {
 		return errors.New("tenant purge: legal hold checker unavailable; the module's rows of the tenant are kept")
@@ -218,7 +256,7 @@ func checkLegalHolds(ctx context.Context, env PurgeEnv, tenantUUID string, owner
 		}
 	}
 	if held > 0 {
-		return fmt.Errorf("tenant purge: %d of %d owners under legal hold; the module's rows of the tenant are kept", held, len(sorted))
+		return fmt.Errorf("tenant purge: %d of %d users under legal hold; the module's rows of the tenant are kept", held, len(sorted))
 	}
 	return nil
 }
