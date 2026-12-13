@@ -72,11 +72,11 @@ models/                           audit_event, legal_hold, erasure_request, kms_
 
 - `system.compliance.audit.read` — audit list + DSR/legal-hold/retention/erasure-request reads.
 - `system.compliance.legalhold.manage` — place/release holds (+ step-up).
-- `system.compliance.dsr.manage` — open/approve/execute/reject/close erasure requests (+ step-up). Reaches the platform `manager` role by suffix, as `legalhold.manage` does.
+- `system.compliance.dsr.manage` — open/approve/execute/reject/close erasure requests (+ step-up).
 - `system.compliance.policy.read` — policy catalog, versions, effective policy, validation previews, assignments, change requests.
 - `system.compliance.policy.manage` — create/change/delete/assign policies and decide change requests (+ step-up). Named in `tenant_scope.cedar` as operator-only (vetoed against `external` tenants).
 
-**Suffix grants are wider than spec §7.** The authz role table grants by suffix, so the platform `manager` role (everything but `.delete`/`.admin`) also holds `policy.manage` — and `.read` reaches `manager`, `operator` and `guest`. The Cedar forbid `system_actions.require_platform_role` that would refuse them runs in shadow mode (it logs, it does not deny). Until `CEDAR_ENFORCE_ACTIONS` includes `system.compliance.policy.manage`, a `manager` can manage **and approve** policies, the same as `legalhold.manage`/`dsr.manage` today. Recommendation: add it to `CEDAR_ENFORCE_ACTIONS` (recommended list in [`authz/AGENTS.md`](../authz/AGENTS.md)) once the policy engine is in use.
+**Who holds them.** Only `super_admin`, `administrator` and `developer` (in production a developer keeps the `.read` ones only): every route checks them with `RequireSystemPermission`, at global scope, and the platform `manager`, `operator` and `guest` roles never hold a platform-reserved key there (authz rule 2b skips them). Their seeded rows do not carry them either: the manager row, the operator and guest rows (which used to list the `.read` ones, dormant), both 2026-12-13. No tenant binding conveys them (authz rule 4).
 
 All five are `System: true`. `audit.read` and `policy.read` are Cedar-covered by the `read` suffix clause; the three `.manage` keys are named as operator-only tier-aware forbids in [`authz/cedar/policies/tenant_scope.cedar`](../authz/cedar/policies/tenant_scope.cedar) (vetoed against `external` tenants) — that literal is also what satisfies the `policycoverage` CI gate. A new `system.compliance.*` permission with an uncovered suffix must add its own Cedar reference there or CI fails with `permission.cedar.unreferenced`.
 

@@ -74,12 +74,14 @@ func TestSeedSystemRoles_ManagerRowCarriesOnlyWhatReachesIt(t *testing.T) {
 			t.Errorf("manager row must keep %s, got %v", k, manager)
 		}
 	}
-	// The other rows are not touched by the decision.
+	// The other rows are not touched by the decision (operator and guest
+	// lose their dormant System keys too:
+	// seed_rows_operator_guest_test.go).
 	for name, k := range map[string]string{
 		"administrator": "system.compliance.dsr.manage",
 		"org_owner":     "tenant.update",
 		"org_admin":     "authz.binding.create",
-		"operator":      "system.jobs.read",
+		"operator":      "user.self",
 	} {
 		if !permKeysContain(repo.roleByName(name).Permissions, k) {
 			t.Errorf("%s row must keep %s", name, k)

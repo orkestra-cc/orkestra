@@ -241,7 +241,7 @@ Seeding matrix (existing seeding rules, pinned by `TestSeedSystemRoles_Retrieval
 
 | Key | Non-production | Production |
 |---|---|---|
-| `retrieval.corpus.read` | super_admin, administrator, developer, operator, guest (rows only: the key is platform-reserved, so at global scope only the first three hold it) | same |
+| `retrieval.corpus.read` | super_admin, administrator, developer (platform-reserved: the manager, operator and guest rows leave it out) | same |
 | `retrieval.corpus.admin` | super_admin, administrator, developer | super_admin, administrator |
 | `retrieval.tenant.read` | every seeded role except org_billing | same |
 | `retrieval.searchlog.admin` | super_admin, administrator, developer, org_owner, org_admin | super_admin, administrator, org_owner, org_admin |

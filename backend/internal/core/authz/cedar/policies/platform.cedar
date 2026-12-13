@@ -76,6 +76,12 @@ permit (
 // notification.template.manage, llm.*.admin) diverge here in shadow logs
 // only, and none of them is enforced through Cedar.
 //
+// operator and guest leave out every platform-reserved key their module
+// does not mark PlatformRoleGrant, as their seeded rows do: the engine
+// stamps the key's flags as context.platform_reserved and
+// context.platform_role_grant, so for these two roles the "system" module
+// is no longer the only proxy.
+//
 // operator and guest do not read the platform user directory: user.read
 // is excluded from their suffix permits below, as SeedSystemRoles leaves
 // it off their rows (user.cedar names who does hold it). The manager does
@@ -118,6 +124,8 @@ permit (
     principal has system_role && principal.system_role == "operator" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    !(context has platform_reserved && context.platform_reserved &&
+      !(context has platform_role_grant && context.platform_role_grant)) &&
     action != Action::"user.read" &&
     context has action_suffix && (
         context.action_suffix == "read" ||
@@ -149,6 +157,8 @@ permit (
     principal has system_role && principal.system_role == "guest" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    !(context has platform_reserved && context.platform_reserved &&
+      !(context has platform_role_grant && context.platform_role_grant)) &&
     action != Action::"user.read" &&
     context has action_suffix && context.action_suffix == "read"
 };

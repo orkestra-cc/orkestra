@@ -742,16 +742,19 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 		TenantKind:   tenantKind,
 		TenantStatus: tenantStatus,
 	}
+	reserved, roleGrant := s.platformFlagsOf(permission)
 	// Evaluate (not IsAuthorized) so we can plumb ClientIP into the
 	// request — the engine classifies it into context.ip_bucket for
 	// ABAC policies. RequiredCapability stays empty here; callers that
 	// want capability enforcement still go through the dedicated path.
 	decision = s.cedarEngine.Evaluate(cedar.Request{
-		Principal:    principal,
-		Action:       permission,
-		Resource:     resource,
-		ClientIP:     clientIP,
-		TenantAccess: string(s.TenantAccessOf(permission)),
+		Principal:         principal,
+		Action:            permission,
+		Resource:          resource,
+		ClientIP:          clientIP,
+		TenantAccess:      string(s.TenantAccessOf(permission)),
+		PlatformReserved:  reserved,
+		PlatformRoleGrant: roleGrant,
 	})
 	attrs := []any{
 		slog.String("user_uuid", userUUID),
@@ -979,9 +982,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// tenant). Platform-reserved (System:true) keys are skipped: those stay
 	// with rule 2 — administrator and developer through the shortcuts
 	// above, nobody else — so a seeded row that carries a System key (the
-	// operator and guest rows carry their .read ones; the manager row
-	// carried auth.service_accounts.manage, system.users.password_reset,
-	// …) does not hand it out. No
+	// manager row carried auth.service_accounts.manage,
+	// system.users.password_reset, …, the operator and guest rows their
+	// .read ones) does not hand it out. No
 	// verdict existing before this rule changes: every key checked at
 	// global scope was System:true, and those are exactly the ones this
 	// rule leaves alone. An inactive or missing seeded row conveys nothing
@@ -1384,6 +1387,16 @@ func (s *Service) TenantAccessOf(key string) iface.TenantAccess {
 	return s.tenantAccess[key]
 }
 
+// platformFlagsOf reports whether key is platform-reserved (System) and
+// whether its module marks it PlatformRoleGrant, for the Cedar context.
+func (s *Service) platformFlagsOf(key string) (reserved, roleGrant bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, reserved = s.systemPermissionSet[key]
+	_, roleGrant = s.platformRoleGrants[key]
+	return reserved, reserved && roleGrant
+}
+
 // tenantAdminGrantKey is the owner-only key (TenantAccessOwner) that lets a
 // tenant member hand out, change or take away a role that runs the tenant's
 // members and roles — org_admin, org_owner, or a custom role carrying any
@@ -1474,6 +1487,26 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return err
 	}
 
+	// dormantSystemKey reports a System key no seeded platform row below
+	// administrator can convey: rule 2b skips System keys, rule 2c conveys
+	// only the ones a module marks PlatformRoleGrant, and no binding can
+	// point at a platform row inside a tenant (validateBindingScope). Left
+	// on a row such a key is dormant, yet the console's role page, the docs
+	// and Cedar read it as held, so the manager, operator and guest rows
+	// leave it out. The rule reads the flags, not a list, so a System key a
+	// module adds later stays off those rows too.
+	s.mu.RLock()
+	platformGrant := make(map[string]bool, len(s.systemPermissionSet))
+	for k := range s.systemPermissionSet {
+		_, granted := s.platformRoleGrants[k]
+		platformGrant[k] = granted
+	}
+	s.mu.RUnlock()
+	dormantSystemKey := func(p string) bool {
+		granted, isSystem := platformGrant[p]
+		return isSystem && !granted
+	}
+
 	// Operator: read-only + self-service at platform level. Inside a
 	// tenant the tenant role decides (rule 2b is global scope only):
 	// operator + org_owner writes across the tenant, operator + org_viewer
@@ -1482,9 +1515,10 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	// auth.pin_login has a neutral suffix, so it is
 	// granted by name: field staff on the operator role sign in with a PIN
 	// by default, and an administrator revokes it per user through roles.
-	// The platform user directory is withheld (platformUserDirectoryKey).
+	// The platform user directory is withheld (platformUserDirectoryKey),
+	// and so are the dormant System keys.
 	operator := filter(allKeys, func(p string) bool {
-		if p == platformUserDirectoryKey {
+		if p == platformUserDirectoryKey || dormantSystemKey(p) {
 			return false
 		}
 		return p == "auth.pin_login" || strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".self")
@@ -1492,25 +1526,13 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 
 	// Manager: read + create + update (no admin, no delete), without
 	// platform user management (platformUserAdminKeys), and only what
-	// reaches it: no System key unless its module marks it
-	// PlatformRoleGrant — rule 2b skips System keys and rule 2c conveys
-	// only the marked ones, so any other System key on the row was
-	// dormant, yet the console's role page, the docs and Cedar read it as
-	// held — and no tenant administration key
-	// (managerOmitsTenantAdministration). The rule reads the flags, not a
-	// list, so a System key a module adds later stays off the row too.
-	s.mu.RLock()
-	managerSystemKeys := make(map[string]bool, len(s.systemPermissionSet))
-	for k := range s.systemPermissionSet {
-		_, granted := s.platformRoleGrants[k]
-		managerSystemKeys[k] = granted
-	}
-	s.mu.RUnlock()
+	// reaches it: no dormant System key and no tenant administration key
+	// (managerOmitsTenantAdministration).
 	manager := filter(allKeys, func(p string) bool {
 		if _, userAdmin := platformUserAdminKeys[p]; userAdmin {
 			return false
 		}
-		if granted, isSystem := managerSystemKeys[p]; isSystem && !granted {
+		if dormantSystemKey(p) {
 			return false
 		}
 		if managerOmitsTenantAdministration(p) {
@@ -1522,9 +1544,10 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return true
 	})
 
-	// Guest: read-only, without the platform user directory (as operator).
+	// Guest: read-only, without the platform user directory (as operator)
+	// and without the dormant System keys.
 	guest := filter(allKeys, func(p string) bool {
-		return p != platformUserDirectoryKey && strings.HasSuffix(p, ".read")
+		return p != platformUserDirectoryKey && !dormantSystemKey(p) && strings.HasSuffix(p, ".read")
 	})
 
 	// Developer role is environment-gated (D9 of the Org-scoped RBAC plan):
