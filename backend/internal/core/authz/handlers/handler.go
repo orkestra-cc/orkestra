@@ -243,11 +243,15 @@ func (h *Handler) listRoles(ctx context.Context, in *listRolesInput) (*rolesOutp
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list roles failed", err)
 	}
-	grantable, err := h.svc.GrantableRoleIDs(ctx, roleActor(ctx), in.TenantID, roles)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("list roles failed", err)
+	out := models.RoleListResponse{Roles: roles}
+	// The two lists only shape what the console offers: failing to compute
+	// them must not fail the role list itself.
+	if grantable, revocable, err := h.svc.RoleGrantAbility(ctx, roleActor(ctx), in.TenantID, roles); err == nil {
+		out.GrantableRoleIDs, out.RevocableRoleIDs = grantable, revocable
+	} else {
+		slog.WarnContext(ctx, "authz: grantable roles unavailable", slog.String("error", err.Error()))
 	}
-	return &rolesOutput{Body: models.RoleListResponse{Roles: roles, GrantableRoleIDs: grantable}}, nil
+	return &rolesOutput{Body: out}, nil
 }
 
 func (h *Handler) createRole(ctx context.Context, in *createRoleInput) (*roleOutput, error) {

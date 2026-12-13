@@ -1454,10 +1454,10 @@ func tenantAdminGrantAllowed(keys, perms []string) bool {
 //
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
 //	  org_owner   — every non-system permission within the tenant
-//	  org_admin   — same as org_owner minus .delete suffixes
-//	  org_member  — .read/.view/.self/.own across the tenant, except the member list
+//	  org_admin   — every class but owner (tenantRoleCarries)
+//	  org_member  — classes read, self and work, except the member list
 //	  org_billing — billing/payments/subscriptions surface only
-//	  org_viewer  — .read/.view across the tenant, except the member list
+//	  org_viewer  — class read, except the member list
 //
 // Both groups are seeded as IsSystem=true rows in the global catalog —
 // the org-scoped semantics come from the binding's tenantId, not the
@@ -1592,7 +1592,7 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: roleOrgOwner, Description: "Tenant owner — every non-system permission within this tenant; the only tenant role that names or removes an org_admin or org_owner, and archives the tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: roleOrgAdmin, Description: "Tenant admin — what org_member does, plus deleting, sending campaigns, bulk import and export, settings, members and roles. Cannot name or remove an org_admin or org_owner, nor archive the tenant.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: roleOrgMember, Description: "Tenant member — reads and works on the tenant's data (contacts, forms, events, campaign drafts…). No deletes, settings, members or roles, no sending, bulk import or export, and no member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgMember, Description: "Tenant member — reads and works on the tenant's data. No deletes but of its own things; no settings, members or roles, no sending, bulk import or export, and no member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_billing", Description: "Tenant billing — billing, payments, and subscriptions surface only.", Permissions: orgBilling, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: roleOrgViewer, Description: "Tenant viewer — read-only access across the tenant, without the member list.", Permissions: orgViewer, IsSystem: true, IsActive: true},
 	}
@@ -1862,9 +1862,9 @@ func (s *Service) updateRole(ctx context.Context, tenantID, roleUUID, actor stri
 // effective permissions in the tenant do not cover the role as it stands,
 // weighed as tenantRoleCoveredBy weighs a held role (platform-only keys and
 // "*" dropped; an inactive role still counts). Without it an org_admin, who
-// holds authz.role.update but no .delete key, could strip tenant.delete
-// from a role it could never have granted, or disable it, lowering every
-// holder; and anyone with authz.role.delete could delete such a role,
+// holds authz.role.update but not the owner-only keys, could strip
+// tenant.delete from a role it could never have granted, or disable it,
+// lowering every holder; and anyone with authz.role.delete could delete such a role,
 // taking its bindings with it. Returns ErrRoleNotChangeable (403
 // authz.role_not_changeable).
 //
@@ -2022,7 +2022,8 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 // permissions in the tenant must cover every role target holds there through
 // a tenant-scoped binding, so whoever could not grant a member's role cannot
 // remove that member either — without it an org_admin, who cannot grant
-// org_owner, could still evict an org_owner. Exemptions: a member may always
+// org_owner, could still evict an org_owner (and, through
+// tenantAdminGrantAllowed, another org_admin). Exemptions: a member may always
 // remove themselves, and a platform tenant administrator
 // (system.tenants.admin) may remove anyone. Inactive roles are checked too
 // (re-activating one would hand its permissions back); a binding whose role
@@ -2117,26 +2118,40 @@ func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
 // that runs members and roles, with tenantAdminGrantKey. Never nil, so the
 // list answers [] rather than null.
 func (s *Service) GrantableRoleIDs(ctx context.Context, actor, tenantID string, roles []models.Role) ([]string, error) {
-	out := []string{}
+	grantable, _, err := s.RoleGrantAbility(ctx, actor, tenantID, roles)
+	return grantable, err
+}
+
+// RoleGrantAbility returns, among roles, the UUIDs actor may grant in
+// tenantID (GrantableRoleIDs) and those whose bindings actor may revoke from
+// another member there — the check assertBindingRevocable runs, which
+// ignores the role's active state. A platform tenant administrator revokes
+// any. Neither list is nil.
+func (s *Service) RoleGrantAbility(ctx context.Context, actor, tenantID string, roles []models.Role) (grantable, revocable []string, err error) {
+	grantable, revocable = []string{}, []string{}
 	actor = strings.TrimSpace(actor)
 	if actor == "" || tenantID == "" {
-		return out, nil
+		return grantable, revocable, nil
 	}
 	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
 	if err != nil {
-		return nil, fmt.Errorf("authz: resolve granter perms: %w", err)
+		return nil, nil, fmt.Errorf("authz: resolve granter perms: %w", err)
 	}
+	platformAdmin := s.isPlatformTenantAdmin(ctx, actor)
 	for i := range roles {
 		role := &roles[i]
-		if !role.IsActive || !roleInBindingTenant(role, tenantID) || validateBindingScope(role, tenantID) != nil {
+		if !roleInBindingTenant(role, tenantID) || validateBindingScope(role, tenantID) != nil {
 			continue
 		}
-		if validateBindingCascade(role, perms) != nil || !tenantAdminGrantAllowed(role.Permissions, perms) {
+		if platformAdmin || s.tenantRoleCoveredBy(role, perms) {
+			revocable = append(revocable, role.UUID)
+		}
+		if !role.IsActive || validateBindingCascade(role, perms) != nil || !tenantAdminGrantAllowed(role.Permissions, perms) {
 			continue
 		}
-		out = append(out, role.UUID)
+		grantable = append(grantable, role.UUID)
 	}
-	return out, nil
+	return grantable, revocable, nil
 }
 
 // isPlatformTenantAdmin reports whether actor holds system.tenants.admin,

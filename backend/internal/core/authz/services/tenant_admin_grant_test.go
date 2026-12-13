@@ -272,3 +272,42 @@ func TestGrantableRoleIDs(t *testing.T) {
 		t.Errorf("no actor: %v, want []", got)
 	}
 }
+
+// Revoking ignores whether the role is active (a disabled role's bindings
+// can still be taken away), so the revocable list is not the grantable one:
+// an org_admin revokes a disabled work role, not an org_admin; the owner
+// revokes both.
+func TestRoleGrantAbility_RevocableIgnoresActiveState(t *testing.T) {
+	ctx := context.Background()
+	svc, repo, _ := newTenantAdminFixture(t)
+	repo.seedRole("r-off", "dormant-work", false, []string{"tenant.read", "crm.contact.write"}, grantTenant)
+	off := repo.roles["r-off"]
+	off.IsActive = false
+	repo.roles["r-off"] = off
+	roles, err := svc.ListRoles(ctx, grantTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(ids []string) map[string]bool {
+		out := map[string]bool{}
+		for _, id := range ids {
+			out[repo.roles[id].Name] = true
+		}
+		return out
+	}
+	grant, revoke, err := svc.RoleGrantAbility(ctx, "u-admin", grantTenant, roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, r := names(grant), names(revoke)
+	if g["dormant-work"] || !r["dormant-work"] {
+		t.Errorf("inactive work role: grantable=%v revocable=%v, want false/true", g["dormant-work"], r["dormant-work"])
+	}
+	if r[roleOrgAdmin] || r[roleOrgOwner] || !r[roleOrgMember] {
+		t.Errorf("org_admin revocable = %v", r)
+	}
+	_, revoke, _ = svc.RoleGrantAbility(ctx, "u-owner", grantTenant, roles)
+	if r := names(revoke); !r[roleOrgAdmin] || !r[roleOrgOwner] {
+		t.Errorf("org_owner revocable = %v", r)
+	}
+}

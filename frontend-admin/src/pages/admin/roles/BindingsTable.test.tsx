@@ -154,10 +154,10 @@ describe('BindingsTable date columns', () => {
 });
 
 // Revoking follows granting — a member takes away only the roles the
-// backend lists as grantable to them (an org_admin does not revoke an
+// backend lists as revocable to them (an org_admin does not revoke an
 // org_admin), and may always give up their own.
-describe('BindingsTable revoke follows the grantable roles', () => {
-  it('shows Revoke only on bindings whose role the caller may grant', async () => {
+describe('BindingsTable revoke follows the revocable roles', () => {
+  it('shows Revoke only on bindings whose role the caller may revoke', async () => {
     stubBindings([
       binding({
         id: 'b-adm',
@@ -174,7 +174,11 @@ describe('BindingsTable revoke follows the grantable roles', () => {
     ]);
     server.use(
       http.get(url(`/v1/tenants/${TENANT}/authz/roles`), () =>
-        HttpResponse.json({ roles: [], grantableRoleIds: ['r-member'] })
+        HttpResponse.json({
+          roles: [],
+          grantableRoleIds: [],
+          revocableRoleIds: ['r-member']
+        })
       )
     );
     renderWithProviders(<BindingsTable tenantId={TENANT} />);

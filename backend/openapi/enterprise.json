@@ -10571,6 +10571,15 @@
               "null"
             ]
           },
+          "revocableRoleIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "roles": {
             "items": {
               "$ref": "#/components/schemas/Role"
@@ -10582,8 +10591,7 @@
           }
         },
         "required": [
-          "roles",
-          "grantableRoleIds"
+          "roles"
         ],
         "type": "object"
       },

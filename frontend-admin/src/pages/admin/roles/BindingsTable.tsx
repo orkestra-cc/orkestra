@@ -34,17 +34,18 @@ const BindingsTable: React.FC<Props> = ({ tenantId }) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useListBindingsQuery(tenantId);
   const [deleteBinding, { isLoading: isDeleting }] = useDeleteBindingMutation();
-  // Revoking follows granting: a member takes away only the roles they could
-  // grant — an org_admin does not revoke an org_admin or org_owner — and may
-  // always give up their own. An older backend sends no grantable list:
-  // every binding keeps its button, as before.
+  // Revoking follows granting: a member takes away only the roles the backend lists
+  // as revocable to them (the roles they could grant, whatever their active state)
+  // — an org_admin does not revoke an org_admin or org_owner — and may always give
+  // up their own. An older backend sends no list: every binding keeps its button,
+  // as before.
   const { data: rolesData } = useListRolesQuery(tenantId);
-  const grantable = rolesData?.grantableRoleIds;
+  const revocable = rolesData?.revocableRoleIds;
   const me = useAppSelector(s => s.auth.user?.id);
   const canRevoke = useCallback(
     (b: Binding) =>
-      !grantable || b.userUUID === me || grantable.includes(b.roleId),
-    [grantable, me]
+      !revocable || b.userUUID === me || revocable.includes(b.roleId),
+    [revocable, me]
   );
   const [showCreate, setShowCreate] = useState(false);
 
