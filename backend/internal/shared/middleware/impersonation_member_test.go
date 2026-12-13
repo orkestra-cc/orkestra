@@ -225,28 +225,82 @@ func TestSetUserContext_PINSessionNeverImpersonates(t *testing.T) {
 	}
 }
 
-// TestSetUserContext_PinnedAudiencesIgnoreTheHeader: client-portal and
-// service-account tokens resolve their acting tenant whatever header they
-// send, member or not, and none of them reaches the impersonation bypass —
-// not even when the subject would hold system.tenants.admin.
-//
-// For client-portal tokens that is the design: the issuer pins them to one
-// tenant. Service-account tokens are NOT issuer-pinned — they are minted
-// like operator tokens, with every membership and ActingTenantID = the
-// fallback — so a service account sending another tenant's header is still
-// served its fallback tenant silently. A known residual, left
-// unchanged on purpose: refusing it (403) would change what live
-// integrations receive, which is a product decision.
-func TestSetUserContext_PinnedAudiencesIgnoreTheHeader(t *testing.T) {
-	for _, aud := range []string{authServices.AudienceClient, authServices.AudienceService} {
-		for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
-			t.Run(aud+"/header="+header, func(t *testing.T) {
-				claims := operatorClaims("u-pinned", "administrator", true)
-				claims.Audience = aud
-				got := runSetUserContext(t, claims, true, http.MethodPost, header)
-				want := tenantOutcome{tenant: homeTenant}
-				if got != want {
-					t.Fatalf("got %+v, want %+v", got, want)
+// TestSetUserContext_ClientAudienceIgnoresTheHeader: a client-portal token
+// resolves the tenant its issuer pinned whatever header it sends, member or
+// not, and never reaches the impersonation bypass — not even when the
+// subject would hold system.tenants.admin. That is the design (ADR-0001
+// Phase 3): the issuer pins it to one tenant.
+func TestSetUserContext_ClientAudienceIgnoresTheHeader(t *testing.T) {
+	for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
+		t.Run("header="+header, func(t *testing.T) {
+			claims := operatorClaims("u-client", "administrator", true)
+			claims.Audience = authServices.AudienceClient
+			got := runSetUserContext(t, claims, true, http.MethodPost, header)
+			want := tenantOutcome{tenant: homeTenant}
+			if got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// serviceClaims mirrors a service-account access token: minted like an
+// operator token (every membership, ActingTenantID = the fallback), with
+// the service audience and the guest system role (ADR-0014 D1).
+func serviceClaims(memberships ...authModels.TenantMembership) *authModels.JWTClaims {
+	c := &authModels.JWTClaims{
+		UserUUID:   "u-service",
+		Email:      "sa-test@service.invalid",
+		SystemRole: "guest",
+		Audience:   authServices.AudienceService,
+		Scope:      []string{"profile", "email", "api"},
+	}
+	if len(memberships) > 0 {
+		c.Memberships = memberships
+		c.TenantFallbackID = memberships[0].TenantUUID
+		c.ActingTenantID = memberships[0].TenantUUID
+		c.ActingTenantKind = memberships[0].TenantKind
+	}
+	return c
+}
+
+// TestSetUserContext_ServiceAccountTenantHeader pins the rule for a
+// service account that sends X-Tenant-ID is served THAT tenant when it is
+// a member of it, and refused with 403 tenant.not_member otherwise (a
+// tenant it does not belong to, one that does not exist) — never its
+// fallback tenant under another tenant's header, which is what it got
+// before. Without the header nothing changes: the fallback tenant, or
+// none. It never reaches the impersonation bypass, opt-in or not, even if
+// its subject held system.tenants.admin.
+func TestSetUserContext_ServiceAccountTenantHeader(t *testing.T) {
+	other := authModels.TenantMembership{TenantUUID: otherTenant, TenantKind: iface.TenantKindExternal, Roles: []string{"org_member"}}
+	cases := []struct {
+		name        string
+		memberships []authModels.TenantMembership
+		header      string
+		impersonate string
+		want        tenantOutcome
+	}{
+		{"member of A, no header", []authModels.TenantMembership{homeMembership()}, "", "", tenantOutcome{tenant: homeTenant}},
+		{"member of A, header A", []authModels.TenantMembership{homeMembership()}, homeTenant, "", tenantOutcome{tenant: homeTenant}},
+		{"member of A, header B", []authModels.TenantMembership{homeMembership()}, otherTenant, "", tenantOutcome{status: http.StatusForbidden}},
+		{"member of A, header of no tenant", []authModels.TenantMembership{homeMembership()}, ghostTenant, "", tenantOutcome{status: http.StatusForbidden}},
+		{"member of A and B, header B", []authModels.TenantMembership{homeMembership(), other}, otherTenant, "", tenantOutcome{tenant: otherTenant}},
+		{"member of A and B, no header", []authModels.TenantMembership{homeMembership(), other}, "", "", tenantOutcome{tenant: homeTenant}},
+		{"member of none, no header", nil, "", "", tenantOutcome{}},
+		{"member of none, header A", nil, homeTenant, "", tenantOutcome{status: http.StatusForbidden}},
+		{"member of A, header B with impersonation opt-in", []authModels.TenantMembership{homeMembership()}, otherTenant, otherTenant, tenantOutcome{status: http.StatusForbidden}},
+		{"member of none, header B with impersonation opt-in", nil, otherTenant, otherTenant, tenantOutcome{status: http.StatusForbidden}},
+	}
+	for _, c := range cases {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			t.Run(c.name+"/"+method, func(t *testing.T) {
+				// canAdminTenants=true: even a subject that would pass the
+				// system.tenants.admin check never impersonates with a
+				// service token.
+				got := runSetUserContext(t, serviceClaims(c.memberships...), true, method, c.header, c.impersonate)
+				if got != c.want {
+					t.Fatalf("got %+v, want %+v", got, c.want)
 				}
 			})
 		}

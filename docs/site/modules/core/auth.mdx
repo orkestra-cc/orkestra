@@ -360,6 +360,8 @@ Every rejection reason — unknown client ID, revoked credential, wrong secret, 
 
 The grant mints `aud: "service"`. The operator host mux accepts the audience set `operator, service`; the client mux is unchanged and accepts `client` only. **Service accounts therefore reach the Tier-1 operator surface and nothing else** — a Tier-2 machine credential is out of scope and would be a separate design.
 
+**Tenant.** The token embeds every tenant membership of the account and acts in its fallback tenant, like an operator token. A request may pick one of those tenants with `X-Tenant-ID`; a header naming a tenant the account is not a member of, or one that does not exist, is refused with 403 `tenant.not_member` — never answered from the fallback tenant — and a service account never impersonates, whatever `X-Impersonate-Tenant-ID` says. Before 2026-12-13 the header was ignored for service tokens and every request ran in the fallback tenant, whatever it named.
+
 ### Admin surface
 
 | Method | Path | Purpose |

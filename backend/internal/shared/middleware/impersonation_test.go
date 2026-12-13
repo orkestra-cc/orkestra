@@ -11,6 +11,7 @@ import (
 	"time"
 
 	authModels "github.com/orkestra/backend/internal/core/auth/models"
+	authServices "github.com/orkestra/backend/internal/core/auth/services"
 	sharedErrors "github.com/orkestra/backend/internal/shared/errors"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 	"github.com/orkestra/backend/pkg/sdk/iface"
@@ -105,11 +106,14 @@ func newTestMiddleware(authz iface.AuthzProvider, tenant iface.TenantProvider, s
 	return m
 }
 
+// baseClaims is an operator-audience token: the validator rejects a token
+// without an audience, and only operators impersonate.
 func baseClaims(userUUID string, memberships []authModels.TenantMembership) *authModels.JWTClaims {
 	return &authModels.JWTClaims{
 		UserUUID:    userUUID,
 		Email:       "admin@example.com",
 		SystemRole:  "administrator",
+		Audience:    authServices.AudienceOperator,
 		Memberships: memberships,
 	}
 }
