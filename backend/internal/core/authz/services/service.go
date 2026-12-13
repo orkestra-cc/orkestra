@@ -1206,6 +1206,17 @@ var platformUserAdminKeys = map[string]struct{}{
 	"user.update":            {},
 }
 
+// managerOmitsTenantAdministration reports whether key administers a
+// tenant — its roles and bindings (authz.*) or its settings, plan and
+// members (tenant.*). They stay off the manager row: inside a tenant they
+// come from the tenant role (org_owner, org_admin), and every route that
+// checks them does so inside a tenant (RequirePermission), so at global
+// scope, the only scope where the row counts for them (rule 2b), they
+// gated nothing.
+func managerOmitsTenantAdministration(key string) bool {
+	return strings.HasPrefix(key, "authz.") || strings.HasPrefix(key, "tenant.")
+}
+
 // tenantMemberDirectoryKey gates GET /v1/tenants/{id}/members: every
 // member of the tenant with their e-mail. Only who manages the tenant
 // reads it: org_owner and org_admin keep it, org_member and org_viewer
@@ -1228,7 +1239,9 @@ const tenantMemberDirectoryKey = "tenant.member.read"
 //	  super_admin   — wildcard, full power, can assign every other role
 //	  administrator — all permissions, cannot elevate peers to admin
 //	  developer     — all permissions in dev/staging; .read/.view/.self in prod
-//	  manager       — read/create/update, no delete, no admin, no user management
+//	  manager       — read/create/update, no delete, no admin, no user management,
+//	                  no platform-reserved key but the PlatformRoleGrant ones,
+//	                  no tenant administration (authz.*, tenant.*)
 //	  operator      — read + self-service, except the user directory
 //	  guest         — read-only, except the user directory
 //
@@ -1267,9 +1280,29 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	})
 
 	// Manager: read + create + update (no admin, no delete), without
-	// platform user management (platformUserAdminKeys).
+	// platform user management (platformUserAdminKeys), and only what
+	// reaches it: no System key unless its module marks it
+	// PlatformRoleGrant — rule 2b skips System keys and rule 2c conveys
+	// only the marked ones, so any other System key on the row was
+	// dormant, yet the console's role page, the docs and Cedar read it as
+	// held — and no tenant administration key
+	// (managerOmitsTenantAdministration). The rule reads the flags, not a
+	// list, so a System key a module adds later stays off the row too.
+	s.mu.RLock()
+	managerSystemKeys := make(map[string]bool, len(s.systemPermissionSet))
+	for k := range s.systemPermissionSet {
+		_, granted := s.platformRoleGrants[k]
+		managerSystemKeys[k] = granted
+	}
+	s.mu.RUnlock()
 	manager := filter(allKeys, func(p string) bool {
 		if _, userAdmin := platformUserAdminKeys[p]; userAdmin {
+			return false
+		}
+		if granted, isSystem := managerSystemKeys[p]; isSystem && !granted {
+			return false
+		}
+		if managerOmitsTenantAdministration(p) {
 			return false
 		}
 		if strings.HasSuffix(p, ".delete") || strings.HasSuffix(p, ".admin") {
