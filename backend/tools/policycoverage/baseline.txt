@@ -54,8 +54,6 @@ permission.declared.unused:documents.template.manage
 permission.declared.unused:graph.admin
 permission.declared.unused:graph.query.write
 permission.declared.unused:notification.preferences.self
-permission.declared.unused:notification.template.manage
-permission.declared.unused:notification.test
 permission.declared.unused:payments.method.manage
 permission.declared.unused:rag.admin
 permission.declared.unused:rag.document.delete
