@@ -152,3 +152,39 @@ describe('BindingsTable date columns', () => {
     }
   });
 });
+
+// Revoking follows granting — a member takes away only the roles the
+// backend lists as grantable to them (an org_admin does not revoke an
+// org_admin), and may always give up their own.
+describe('BindingsTable revoke follows the grantable roles', () => {
+  it('shows Revoke only on bindings whose role the caller may grant', async () => {
+    stubBindings([
+      binding({
+        id: 'b-adm',
+        userUUID: 'other-admin',
+        roleId: 'r-admin',
+        roleName: 'org_admin'
+      }),
+      binding({
+        id: 'b-mem',
+        userUUID: 'some-member',
+        roleId: 'r-member',
+        roleName: 'org_member'
+      })
+    ]);
+    server.use(
+      http.get(url(`/v1/tenants/${TENANT}/authz/roles`), () =>
+        HttpResponse.json({ roles: [], grantableRoleIds: ['r-member'] })
+      )
+    );
+    renderWithProviders(<BindingsTable tenantId={TENANT} />);
+
+    const memberRow = (await screen.findByText(/some-member|some-m/)).closest(
+      'tr'
+    )!;
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: /revoke/i }).length).toBe(1)
+    );
+    expect(memberRow.querySelector('button')).not.toBeNull();
+  });
+});

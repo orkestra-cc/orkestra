@@ -14,9 +14,11 @@ import useAdvanceTable from 'hooks/ui/useAdvanceTable';
 import AdvanceTableProvider from 'providers/AdvanceTableProvider';
 import {
   useListBindingsQuery,
+  useListRolesQuery,
   useDeleteBindingMutation,
   type Binding
 } from 'store/api/tenantApi';
+import { useAppSelector } from 'store/hooks';
 import CreateBindingModal from './CreateBindingModal';
 
 interface Props {
@@ -32,6 +34,18 @@ const BindingsTable: React.FC<Props> = ({ tenantId }) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useListBindingsQuery(tenantId);
   const [deleteBinding, { isLoading: isDeleting }] = useDeleteBindingMutation();
+  // Revoking follows granting: a member takes away only the roles they could
+  // grant — an org_admin does not revoke an org_admin or org_owner — and may
+  // always give up their own. An older backend sends no grantable list:
+  // every binding keeps its button, as before.
+  const { data: rolesData } = useListRolesQuery(tenantId);
+  const grantable = rolesData?.grantableRoleIds;
+  const me = useAppSelector(s => s.auth.user?.id);
+  const canRevoke = useCallback(
+    (b: Binding) =>
+      !grantable || b.userUUID === me || grantable.includes(b.roleId),
+    [grantable, me]
+  );
   const [showCreate, setShowCreate] = useState(false);
 
   const dash = t('adminRoles.bindingsTable.dash');
@@ -141,23 +155,24 @@ const BindingsTable: React.FC<Props> = ({ tenantId }) => {
           headerProps: { style: { width: '1%' } },
           cellProps: { className: 'text-end' }
         },
-        cell: ({ row: { original } }) => (
-          <Button
-            variant="outline-danger"
-            size="sm"
-            onClick={() => onRevoke(original)}
-            disabled={isDeleting}
-            aria-label={t('adminRoles.bindingsTable.revokeAria', {
-              role: original.roleName,
-              user: shortUUID(original.userUUID, dash)
-            })}
-          >
-            <FontAwesomeIcon icon="times" />
-          </Button>
-        )
+        cell: ({ row: { original } }) =>
+          canRevoke(original) ? (
+            <Button
+              variant="outline-danger"
+              size="sm"
+              onClick={() => onRevoke(original)}
+              disabled={isDeleting}
+              aria-label={t('adminRoles.bindingsTable.revokeAria', {
+                role: original.roleName,
+                user: shortUUID(original.userUUID, dash)
+              })}
+            >
+              <FontAwesomeIcon icon="times" />
+            </Button>
+          ) : null
       }
     ],
-    [t, dash, isDeleting, onRevoke]
+    [t, dash, isDeleting, onRevoke, canRevoke]
   );
 
   const table = useAdvanceTable({

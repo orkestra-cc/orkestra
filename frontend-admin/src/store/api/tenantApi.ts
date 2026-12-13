@@ -346,7 +346,13 @@ export const tenantApi = baseApi.injectEndpoints({
       providesTags: ['Permission']
     }),
 
-    listRoles: builder.query<{ roles: Role[] }, string>({
+    // grantableRoleIds: the roles the caller may grant here through a
+    // binding (an org_admin is not offered org_admin or org_owner). Absent
+    // on an older backend.
+    listRoles: builder.query<
+      { roles: Role[]; grantableRoleIds?: string[] | null },
+      string
+    >({
       query: tenantId => ({
         url: `/v1/tenants/${tenantId}/authz/roles`,
         method: 'GET'

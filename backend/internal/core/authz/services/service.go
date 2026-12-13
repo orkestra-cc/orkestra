@@ -2110,6 +2110,35 @@ func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
 	return validateBindingCascade(conferred, perms) == nil && tenantAdminGrantAllowed(conferred.Permissions, perms)
 }
 
+// GrantableRoleIDs returns the UUIDs of the roles actor may grant in
+// tenantID through a binding, with the checks validateBindingGrant runs:
+// an active role of this tenant or of the catalog, not a platform role,
+// covered by the actor's permissions there (the cascade rule) and, for a role
+// that runs members and roles, with tenantAdminGrantKey. Never nil, so the
+// list answers [] rather than null.
+func (s *Service) GrantableRoleIDs(ctx context.Context, actor, tenantID string, roles []models.Role) ([]string, error) {
+	out := []string{}
+	actor = strings.TrimSpace(actor)
+	if actor == "" || tenantID == "" {
+		return out, nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("authz: resolve granter perms: %w", err)
+	}
+	for i := range roles {
+		role := &roles[i]
+		if !role.IsActive || !roleInBindingTenant(role, tenantID) || validateBindingScope(role, tenantID) != nil {
+			continue
+		}
+		if validateBindingCascade(role, perms) != nil || !tenantAdminGrantAllowed(role.Permissions, perms) {
+			continue
+		}
+		out = append(out, role.UUID)
+	}
+	return out, nil
+}
+
 // isPlatformTenantAdmin reports whether actor holds system.tenants.admin,
 // the gate of the /v1/admin/tenants surface: the one exemption the backward
 // cascade checks share. A lookup error is a plain "no".

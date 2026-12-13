@@ -84,6 +84,12 @@ type PermissionCatalogResponse struct {
 
 type RoleListResponse struct {
 	Roles []Role `json:"roles"`
+	// GrantableRoleIDs lists the roles of Roles the caller may grant in this
+	// tenant through a binding — the same checks POST .../authz/bindings
+	// runs (active, a tenant role, the cascade rule, and authz.binding.admin
+	// for a role that runs members and roles). The console offers only
+	// these, so an org_admin is not offered org_admin or org_owner.
+	GrantableRoleIDs []string `json:"grantableRoleIds"`
 }
 
 type BindingListResponse struct {

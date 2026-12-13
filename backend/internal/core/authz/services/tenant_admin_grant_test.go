@@ -230,3 +230,45 @@ func TestTenantAdminGrantAllowed(t *testing.T) {
 		}
 	}
 }
+
+// The console offers only the roles a binding would accept: an org_admin is
+// offered org_member and org_viewer, not org_admin or org_owner.
+func TestGrantableRoleIDs(t *testing.T) {
+	ctx := context.Background()
+	svc, repo, _ := newTenantAdminFixture(t)
+	roles, err := svc.ListRoles(ctx, grantTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(actor string) map[string]bool {
+		ids, err := svc.GrantableRoleIDs(ctx, actor, grantTenant, roles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, id := range ids {
+			out[repo.roles[id].Name] = true
+		}
+		return out
+	}
+	admin := names("u-admin")
+	for name, want := range map[string]bool{roleOrgMember: true, roleOrgViewer: true, roleOrgAdmin: false, roleOrgOwner: false, "operator": false} {
+		if admin[name] != want {
+			t.Errorf("org_admin offered %s = %v, want %v (%v)", name, admin[name], want, admin)
+		}
+	}
+	owner := names("u-owner")
+	for _, name := range []string{roleOrgMember, roleOrgViewer, roleOrgAdmin, roleOrgOwner} {
+		if !owner[name] {
+			t.Errorf("org_owner not offered %s (%v)", name, owner)
+		}
+	}
+	if len(names("u-member")) == 0 {
+		// org_member covers its own row; the route gate
+		// (authz.binding.create) is what keeps it from granting.
+		t.Log("org_member is offered nothing")
+	}
+	if got, _ := svc.GrantableRoleIDs(ctx, "", grantTenant, roles); got == nil || len(got) != 0 {
+		t.Errorf("no actor: %v, want []", got)
+	}
+}

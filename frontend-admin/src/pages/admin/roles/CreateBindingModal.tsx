@@ -41,7 +41,13 @@ const CreateBindingModal: React.FC<Props> = ({ tenantId, show, onHide }) => {
     }
   }, [show]);
 
-  const roles = rolesData?.roles ?? [];
+  // Only the roles the backend says the caller may grant: offering the rest
+  // would end in a 403 (an org_admin cannot name an org_admin or org_owner).
+  // An older backend sends no list: every role is offered, as before.
+  const grantable = rolesData?.grantableRoleIds;
+  const roles = (rolesData?.roles ?? []).filter(
+    r => !grantable || grantable.includes(r.id)
+  );
   const canSave = userUUID.trim().length > 0 && roleId.length > 0 && !isSaving;
 
   const onSave = async () => {

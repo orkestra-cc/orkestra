@@ -243,7 +243,11 @@ func (h *Handler) listRoles(ctx context.Context, in *listRolesInput) (*rolesOutp
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list roles failed", err)
 	}
-	return &rolesOutput{Body: models.RoleListResponse{Roles: roles}}, nil
+	grantable, err := h.svc.GrantableRoleIDs(ctx, roleActor(ctx), in.TenantID, roles)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("list roles failed", err)
+	}
+	return &rolesOutput{Body: models.RoleListResponse{Roles: roles, GrantableRoleIDs: grantable}}, nil
 }
 
 func (h *Handler) createRole(ctx context.Context, in *createRoleInput) (*roleOutput, error) {
