@@ -114,6 +114,8 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 // about: the binding of a revocation, otherwise the role.
 func deniedAuditCode(err error, action string) (string, bool) {
 	switch {
+	case errors.Is(err, ErrTenantAdminGrantReserved):
+		return errcode.AuthzTenantAdminGrantReserved, true
 	case errors.Is(err, ErrInsufficientPermissionsToGrant):
 		return auditCodePermissionsNotHeld, true
 	case errors.Is(err, ErrRoleNotChangeable):

@@ -324,6 +324,8 @@ func mapRoleWriteError(ctx context.Context, operation string, err error) error {
 	case errors.Is(err, services.ErrSystemPermissionInCustomRole):
 		return errcode.UnprocessableEntity(errcode.AuthzSystemPermissionForbidden,
 			offendingPermission(err)+" is platform-reserved and cannot be granted through a tenant role.")
+	case errors.Is(err, services.ErrTenantAdminGrantReserved):
+		return tenantAdminGrantReservedError()
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot give a role permissions you do not hold yourself")
 	case errors.Is(err, services.ErrRoleNotChangeable):
@@ -335,12 +337,19 @@ func mapRoleWriteError(ctx context.Context, operation string, err error) error {
 	}
 }
 
+// tenantAdminGrantReservedError renders the owner-only rule of the classes:
+// a role that runs members and roles is the tenant owner's to hand out.
+func tenantAdminGrantReservedError() error {
+	return errcode.Forbidden(errcode.AuthzTenantAdminGrantReserved,
+		"Only the tenant owner can hand out a role that manages members and roles, such as org_admin or org_owner.")
+}
+
 // roleNotChangeableError renders the cascade rule read backwards on a
 // custom role: shared by the update and delete mappers, so the two routes
 // answer the same code and sentence.
 func roleNotChangeableError() error {
 	return errcode.Forbidden(errcode.AuthzRoleNotChangeable,
-		"This role carries permissions you do not hold in this tenant: you cannot change what it grants, disable, enable or delete it.")
+		"This role carries permissions you do not hold in this tenant, or manages members and roles (only the tenant owner changes those): you cannot change what it grants, disable, enable or delete it.")
 }
 
 // cacheUnavailableError renders the D27 gate's refusal. A GRANT retires
@@ -457,6 +466,8 @@ func mapCreateBindingError(ctx context.Context, err error) error {
 	case errors.Is(err, services.ErrTenantRoleNotGrantableGlobally):
 		return errcode.BadRequest(errcode.AuthzTenantRoleNotGrantableGlobally,
 			"tenant roles must be granted within a tenant")
+	case errors.Is(err, services.ErrTenantAdminGrantReserved):
+		return tenantAdminGrantReservedError()
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot grant a role with permissions you do not hold")
 	case errors.Is(err, services.ErrGranterRequired):
@@ -494,7 +505,7 @@ func mapBindingDeleteError(ctx context.Context, err error) error {
 			"The org_owner role of the tenant's primary owner can only be revoked by a platform administrator.")
 	case errors.Is(err, services.ErrBindingNotRevocable):
 		return errcode.Forbidden(errcode.AuthzBindingNotRevocable,
-			"You cannot revoke a role that carries permissions you do not hold in this tenant.")
+			"You cannot revoke a role that carries permissions you do not hold in this tenant, or that manages members and roles: only the tenant owner revokes those.")
 	case errors.Is(err, services.ErrGranterRequired):
 		return huma.Error400BadRequest("the acting user is required")
 	default:

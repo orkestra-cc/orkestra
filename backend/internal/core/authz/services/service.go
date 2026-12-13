@@ -77,6 +77,15 @@ var ErrTenantRoleNotGrantableGlobally = errors.New("authz: tenant-scope roles mu
 // auto-grants) skips this check.
 var ErrInsufficientPermissionsToGrant = errors.New("authz: caller cannot grant a role with permissions they do not themselves hold")
 
+// ErrTenantAdminGrantReserved is returned when, inside a tenant, a caller
+// without tenantAdminGrantKey grants, or creates a custom role carrying, a
+// key that runs the tenant's members and roles (tenantAccessGoverningKeys):
+// only org_owner names an org_admin. It wraps
+// ErrInsufficientPermissionsToGrant, so every caller that maps the cascade
+// refusal keeps answering 403. Handlers answer
+// errcode.AuthzTenantAdminGrantReserved.
+var ErrTenantAdminGrantReserved = fmt.Errorf("%w: only the tenant owner (authz.binding.admin) hands out a role that runs members and roles", ErrInsufficientPermissionsToGrant)
+
 // ErrGranterRequired is returned when CreateBinding is called without a
 // granter UUID and without the literal "system" sentinel. Without a known
 // granter the cascade rule cannot be evaluated; refuse rather than
@@ -1310,6 +1319,56 @@ func (s *Service) TenantAccessOf(key string) iface.TenantAccess {
 	return s.tenantAccess[key]
 }
 
+// tenantAdminGrantKey is the owner-only key (TenantAccessOwner) that lets a
+// tenant member hand out, change or take away a role that runs the tenant's
+// members and roles — org_admin, org_owner, or a custom role carrying any
+// of tenantAccessGoverningKeys ("org_owner can also set other members as
+// org_admin, which org_admin cannot"). The cascade rule alone no longer
+// tells the two apart once org_admin deletes: the roles differ only by the
+// owner-only keys. The rule reads the role's keys, not its name, so a
+// custom role with org_admin's powers is reserved the same way.
+const tenantAdminGrantKey = "authz.binding.admin"
+
+// tenantAccessGoverningKeys are the keys that decide who is in a tenant and
+// what they may do there: creating, changing and deleting roles, granting
+// and revoking them, inviting and removing members. A role carrying any of
+// them is handed out, changed or taken away only by a holder of
+// tenantAdminGrantKey (tenantAdminGrantAllowed).
+var tenantAccessGoverningKeys = map[string]struct{}{
+	"authz.role.create":    {},
+	"authz.role.update":    {},
+	"authz.role.delete":    {},
+	"authz.binding.create": {},
+	"authz.binding.delete": {},
+	tenantAdminGrantKey:    {},
+	"tenant.member.invite": {},
+	"tenant.member.remove": {},
+}
+
+// tenantAdminGrantAllowed reports whether an actor holding perms inside a
+// tenant may hand out, change or take away a role carrying keys: always
+// when none of keys runs members and roles, otherwise only with
+// tenantAdminGrantKey (or the wildcard). Pure; the cascade rule is checked
+// on its own.
+func tenantAdminGrantAllowed(keys, perms []string) bool {
+	governing := false
+	for _, k := range keys {
+		if _, ok := tenantAccessGoverningKeys[k]; ok {
+			governing = true
+			break
+		}
+	}
+	if !governing {
+		return true
+	}
+	for _, p := range perms {
+		if p == "*" || p == tenantAdminGrantKey {
+			return true
+		}
+	}
+	return false
+}
+
 // SeedSystemRoles creates the six default system roles on first boot. They
 // have tenantId="" and IsSystem=true. Permission lists are derived from the
 // permissions catalog that modules have registered by the time this runs.
@@ -1890,7 +1949,7 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 		}
 		return false, err
 	}
-	return true, nil
+	return tenantAdminGrantAllowed(role.Permissions, perms), nil
 }
 
 // CanRemoveTenantMember reports whether actor may take target out of
@@ -1983,7 +2042,7 @@ func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
 		return true
 	})}
 	s.mu.RUnlock()
-	return validateBindingCascade(conferred, perms) == nil
+	return validateBindingCascade(conferred, perms) == nil && tenantAdminGrantAllowed(conferred.Permissions, perms)
 }
 
 // isPlatformTenantAdmin reports whether actor holds system.tenants.admin,
@@ -2171,6 +2230,9 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 		}
 		if err := validateBindingCascade(role, granterPerms); err != nil {
 			return role, err
+		}
+		if tenantID != "" && !tenantAdminGrantAllowed(role.Permissions, granterPerms) {
+			return role, ErrTenantAdminGrantReserved
 		}
 	}
 	return role, nil

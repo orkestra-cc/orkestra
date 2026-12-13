@@ -125,6 +125,10 @@ func (m *Module) Permissions() []iface.PermissionSpec {
 		{Key: "authz.binding.read", Module: "authz", Description: "List role bindings", TenantAccess: iface.TenantAccessRead},
 		{Key: "authz.binding.create", Module: "authz", Description: "Grant roles to users", TenantAccess: iface.TenantAccessManage},
 		{Key: "authz.binding.delete", Module: "authz", Description: "Revoke role bindings", TenantAccess: iface.TenantAccessDelete},
+		// Checked by the authz service, not by a route: who holds it hands
+		// out, changes and takes away the roles that run members and roles
+		// (org_admin, org_owner). Owner-only.
+		{Key: "authz.binding.admin", Module: "authz", Description: "Name or remove an org_admin or org_owner: grant, change and revoke the roles that manage members and roles", TenantAccess: iface.TenantAccessOwner},
 
 		// Platform-level system permissions granted by the user's system role.
 		{Key: "system.modules.admin", Module: "system", Description: "Manage module catalog and runtime state", System: true},

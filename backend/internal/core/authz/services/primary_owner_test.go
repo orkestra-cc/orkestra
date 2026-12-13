@@ -28,8 +28,9 @@ func newPrimaryOwnerFixture(t *testing.T, actorRole string) (*Service, *fakeRepo
 	_ = svc.RegisterPermissions(context.Background(), []iface.PermissionSpec{
 		{Key: "system.tenants.admin", Module: "tenant", System: true},
 		{Key: "authz.binding.delete", Module: "authz"},
+		{Key: "authz.binding.admin", Module: "authz"},
 	})
-	repo.seedRole("role-owner", "org_owner", true, []string{"authz.binding.delete"}, "")
+	repo.seedRole("role-owner", "org_owner", true, []string{"authz.binding.delete", "authz.binding.admin"}, "")
 	repo.seedRole("role-admin", "org_admin", true, []string{"authz.binding.delete"}, "")
 	repo.seedBinding("b-owner", poOwner, poTenant, "role-owner")
 	repo.seedBinding("b-owner-admin", poOwner, poTenant, "role-admin")

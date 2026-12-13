@@ -90,7 +90,7 @@ func tenantInternalError(ctx context.Context, operation string, err error) error
 // inviter does not hold (services.ErrRoleNotGrantable).
 func roleNotGrantableError() error {
 	return errcode.Forbidden(errcode.TenantRoleNotGrantable,
-		"The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant.")
+		"The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant, or it manages members and roles, which only the tenant owner hands out.")
 }
 
 // tenantRoleInvalidError is the shared answer when a membership write names
@@ -579,7 +579,7 @@ func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput)
 	if !allowed {
 		h.svc.AuditMemberRemovalDenied(ctx, in.TenantID, in.UserUUID, errcode.TenantMemberNotRemovable)
 		return nil, errcode.Forbidden(errcode.TenantMemberNotRemovable,
-			"You cannot remove a member whose tenant role carries permissions you do not hold.")
+			"You cannot remove a member whose tenant role carries permissions you do not hold, or manages members and roles: only the tenant owner removes an org_admin.")
 	}
 	return h.removeMember(ctx, in)
 }

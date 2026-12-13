@@ -59,8 +59,9 @@ func TestCanGrantTenantRole(t *testing.T) {
 			{Key: "tenant.read", Module: "tenant"},
 			{Key: "tenant.delete", Module: "tenant"},
 			{Key: "tenant.member.invite", Module: "tenant"},
+			{Key: "authz.binding.admin", Module: "authz"},
 		})
-		repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.invite"}, "")
+		repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.invite", "authz.binding.admin"}, "")
 		repo.seedRole("r-admin", "org_admin", true, []string{"tenant.read", "tenant.member.invite"}, "")
 		repo.seedRole("r-viewer", "org_viewer", true, []string{"tenant.read"}, "")
 		repo.seedBinding("b-admin", "u-admin", "t-1", "r-admin")
@@ -74,8 +75,10 @@ func TestCanGrantTenantRole(t *testing.T) {
 		want        bool
 	}{
 		{"u-admin", "org_viewer", true},
-		{"u-admin", "org_admin", true},
-		{"u-admin", "org_owner", false}, // lacks tenant.delete
+		// org_admin runs members and roles, so only a holder of
+		// authz.binding.admin (org_owner) names one.
+		{"u-admin", "org_admin", false},
+		{"u-admin", "org_owner", false}, // lacks tenant.delete and authz.binding.admin
 		{"u-owner", "org_owner", true},
 		{"u-nobody", "org_viewer", false},
 		{"", "org_viewer", false},
@@ -108,8 +111,9 @@ func TestCanRemoveTenantMember(t *testing.T) {
 			{Key: "tenant.read", Module: "tenant"},
 			{Key: "tenant.delete", Module: "tenant"},
 			{Key: "tenant.member.remove", Module: "tenant"},
+			{Key: "authz.binding.admin", Module: "authz"},
 		})
-		repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.remove"}, "")
+		repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.remove", "authz.binding.admin"}, "")
 		repo.seedRole("r-admin", "org_admin", true, []string{"tenant.read", "tenant.member.remove"}, "")
 		repo.seedRole("r-viewer", "org_viewer", true, []string{"tenant.read"}, "")
 		repo.seedBinding("b-owner", "u-owner", "t-1", "r-owner")
@@ -134,7 +138,7 @@ func TestCanRemoveTenantMember(t *testing.T) {
 	}{
 		{"u-admin", "u-owner2", false}, // org_admin lacks tenant.delete
 		{"u-admin", "u-both", false},
-		{"u-admin", "u-admin2", true}, // a peer
+		{"u-admin", "u-admin2", false}, // a peer: only org_owner removes an org_admin
 		{"u-admin", "u-viewer", true},
 		{"u-admin", "u-mixed", true},
 		{"u-admin", "u-admin", true}, // themselves
