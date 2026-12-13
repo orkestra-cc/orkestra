@@ -50,20 +50,24 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `administrator` | Every registered permission |
 | `developer` | Everything in dev and staging; read and self scopes in production |
 | `manager` | Everything except delete and admin suffixes, platform user management (`user.read`, `user.create`, `user.update`), tenant administration (`authz.*`, `tenant.*`, which come from the tenant role) and platform-reserved keys, except those a module marks for platform roles (`PlatformRoleGrant`) |
-| `operator` | Read plus self-service at platform level, except the platform user directory (`user.read`). Inside a tenant the tenant role decides: with `org_owner` or `org_admin` an operator writes, with `org_viewer` it only reads |
+| `operator` | Read plus self-service at platform level, except the platform user directory (`user.read`). Inside a tenant the tenant role decides: with `org_owner`, `org_admin` or `org_member` an operator writes, with `org_viewer` it only reads |
 | `guest` | Read-only, except the platform user directory (`user.read`). Inside a tenant a guest also only reads, whatever tenant role it holds (see below) |
 
 **The platform role does not limit what a person does inside a tenant**, except for `guest`. Inside a tenant the tenant role decides: `operator` and `manager` read-only applies at platform level, and an operator bound `org_owner` creates, edits and sends as any owner. To have a person only read in a tenant, give them `org_viewer` there, or the `guest` system role.
 
 **Tenant-level** — granted through tenant-scoped bindings:
 
-| Role | Permission set |
+| Role | What it does |
 |---|---|
-| `org_owner` | Every non-system permission — full tenant control, but no module, cross-tenant, or platform-user management |
-| `org_admin` | The owner set minus delete suffixes |
-| `org_member` | Non-system, filtered to read/view/self/own, except the member list (`tenant.member.read`) |
+| `org_owner` | Everything inside the tenant, and alone names or removes an `org_admin` or `org_owner` and archives the tenant — but no module, cross-tenant, or platform-user management |
+| `org_admin` | What `org_member` does, plus deleting, sending campaigns, bulk import and export of personal data, settings, members (`org_member`, `org_viewer`) and roles, and the member list |
+| `org_member` | Reads the tenant and works on its data. No deletes, no sending, no import or export, no settings, members or roles, no member list |
 | `org_billing` | Non-system, filtered to the finance surfaces |
-| `org_viewer` | Non-system, read-only, except the member list (`tenant.member.read`) |
+| `org_viewer` | Reads the tenant, except the member list (`tenant.member.read`) and the bulk exports |
+
+Each module declares, for every permission it contributes, which of the four ordered roles carry it: its **tenant access class** (`read`, `self`, `work`, `delete`, `manage`, `owner` — `TenantAccess` on the permission spec). The seeded rows are built from the classes at every boot, and Cedar reads the class as `context.tenant_access`. A permission split out of an older one (for example a `.delete` key split out of a write key) names that key in `GrantedWith`: the first time it is registered, every custom role that held the older key receives it too, with an audit row, so nobody silently loses an action they had.
+
+**Only the tenant owner names an `org_admin`.** Inside a tenant, handing out, changing or taking away a role that runs members and roles — `org_admin`, `org_owner`, or a custom role carrying any key to create, change or delete roles, grant or revoke them, invite or remove members — needs the owner-only `authz.binding.admin`. Granting answers `403 authz.tenant_admin_grant_reserved`; an invite `403 tenant.role_not_grantable`; a revocation `403 authz.binding_not_revocable`; removing the member `403 tenant.member_not_removable`; creating or changing such a custom role `403 authz.tenant_admin_grant_reserved` or `authz.role_not_changeable`. An `org_admin` therefore manages `org_member` and `org_viewer` and custom work roles, cannot promote itself, and cannot remove another `org_admin` or an `org_owner`. `GET .../authz/roles` returns `grantableRoleIds`, the roles the caller may grant there, and the console offers only those.
 
 **The member roster is for who manages the tenant.** The role bindings
 (`GET /v1/tenants/{tenantId}/authz/bindings`) name every member of the
@@ -131,7 +135,7 @@ Separately, `iface.AuthzRoleLister.ActiveRoleIDs(user, tenant)` lists the active
 
 Every mutation is behind a step-up because each one grants or revokes effective permissions. Each also carries its own permission key (`authz.role.create`, `authz.role.update`, `authz.role.delete`, `authz.binding.create`, `authz.binding.delete`) rather than the read key.
 
-`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role. It answers `403 authz.binding_not_revocable` when the binding belongs to another member and its role carries a permission the caller does not hold in the tenant: whoever could not grant a role cannot revoke it. Giving up one's own role and a caller holding `system.tenants.admin` are exempt.
+`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role. It answers `403 authz.binding_not_revocable` when the binding belongs to another member and its role carries a permission the caller does not hold in the tenant: whoever could not grant a role cannot revoke it, and a role that runs members and roles is revoked only with `authz.binding.admin`. Giving up one's own role and a caller holding `system.tenants.admin` are exempt.
 
 `PATCH .../roles/{roleId}` can also answer `403 authz.platform_admin_required` — see the system-role invariant below.
 
@@ -141,7 +145,7 @@ Two of them can answer `503 authz.cache_unavailable`: editing a role in a way th
 
 ## Permissions it contributes
 
-`authz.role.read` · `authz.role.create` · `authz.role.update` · `authz.role.delete` · `authz.binding.read` · `authz.binding.create` · `authz.binding.delete`, plus two system keys — `system.modules.admin` and `system.users.admin`. Those last two gate *other* modules but are declared here, because authz owns the concept of a system permission and the seeding of the roles that inherit them.
+`authz.role.read` · `authz.role.create` · `authz.role.update` · `authz.role.delete` · `authz.binding.read` · `authz.binding.create` · `authz.binding.delete` · `authz.binding.admin` (owner-only, checked by the service: names and removes an `org_admin` or `org_owner`), plus two system keys — `system.modules.admin` and `system.users.admin`. Those last two gate *other* modules but are declared here, because authz owns the concept of a system permission and the seeding of the roles that inherit them.
 
 ## Invariants worth knowing
 
