@@ -50,7 +50,9 @@ type PurgeTarget struct {
 	// Field, as checked by hand against the model and its write path. The
 	// server's guard test otherwise requires Field to be a key of one of the
 	// collection's declared indexes: a misspelt field would make the purge
-	// delete nothing, or skip a held owner, silently.
+	// delete nothing, silently. It applies to Delete targets only: the guard
+	// refuses it on a LegalHoldOwners entry, whose field is checked against
+	// the module's bson fields instead.
 	Unindexed string
 }
 
@@ -73,8 +75,8 @@ type TenantPurgeSpec struct {
 	// collection is not deleted) is checked against the legal-hold checker
 	// (ServiceLegalHoldChecker): one held user, a missing checker or a
 	// checker error keeps every row of the module and fails the hook. A
-	// tenant whose rows name nobody needs no checker. Unindexed is ignored
-	// here.
+	// tenant whose rows name nobody needs no checker. Unindexed must stay
+	// empty here.
 	LegalHoldOwners []PurgeTarget
 	// HoldFree maps every Delete collection with no LegalHoldOwners entry
 	// to the reason its rows name no platform user a legal hold can be
@@ -94,6 +96,10 @@ type PurgeEnv struct {
 	DB       *mongo.Database
 	Services *ServiceRegistry
 }
+
+// ErrLegalHoldActive is wrapped by the error CheckLegalHolds returns when a
+// user is under legal hold, as opposed to holds that cannot be read.
+var ErrLegalHoldActive = errors.New("legal hold active")
 
 // ErrPurgeTenantRequired refuses a purge without a tenant id: an empty id
 // would match every platform row whose tenant field is empty.
@@ -256,7 +262,7 @@ func CheckLegalHolds(ctx context.Context, services *ServiceRegistry, userUUIDs [
 		}
 	}
 	if held > 0 {
-		return fmt.Errorf("tenant purge: %d of %d users under legal hold; the module's rows of the tenant are kept", held, len(sorted))
+		return fmt.Errorf("tenant purge: %d of %d users under legal hold; the module's rows of the tenant are kept: %w", held, len(sorted), ErrLegalHoldActive)
 	}
 	return nil
 }

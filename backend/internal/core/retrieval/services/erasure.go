@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/orkestra/backend/internal/core/retrieval/models"
 	"github.com/orkestra/backend/pkg/sdk/iface"
+	"github.com/orkestra/backend/pkg/sdk/module"
 )
 
 const (
@@ -198,8 +200,10 @@ func (e *ErasureService) ensureTenantWithRetry(ctx context.Context, tenantID str
 // none (a hook that never ran or failed, or a tenant purged before PR 6). It
 // makes no inline pass: the rows are due at once and the sweep takes them. It
 // returns the number of tombstones created; the first store error stops it.
-// A tenant the legal-hold check refuses is skipped (and counted in one log
-// line that names no tenant) until a later run finds it released.
+// A tenant the legal-hold check refuses is skipped until a later run finds it
+// released: one INFO line counts the tenants kept for a hold, one WARN line
+// those whose check failed (holds or search log unreadable); neither names a
+// tenant.
 func (e *ErasureService) ReconcilePurgedTenants(ctx context.Context) (int, error) {
 	if e.purged == nil {
 		return 0, nil
@@ -215,20 +219,30 @@ func (e *ErasureService) ReconcilePurgedTenants(ctx context.Context) (int, error
 	if err != nil {
 		return 0, err
 	}
-	n, kept := 0, 0
+	n, kept, unchecked := 0, 0, 0
 	defer func() {
 		if kept > 0 {
-			e.logger.InfoContext(ctx, "retrieval: purged tenants kept while a user their search log names is under legal hold, or the holds cannot be read",
+			e.logger.InfoContext(ctx, "retrieval: purged tenants kept while a user their search log names is under legal hold",
 				slog.Int("kept", kept))
+		}
+		if unchecked > 0 {
+			e.logger.WarnContext(ctx, "retrieval: purged tenants kept because their legal-hold check failed; retrying at the next run",
+				slog.Int("kept", unchecked))
 		}
 	}()
 	for _, id := range ids {
 		if have[id] {
 			continue
 		}
-		if e.holdCheck != nil && e.holdCheck(ctx, id) != nil {
-			kept++
-			continue
+		if e.holdCheck != nil {
+			if err := e.holdCheck(ctx, id); err != nil {
+				if errors.Is(err, module.ErrLegalHoldActive) {
+					kept++
+				} else {
+					unchecked++
+				}
+				continue
+			}
 		}
 		row, created, err := e.store.EnsureTenant(ctx, id, e.now())
 		if err != nil {

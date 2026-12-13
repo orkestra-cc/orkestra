@@ -531,13 +531,7 @@ func wireErasure(deps *module.Dependencies, svc *services.Service, states *repos
 	// subjects returned; while one is under legal hold the tenant's index
 	// and log are kept. The checker is resolved at purge time: compliance
 	// registers it after this module's Init.
-	erasure.SetTenantHoldCheck(func(ctx context.Context, tenantID string) error {
-		ids, err := logs.UserRefsByTenant(ctx, tenantID)
-		if err != nil {
-			return fmt.Errorf("retrieval: read the users the tenant's search log names: %w", err)
-		}
-		return module.CheckLegalHolds(ctx, deps.Services, ids)
-	})
+	erasure.SetTenantHoldCheck(tenantHoldCheck(logs, deps.Services))
 	if hooksOK {
 		hooks.RegisterTenantPurgeHook(erasure.PurgeTenant)
 	}
@@ -882,4 +876,24 @@ func (m *Module) RegisterRoutes(ri *module.RouteInfo) {
 		op.AuthMW.RequirePermission("retrieval.tenant.read"))
 	group(func(r chi.Router) { RegisterSearchLogRoutes(api(r), h) },
 		op.AuthMW.RequirePermission("retrieval.searchlog.admin"), op.AuthMW.RequireMFA(), op.AuthMW.RequireStepUp(stepUpMaxAge))
+}
+
+// tenantUserRefs is the read the tenant hold check needs
+// (*repository.SearchLogDSR).
+type tenantUserRefs interface {
+	UserRefsByTenant(ctx context.Context, tenantID string) ([]string, error)
+}
+
+// tenantHoldCheck is the legal-hold check of a tenant's erasure: the users the
+// tenant's search log names, against the checker compliance registers in
+// services (resolved at purge time). A failed read, a missing checker or a
+// held user refuses the erasure.
+func tenantHoldCheck(logs tenantUserRefs, services *module.ServiceRegistry) func(context.Context, string) error {
+	return func(ctx context.Context, tenantID string) error {
+		ids, err := logs.UserRefsByTenant(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("retrieval: read the users the tenant's search log names: %w", err)
+		}
+		return module.CheckLegalHolds(ctx, services, ids)
+	}
 }

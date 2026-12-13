@@ -58,13 +58,29 @@ func (r *SearchLogDSR) DeleteBySubject(ctx context.Context, tenantID, subject st
 // UserRefsByTenant returns the platform users the tenant's rows name: who
 // searched, and every "user:<id>" subject a search returned. The tenant
 // purge checks them against legal holds before erasing anything.
+// The subjects are grouped by an aggregation that keeps only the user ones,
+// so a tenant with many other subjects cannot overflow a Distinct reply.
 func (r *SearchLogDSR) UserRefsByTenant(ctx context.Context, tenantID string) ([]string, error) {
+	//tenantscope:allow system: tenant purge reads the users the purged tenant's search log names, and nothing else
 	searchers, err := r.coll.Distinct(ctx, "userUuid", bson.M{"tenantId": tenantID})
 	if err != nil {
 		return nil, err
 	}
-	subjects, err := r.coll.Distinct(ctx, "subjects", bson.M{"tenantId": tenantID, "subjects": bson.M{"$regex": "^" + userSubjectPrefix}})
+	userSubject := bson.M{"$regex": "^" + userSubjectPrefix}
+	//tenantscope:allow system: tenant purge reads the user subjects the purged tenant's search log names, and nothing else
+	cur, err := r.coll.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"tenantId": tenantID, "subjects": userSubject}}},
+		{{Key: "$unwind", Value: "$subjects"}},
+		{{Key: "$match", Value: bson.M{"subjects": userSubject}}},
+		{{Key: "$group", Value: bson.M{"_id": "$subjects"}}},
+	})
 	if err != nil {
+		return nil, err
+	}
+	var subjects []struct {
+		ID string `bson:"_id"`
+	}
+	if err := cur.All(ctx, &subjects); err != nil {
 		return nil, err
 	}
 	var out []string
@@ -73,11 +89,9 @@ func (r *SearchLogDSR) UserRefsByTenant(ctx context.Context, tenantID string) ([
 			out = append(out, s)
 		}
 	}
-	for _, v := range subjects {
-		if s, ok := v.(string); ok {
-			if id, ok := strings.CutPrefix(s, userSubjectPrefix); ok && id != "" {
-				out = append(out, id)
-			}
+	for _, s := range subjects {
+		if id, ok := strings.CutPrefix(s.ID, userSubjectPrefix); ok && id != "" {
+			out = append(out, id)
 		}
 	}
 	return out, nil
