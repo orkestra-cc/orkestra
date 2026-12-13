@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -7,6 +7,18 @@ import { server } from 'test/server';
 import { url } from 'test/handlers';
 import type { Binding } from 'store/api/tenantApi';
 import BindingsTable from './BindingsTable';
+
+// Controls follow their route's key. Tests grant every key unless they say
+// otherwise.
+const granted = vi.hoisted(() => ({ keys: ['*'] as string[] }));
+vi.mock('hooks/auth/useAuthRTK', () => ({
+  useAuth: () => ({
+    hasPermission: (p: string) =>
+      granted.keys.includes('*') || granted.keys.includes(p),
+    hasAnyPermission: (ps: string[]) =>
+      granted.keys.includes('*') || ps.some(p => granted.keys.includes(p))
+  })
+}));
 
 const TENANT = 'org-1';
 

@@ -19,6 +19,7 @@ import {
   type Binding
 } from 'store/api/tenantApi';
 import { useAppSelector } from 'store/hooks';
+import { useAuth } from 'hooks/auth/useAuthRTK';
 import CreateBindingModal from './CreateBindingModal';
 
 interface Props {
@@ -42,10 +43,14 @@ const BindingsTable: React.FC<Props> = ({ tenantId }) => {
   const { data: rolesData } = useListRolesQuery(tenantId);
   const revocable = rolesData?.revocableRoleIds;
   const me = useAppSelector(s => s.auth.user?.id);
+  const { hasPermission } = useAuth();
+  const canGrant = hasPermission('authz.binding.create');
+  const canDeleteBinding = hasPermission('authz.binding.delete');
   const canRevoke = useCallback(
     (b: Binding) =>
-      !revocable || b.userUUID === me || revocable.includes(b.roleId),
-    [revocable, me]
+      canDeleteBinding &&
+      (!revocable || b.userUUID === me || revocable.includes(b.roleId)),
+    [revocable, me, canDeleteBinding]
   );
   const [showCreate, setShowCreate] = useState(false);
 
@@ -218,10 +223,16 @@ const BindingsTable: React.FC<Props> = ({ tenantId }) => {
             components={{ strong: <strong /> }}
           />
         </div>
-        <Button size="sm" variant="primary" onClick={() => setShowCreate(true)}>
-          <FontAwesomeIcon icon="plus" className="me-1" />
-          {t('adminRoles.bindingsTable.grantButton')}
-        </Button>
+        {canGrant && (
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => setShowCreate(true)}
+          >
+            <FontAwesomeIcon icon="plus" className="me-1" />
+            {t('adminRoles.bindingsTable.grantButton')}
+          </Button>
+        )}
       </div>
 
       {bindings.length === 0 ? (
