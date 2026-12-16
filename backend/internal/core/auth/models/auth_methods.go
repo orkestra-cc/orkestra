@@ -27,9 +27,12 @@ type AuthMethodsView struct {
 	EmailVerified bool       `json:"emailVerified"`
 	LastLoginAt   *time.Time `json:"lastLoginAt,omitempty"`
 
-	// MFARequired reflects whether the target user's role currently
-	// triggers RoleRequiresMFA. The card uses this to label the MFA
-	// section "Required for this role" vs "Optional".
+	// MFARequired reflects whether the live policy currently obliges the
+	// target user to hold a second factor (AuthPolicyService.MFARequired:
+	// the mfaEnabled switch, then mfaRequiredForRoles or the built-in
+	// privileged roles). The card uses this to label the MFA section
+	// "Required for this role" vs "Optional". A factor the user holds is
+	// asked at every sign-in either way.
 	MFARequired       bool       `json:"mfaRequired"`
 	MFAGraceStartedAt *time.Time `json:"mfaGraceStartedAt,omitempty"`
 	MFAGraceExpiresAt *time.Time `json:"mfaGraceExpiresAt,omitempty"`
