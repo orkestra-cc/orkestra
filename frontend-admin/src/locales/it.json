@@ -4381,7 +4381,7 @@
       "auth_pin_too_weak": "Scegli un PIN che non sia una cifra ripetuta o una sequenza.",
       "auth_pin_username_required": "L'utente deve prima avere uno username: è l'identificativo dell'accesso con PIN.",
       "auth_pin_username_not_unique": "Un altro utente ha lo stesso username. Assegna prima a questo utente uno username univoco.",
-      "auth_pin_not_allowed": "Questo utente non può avere un PIN: ruoli privilegiati, account di servizio e utenti senza il permesso di accesso con PIN usano metodi più forti.",
+      "auth_pin_not_allowed": "Questo utente non può avere un PIN: ruoli privilegiati, utenti che hanno iscritto un secondo fattore, account di servizio e utenti senza il permesso di accesso con PIN usano metodi più forti.",
       "auth_pin_not_set": "Non c'è ancora un PIN.",
       "auth_pin_session_forbidden": "Hai effettuato l'accesso con il PIN. Accedi con la password o un altro metodo forte per gestire il PIN.",
       "auth_pin_device_not_found": "Il dispositivo non è più attivato.",

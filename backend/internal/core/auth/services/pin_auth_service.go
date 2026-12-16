@@ -849,6 +849,19 @@ func (s *PINAuthService) checkEligible(ctx context.Context, user *iface.User) er
 	if RoleRequiresMFA(user, memberships) || s.policy.MFARequired(user, memberships) {
 		return ErrPINNotAllowed
 	}
+	// A user who holds a second factor never signs in with a PIN: the PIN
+	// is a whole sign-in on its own, and a factor the user holds is asked
+	// at every sign-in (see loginFactors). Refusing rather than prompting
+	// keeps the PIN what it is — one credential on an enrolled device —
+	// and leaves the user the password plus their factor. A failed read
+	// refuses as an outage, never as "no factor".
+	factors, err := readLoginFactors(ctx, s.login.mfaFactorRepo, s.login.webauthnAvailability, user.UUID)
+	if err != nil {
+		return err
+	}
+	if factors.Any() {
+		return ErrPINNotAllowed
+	}
 	// auth.pin_login is evaluated on the operator tier only: the authz
 	// evaluator resolves system roles from operator users, so a client
 	// user's permission is not answerable there. On the client tier the

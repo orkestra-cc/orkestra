@@ -4381,7 +4381,7 @@
       "auth_pin_too_weak": "Choose a PIN that is not a repeated digit or a sequence.",
       "auth_pin_username_required": "The user needs a username first: it is the PIN sign-in identifier.",
       "auth_pin_username_not_unique": "Another user has the same username. Give this user a unique username first.",
-      "auth_pin_not_allowed": "This user cannot have a PIN: privileged roles, service accounts and users without the PIN sign-in permission use stronger methods.",
+      "auth_pin_not_allowed": "This user cannot have a PIN: privileged roles, users who have enrolled a second factor, service accounts and users without the PIN sign-in permission use stronger methods.",
       "auth_pin_not_set": "There is no PIN yet.",
       "auth_pin_session_forbidden": "You signed in with a PIN. Sign in with your password or another strong method to manage your PIN.",
       "auth_pin_device_not_found": "That device is no longer enrolled.",
