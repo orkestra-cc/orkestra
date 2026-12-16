@@ -671,7 +671,7 @@ func (m *AuthModule) ConfigSchema() []module.ConfigField {
 		//   - tune how long a freshly-promoted admin has to enroll
 		{
 			Key: "mfaEnabled", Label: "Require MFA for privileged users", Group: "mfa",
-			Description: "Obliges privileged users (the roles listed in \"Roles that require MFA\", or by default super_admin, administrator, org_owner and org_admin) to hold a second factor: one who has none gets the enrollment grace period at sign-in, then is refused. OFF by default, so a fresh install's first super_admin can finish setup before enrolling one; turn it ON once your privileged users have enrolled. Whatever this switch says, anyone who has enrolled a second factor (authenticator app or passkey) is asked for it at every sign-in, except on a device they chose to remember.",
+			Description: "Obliges privileged users (the roles listed in \"Roles that require MFA\", or by default super_admin, administrator, org_owner and org_admin) to hold a second factor: one who has none gets the enrollment grace period at sign-in, then is refused. OFF by default, so a fresh install's first super_admin can finish setup before enrolling one; turn it ON once your privileged users have enrolled. Whatever this switch says, anyone who has enrolled a second factor (authenticator app or passkey) is asked for it at every sign-in (a password sign-in from a device they chose to remember skips it).",
 			Type:        module.FieldBool, Default: "false",
 		},
 		{

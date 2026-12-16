@@ -315,7 +315,7 @@ Every refresh path and the read-only session bootstrap reject inactive users; de
 
 ## 7. MFA + WebAuthn
 
-**A second factor a user holds is asked at every sign-in**, whatever their role and whatever the `mfaEnabled` switch says. Enrolling an authenticator app or a passkey is the user's own choice, and it is honoured from the next sign-in on; only a device the user chose to remember (device trust) stands in for the prompt. If the factors cannot be read, the sign-in answers `503 auth.policy_unavailable` and issues no token: it never falls back to the first factor alone.
+**A second factor a user holds is asked at every sign-in**, whatever their role and whatever the `mfaEnabled` switch says. Enrolling an authenticator app or a passkey is the user's own choice, and it is honoured from the next sign-in on; only a device the user chose to remember (device trust) stands in for the prompt, on a password sign-in. If the factors cannot be read, the sign-in answers `503 auth.policy_unavailable` and issues no token: it never falls back to the first factor alone.
 
 On top of that, the policy can **oblige** users to hold a factor. With `mfaEnabled` on, MFA is mandatory for privileged roles — `super_admin`, `administrator`, and any membership carrying `org_owner` / `org_admin`, or the roles listed in `mfaRequiredForRoles` when it is set. `developer` is intentionally excluded (its prod downgrade to read-only covers the risk). `mfaEnabled` ships off so the first `super_admin` of a fresh install can finish setup before enrolling; off, it obliges nobody, and it never stops a held factor from being asked.
 

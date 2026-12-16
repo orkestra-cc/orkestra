@@ -252,3 +252,76 @@ func TestOAuthLogin_EnrolledFactorWithoutChallengeServiceFailsClosed(t *testing.
 		t.Fatalf("GenerateEnhancedTokenPair = %s, %v; want an error", describeLogin(resp), err)
 	}
 }
+
+func enrollPasskeyRow(t *testing.T, repo *fakeFactorRepo, userUUID string) {
+	t.Helper()
+	if err := repo.Insert(context.Background(), &authModels.MFAFactorDoc{
+		UUID: "passkey-" + userUUID, UserUUID: userUUID, Type: authModels.MFAFactorWebAuthn,
+		WebAuthnCredentials: []authModels.WebAuthnCredential{{CredentialID: []byte("cred-1")}},
+	}); err != nil {
+		t.Fatalf("Insert passkey: %v", err)
+	}
+}
+
+// A passkey stored for the user counts even when the WebAuthn checker is
+// not wired (the relying party is misconfigured): with no other factor to
+// ask, the sign-in is refused as an outage, never let in on the password.
+func TestLogin_StoredPasskeyWithoutWebAuthnWiredFailsClosed(t *testing.T) {
+	env, user, factors := passwordLoginEnv(t, PolicyAudienceOperator, "false")
+	enrollPasskeyRow(t, factors, user.UUID)
+	env.auth.webauthnAvailability = nil
+
+	resp, err := env.auth.Login(context.Background(), LoginInput{Email: user.Email, Password: enrolledPassword})
+	if !errors.Is(err, ErrAuthPolicyUnavailable) || resp != nil {
+		t.Fatalf("Login = %s, %v; want ErrAuthPolicyUnavailable", describeLogin(resp), err)
+	}
+}
+
+// With a TOTP as well, the unwired passkey is simply not offered: the
+// code is asked and webauthnAvailable stays false.
+func TestLogin_StoredPasskeyWithoutWebAuthnWiredStillAsksTheTOTP(t *testing.T) {
+	env, user, factors := passwordLoginEnv(t, PolicyAudienceOperator, "false")
+	enrollPasskeyRow(t, factors, user.UUID)
+	enrollTOTP(t, factors, user.UUID)
+	env.auth.webauthnAvailability = nil
+
+	resp, err := env.auth.Login(context.Background(), LoginInput{Email: user.Email, Password: enrolledPassword})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if !resp.RequiresMFA || resp.WebAuthnAvailable || resp.AccessToken != "" {
+		t.Fatalf("response = %s, want the TOTP asked and no passkey offered", describeLogin(resp))
+	}
+}
+
+func TestOAuthLogin_StoredPasskeyWithoutWebAuthnWiredFailsClosed(t *testing.T) {
+	factors := newFakeFactorRepo()
+	user := activeUser("oauth-passkey@example.com", "x")
+	enrollPasskeyRow(t, factors, user.UUID)
+	svc := &authService{
+		mfaFactorRepo:       factors,
+		mfaChallengeService: NewMFAChallengeService(NewMemoryOAuthStateStore()),
+	}
+	resp, err := svc.GenerateEnhancedTokenPair(context.Background(), user, &authModels.DeviceInfo{DeviceID: "d"}, &authModels.SecurityContext{IPAddress: "203.0.113.9"})
+	if !errors.Is(err, ErrAuthPolicyUnavailable) || resp != nil {
+		t.Fatalf("GenerateEnhancedTokenPair = %s, %v; want ErrAuthPolicyUnavailable", describeLogin(resp), err)
+	}
+}
+
+// The SDK seam an addon (an OIDC bridge) would use to mint a session never
+// hands out a token to a user who holds a second factor: it cannot ask it.
+func TestIssueLoginTokensExternal_RefusesAUserWhoHoldsAFactor(t *testing.T) {
+	env, user, factors := passwordLoginEnv(t, PolicyAudienceOperator, "false")
+	if _, err := env.auth.IssueLoginTokensExternal(context.Background(), user, "d", "web", "203.0.113.9", []string{"oidc"}); err != nil {
+		t.Fatalf("no factor: IssueLoginTokensExternal: %v", err)
+	}
+	enrollTOTP(t, factors, user.UUID)
+	tokens, err := env.auth.IssueLoginTokensExternal(context.Background(), user, "d", "web", "203.0.113.9", []string{"oidc"})
+	if !errors.Is(err, ErrSecondFactorRequired) || tokens != nil {
+		t.Fatalf("IssueLoginTokensExternal = %v, %v; want ErrSecondFactorRequired", tokens != nil, err)
+	}
+	env.auth.mfaFactorRepo = failingFactorRepo{}
+	if _, err := env.auth.IssueLoginTokensExternal(context.Background(), user, "d", "web", "203.0.113.9", []string{"oidc"}); !errors.Is(err, ErrAuthPolicyUnavailable) {
+		t.Fatalf("factor read failure: err = %v, want ErrAuthPolicyUnavailable", err)
+	}
+}

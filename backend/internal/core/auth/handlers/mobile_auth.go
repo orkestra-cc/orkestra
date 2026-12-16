@@ -196,10 +196,18 @@ func (h *AuthHandler) completeMobileAuth(ctx context.Context, provider models.OA
 		return nil, mapOAuthError(err)
 	}
 	response := &MobileGoogleAuthResponse{}
-	response.Body.AccessToken = tokenResponse.AccessToken
-	response.Body.RefreshToken = tokenResponse.RefreshToken
-	response.Body.TokenType = "Bearer"
-	response.Body.ExpiresIn = tokenResponse.ExpiresIn
+	// A held second factor pauses the sign-in on its challenge: no token,
+	// and the challenge named so the app can complete it.
+	if tokenResponse.RequiresMFA {
+		response.Body.RequiresMFA = true
+		response.Body.MFAToken = tokenResponse.MFAToken
+		response.Body.WebAuthnAvailable = tokenResponse.WebAuthnAvailable
+	} else {
+		response.Body.AccessToken = tokenResponse.AccessToken
+		response.Body.RefreshToken = tokenResponse.RefreshToken
+		response.Body.TokenType = "Bearer"
+		response.Body.ExpiresIn = tokenResponse.ExpiresIn
+	}
 	response.Body.User.ID = tokenResponse.User.ID
 	response.Body.User.Email = tokenResponse.User.Email
 	response.Body.User.Name = tokenResponse.User.FullName

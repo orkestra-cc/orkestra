@@ -3292,6 +3292,9 @@ func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User,
 		return nil, true, err
 	}
 	if factors.Any() {
+		if !factors.Askable() {
+			return nil, true, errNoAskableFactor
+		}
 		if s.mfaChallengeService == nil {
 			// A held factor with nothing to ask it is a wiring fault, not
 			// a reason to hand out a full token.
@@ -3330,7 +3333,7 @@ func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User,
 		return &models.TokenResponse{
 			RequiresMFA:       true,
 			MFAToken:          ch.ID,
-			WebAuthnAvailable: factors.WebAuthn,
+			WebAuthnAvailable: factors.PasskeyOffered(),
 			User:              s.buildUserResponse(ctx, user),
 		}, true, nil
 	}

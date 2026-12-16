@@ -439,7 +439,7 @@ type GetAuthPolicyResponse struct {
 		RegistrationEnabled   bool `json:"registrationEnabled" doc:"Whether self-service signup is currently accepted on this surface"`
 		LoginEnabled          bool `json:"loginEnabled" doc:"Whether interactive login is currently accepted on this surface"`
 		OAuthSignupAllowed    bool `json:"oauthSignupAllowed" doc:"Whether an unknown email returning from an OAuth flow may be auto-provisioned on this surface"`
-		MFAEnabled            bool `json:"mfaEnabled" doc:"Whether the master MFA switch is on — a user MFA settings page should render an inert badge when this is false"`
+		MFAEnabled            bool `json:"mfaEnabled" doc:"Whether the master MFA switch is on: it obliges privileged users to hold a second factor. It never decides whether a factor a user holds is asked — that factor is asked at every sign-in either way"`
 		PasswordMinLength     int  `json:"passwordMinLength" doc:"Minimum password length the signup form should advertise"`
 		PasswordMaxLength     int  `json:"passwordMaxLength" doc:"Maximum password length the signup form should accept"`
 		PasswordRequireUpper  bool `json:"passwordRequireUpper" doc:"Whether the signup form should advertise an uppercase requirement"`
@@ -1364,7 +1364,14 @@ type MobileGoogleAuthResponse struct {
 		RefreshToken string `json:"refresh_token" doc:"JWT refresh token for token renewal"`
 		TokenType    string `json:"token_type" doc:"Token type (Bearer)"`
 		ExpiresIn    int64  `json:"expires_in" doc:"Access token expiration time in seconds"`
-		User         struct {
+		// A user who holds a second factor gets no token here: the sign-in
+		// pauses on the challenge, exactly as the password and web OAuth
+		// sign-ins do, and the app completes it on
+		// /v1/auth/{tier}/mfa/login/verify (or the passkey login routes).
+		RequiresMFA       bool   `json:"requires_mfa,omitempty" doc:"True when the user holds a second factor: no token is issued and the sign-in must be completed with mfa_token on /v1/auth/{tier}/mfa/login/verify"`
+		MFAToken          string `json:"mfa_token,omitempty" doc:"Login challenge id to complete with the second factor (present only with requires_mfa)"`
+		WebAuthnAvailable bool   `json:"webauthn_available,omitempty" doc:"True when the challenge can also be completed with a passkey"`
+		User              struct {
 			ID            string `json:"id" doc:"User ID"`
 			Email         string `json:"email" doc:"User email"`
 			Name          string `json:"name" doc:"User full name"`

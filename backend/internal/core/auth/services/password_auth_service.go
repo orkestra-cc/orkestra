@@ -773,6 +773,9 @@ func (s *PasswordAuthService) completeLogin(ctx context.Context, user *iface.Use
 		return nil, err
 	}
 	if factors.Any() {
+		if !factors.Askable() {
+			return nil, errNoAskableFactor
+		}
 		// WebAuthnAvailable on the response tells the UI whether to offer
 		// the passkey button alongside the code field.
 		//
@@ -827,7 +830,7 @@ func (s *PasswordAuthService) completeLogin(ctx context.Context, user *iface.Use
 		return &authModels.TokenResponse{
 			RequiresMFA:       true,
 			MFAToken:          ch.ID,
-			WebAuthnAvailable: factors.WebAuthn,
+			WebAuthnAvailable: factors.PasskeyOffered(),
 			User:              s.buildUserResponse(ctx, user),
 		}, nil
 	}
@@ -2152,7 +2155,21 @@ func (s *PasswordAuthService) IssueLoginTokensForSession(ctx context.Context, us
 // flows don't satisfy the OTP step — when an SP that adds an MFA
 // requirement on top of OIDC appears, the caller will mint via
 // IssueLoginTokens directly.
+//
+// It refuses (ErrSecondFactorRequired) a user who holds a second factor:
+// this seam cannot ask it, and a factor a user holds is asked at every
+// sign-in (see loginFactors). A failed factor read refuses too.
 func (s *PasswordAuthService) IssueLoginTokensExternal(ctx context.Context, user *iface.User, deviceID, platform, ip string, amr []string) (*iface.LoginTokens, error) {
+	if user == nil {
+		return nil, ErrInvalidCredentials
+	}
+	factors, err := readLoginFactors(ctx, s.mfaFactorRepo, s.webauthnAvailability, user.UUID)
+	if err != nil {
+		return nil, err
+	}
+	if factors.Any() {
+		return nil, ErrSecondFactorRequired
+	}
 	resp, err := s.IssueLoginTokens(ctx, user, deviceID, platform, ip, amr, 0)
 	if err != nil {
 		return nil, err
