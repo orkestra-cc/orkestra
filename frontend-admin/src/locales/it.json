@@ -581,7 +581,7 @@
         "cardTitle": "App autenticatore",
         "enabledBadge": "Abilitato",
         "enabledStatus": "TOTP · {{count}} codici di backup rimanenti",
-        "enabledDescription": "Ad ogni accesso ti verrà richiesto un codice monouso dal tuo autenticatore.",
+        "enabledDescription": "A ogni accesso ti viene chiesto un codice monouso dal tuo autenticatore, tranne su un dispositivo che hai scelto di ricordare.",
         "pendingBadge": "Configurazione in corso",
         "pendingDescription": "Il tuo autenticatore è registrato ma mai confermato. Completa o riavvia la configurazione qui sotto.",
         "resumeButton": "Riprendi configurazione",
@@ -4025,7 +4025,7 @@
         },
         "mfaEnabled": {
           "label": "Richiedi MFA per gli utenti privilegiati",
-          "desc": "Interruttore principale, disattivato per impostazione predefinita affinché il primo super_admin di un'installazione nuova possa configurare la piattaforma senza essere bloccato da una richiesta MFA per un fattore che non ha mai iscritto. Attivalo solo dopo aver iscritto un secondo fattore (TOTP/passkey) — altrimenti gli utenti privilegiati incontreranno la finestra di tolleranza per l'iscrizione al login successivo. Se disattivato, RoleRequiresMFA restituisce false; le iscrizioni esistenti non vengono eliminate e gli utenti possono comunque effettuare la verifica volontariamente."
+          "desc": "Obbliga gli utenti privilegiati (i ruoli elencati in «Ruoli che richiedono MFA», o per impostazione predefinita super_admin, administrator, org_owner e org_admin) ad avere un secondo fattore: chi non ne ha uno riceve al login il periodo di tolleranza per l'iscrizione, poi viene rifiutato. Disattivato per impostazione predefinita, così il primo super_admin di un'installazione nuova può completare la configurazione prima di iscriverne uno; attivalo quando i tuoi utenti privilegiati si sono iscritti. Qualunque cosa dica questo interruttore, a chi ha iscritto un secondo fattore (app di autenticazione o passkey) viene chiesto a ogni accesso, tranne su un dispositivo che ha scelto di ricordare."
         },
         "mfaEnrollmentGraceDays": {
           "label": "Periodo di tolleranza per l'iscrizione (giorni)",
