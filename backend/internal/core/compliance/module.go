@@ -133,7 +133,7 @@ func (m *Module) Dependencies() []string {
 // ProvidedServices publishes the sink under a stable key so every consumer
 // can resolve it with module.GetTyped.
 func (m *Module) ProvidedServices() []module.ServiceKey {
-	return []module.ServiceKey{module.ServiceAuditSink, module.ServiceCompliancePolicy}
+	return []module.ServiceKey{module.ServiceAuditSink, module.ServiceCompliancePolicy, module.ServiceLegalHoldChecker}
 }
 
 // NavItems surfaces the admin-only compliance pages in the sidebar. Both
@@ -362,6 +362,7 @@ func (m *Module) Init(deps *module.Dependencies) error {
 	legalHoldSvc := services.NewLegalHoldService(repository.NewLegalHoldRepo(deps.DB))
 	legalHoldSvc.SetAuditSink(sink)
 	m.legalHoldSvc = legalHoldSvc
+	publishLegalHoldChecker(deps.Services, legalHoldSvc)
 	m.legalHold = handlers.NewLegalHoldHandler(legalHoldSvc)
 
 	// DSR pipeline — drives every registered PII producer. The registry is
@@ -456,6 +457,12 @@ func publishKMSProvider(registry *module.ServiceRegistry, kms iface.KMSProvider)
 	if gw, ok := module.GetTyped[iface.KMSProviderSetter](registry, module.ServiceLLMGateway); ok {
 		gw.SetKMSProvider(kms)
 	}
+}
+
+// publishLegalHoldChecker exposes the legal-hold query to other modules (a
+// tenant purge, a scheduled deletion) so they can skip held subjects.
+func publishLegalHoldChecker(registry *module.ServiceRegistry, checker iface.LegalHoldChecker) {
+	registry.Register(module.ServiceLegalHoldChecker, checker)
 }
 
 // publishAuditSink makes the sink visible only after every fallible Init step

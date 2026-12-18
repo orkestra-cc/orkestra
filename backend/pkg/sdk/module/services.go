@@ -243,6 +243,12 @@ const (
 	// after InitAll (compliance spec §2.1).
 	ServiceCompliancePolicy ServiceKey = "compliance.policy"
 
+	// ServiceLegalHoldChecker reports whether a data subject is under an
+	// active legal hold (platform-wide). Published by the compliance module
+	// during Init; consumed by modules that delete user data (a tenant purge,
+	// a scheduled deletion). Value: iface.LegalHoldChecker.
+	ServiceLegalHoldChecker ServiceKey = "compliance.legal_hold_checker"
+
 	// ServiceLogLevelResolver is the DB-backed log-level resolver
 	// (ADR-0005 Phase F). Registered by the logging core module;
 	// main.go reads it after module init and calls

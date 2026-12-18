@@ -382,6 +382,9 @@ backend-openapi-check:
 GOLANGCI_PINNED := $(shell sed -n 's/^golangci-lint *= *"\(.*\)"/\1/p' .mise.toml)
 GOLANGCI_ACTUAL := $(shell golangci-lint version 2>/dev/null | sed -n 's/.*has version \([0-9.]*\).*/\1/p')
 
+# --allow-serial-runners: two gates on one host lint at once, and without it the
+# run that misses golangci-lint's lock exits 3 ("parallel golangci-lint is
+# running"); with it, that run waits for the lock instead.
 backend-lint:
 	@if [ -n "$(GOLANGCI_PINNED)" ] && [ "$(GOLANGCI_ACTUAL)" != "$(GOLANGCI_PINNED)" ]; then \
 	  echo "✗ golangci-lint on PATH is '$(GOLANGCI_ACTUAL)', but .mise.toml pins $(GOLANGCI_PINNED)."; \
@@ -389,7 +392,7 @@ backend-lint:
 	    echo "    mise install golangci-lint"; \
 	  exit 1; \
 	fi
-	@cd backend && golangci-lint run --config=.golangci.yml
+	@cd backend && golangci-lint run --config=.golangci.yml --allow-serial-runners
 
 # `-race` requires cgo. CI runners have CGO_ENABLED=1 by default, but the
 # Go toolchain mise installs locally defaults to 0 — force it on so local
@@ -445,10 +448,16 @@ backend-logscope:
 # parse, "Reachable vulnerability IDs: <none>", target passes. That is exactly
 # what happens when govulncheck is built against a different Go than the one on
 # PATH: it fails to load packages and writes nothing but its config header.
+#
+# The JSON goes to a file of this run only (mktemp, removed on exit). A fixed
+# /tmp/govuln.json let two gates admitted together on one host truncate each
+# other's output mid-scan, and the progress check then refused it as invalid.
 backend-vulncheck:
 	@cd backend && { \
+	  govuln_json=$$(mktemp "$${TMPDIR:-/tmp}/govuln.XXXXXX") || { echo "::error::cannot create a temporary file for the govulncheck output"; exit 1; }; \
+	  trap '[ -n "$$govuln_json" ] && rm -f -- "$$govuln_json"' EXIT; \
 	  set +e; \
-	  govulncheck -format=json ./... > /tmp/govuln.json; \
+	  govulncheck -format=json ./... > "$$govuln_json"; \
 	  scan_status=$$?; \
 	  set -e; \
 	  if [ $$scan_status -ne 0 ]; then \
@@ -457,12 +466,12 @@ backend-vulncheck:
 	    echo "    go install golang.org/x/vuln/cmd/govulncheck@latest"; \
 	    exit 1; \
 	  fi; \
-	  if ! jq -e -s 'any(.[]; has("progress"))' /tmp/govuln.json > /dev/null; then \
+	  if ! jq -e -s 'any(.[]; has("progress"))' "$$govuln_json" > /dev/null; then \
 	    echo "::error::govulncheck exited 0 but logged no scan progress -- refusing to read its output as a clean result."; \
 	    exit 1; \
 	  fi; \
 	  govulncheck ./... || true; \
-	  reachable_ids=$$(jq -r 'select(.finding != null and (.finding.trace | length) > 0) | .finding.osv' /tmp/govuln.json | sort -u); \
+	  reachable_ids=$$(jq -r 'select(.finding != null and (.finding.trace | length) > 0) | .finding.osv' "$$govuln_json" | sort -u); \
 	  echo "Reachable vulnerability IDs: $${reachable_ids:-<none>}"; \
 	  allowlist=$$(grep -vE '^\s*(#|$$)' .vulncheck-allowlist.txt | tr '\n' ' '); \
 	  unaccepted=""; \

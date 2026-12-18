@@ -664,6 +664,9 @@ func (h *Handler) purgeTenant(ctx context.Context, in *tenantIDPath) (*struct{},
 		if errors.Is(err, services.ErrDefaultReassignmentRequired) {
 			return nil, errcode.Conflict(errcode.TenantDefaultReassignmentRequired, "Reassign the platform default before this lifecycle change.")
 		}
+		if errors.Is(err, services.ErrPurgeIncomplete) {
+			return nil, errcode.Conflict(errcode.TenantPurgeIncomplete, "The tenant is purged, but some modules kept its data. Repeat the purge.")
+		}
 		return nil, tenantInternalError(ctx, "purge the tenant", err)
 	}
 	return &struct{}{}, nil

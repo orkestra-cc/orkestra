@@ -9,6 +9,8 @@ import {
 import { toast } from 'react-toastify';
 import type { RootState } from '../index';
 import { setAccessToken, clearAccessToken } from '../slices/authSlice';
+import { setMemberships, type Membership } from '../slices/tenantSlice';
+import i18n from '../../i18n';
 import { requestStepUp } from '../stepUp';
 import { requestPasswordConfirm } from '../passwordConfirm';
 import { DEFAULT_POST_LOGIN, sanitizeReturnTo } from 'utils/returnTo';
@@ -415,6 +417,156 @@ const baseQuery = fetchBaseQuery({
   }
 });
 
+// ── Workspace re-check ─────────────────────────────────────────────
+//
+// The tenant memberships the backend honours live in the access token, and
+// the console's own list (GET /v1/tenants) is read when the page loads. A
+// console left open keeps sending the workspace it picked then in
+// X-Tenant-ID: when the user is removed from that tenant and the token
+// rotates without a reload, the header names a tenant the new token no
+// longer lists. The backend refuses it (403 tenant.not_member) — or, before
+// impersonation needed an explicit opt-in, turned it into an impersonation
+// nobody chose.
+//
+// The rule: the console never sends X-Tenant-ID for a tenant that is not
+// among the user's own, except a chosen impersonation. So after every
+// rotation this function asks GET /v1/tenants again; when the workspace is
+// gone it moves to the one a reload would pick (setMemberships' own rule),
+// says so, and purges the per-tenant caches the way the workspace switcher
+// does. A 403 tenant.not_member runs the same check.
+//
+// Once per access token: every request of a burst that awaited the same
+// rotation shares one GET /v1/tenants, and a 403 under a token already
+// checked cannot start another one — a list that still names the tenant
+// (the token and the database disagree until the next rotation) can never
+// loop. Only an ANSWER is remembered: a check that could not run (the GET
+// failed, the memberships were not loaded yet) is forgotten as soon as it
+// settles, so the next 403 tries again instead of the whole token's life
+// running on "unknown". Resolves to the tenant id that was lost, or null.
+let workspaceCheck: {
+  token: string;
+  result: Promise<string | null>;
+  settled: boolean;
+} | null = null;
+
+export const __resetWorkspaceCheckForTests = (): void => {
+  workspaceCheck = null;
+};
+
+// undefined = no answer (nothing to remember); null = still a member;
+// a string = the tenant id that was lost.
+async function revalidateWorkspace(
+  api: Parameters<BaseQueryFn>[1]
+): Promise<string | null | undefined> {
+  const tenant = (api.getState() as RootState).tenant;
+  const before = tenant?.currentOrgId;
+  if (!tenant?.membershipsLoaded) return undefined;
+  if (!before) return null;
+  // /v1/tenants is tenant-agnostic: no X-Tenant-ID, by baseQuery directly.
+  // Its own signal: the check is shared by every request of the burst, so
+  // the one that happened to start it must not be able to abort it.
+  const res = await baseQuery(
+    { url: '/v1/tenants', method: 'GET' },
+    { ...api, signal: new AbortController().signal },
+    {}
+  );
+  // No answer says nothing about the membership: keep what we have.
+  if (res.error) return undefined;
+  const list =
+    (res.data as { memberships?: Membership[] | null } | undefined)
+      ?.memberships ?? [];
+  if (list.some(m => m.tenantId === before)) return null;
+
+  const lostName =
+    tenant.memberships.find(m => m.tenantId === before)?.name ?? before;
+  api.dispatch(setMemberships(list));
+  const after = (api.getState() as RootState).tenant;
+  // A chosen impersonation is untouched (it is the tenant the console acts
+  // in, under its banner); only the user's own workspace moved.
+  if (!after.impersonatedTenantId) {
+    const current = after.memberships.find(
+      m => m.tenantId === after.currentOrgId
+    )?.name;
+    toast.warn(
+      current
+        ? i18n.t('nav.nineDots.workspaceLost', { lost: lostName, current })
+        : i18n.t('nav.nineDots.workspaceLostNone', { lost: lostName }),
+      { toastId: 'workspace-lost', autoClose: 8000 }
+    );
+  }
+  api.dispatch(baseApi.util.invalidateTags(getTenantScopedTags()));
+  return before;
+}
+
+function revalidateWorkspaceOnce(
+  api: Parameters<BaseQueryFn>[1],
+  token: string | null | undefined
+): Promise<string | null> {
+  if (!token) return Promise.resolve(null);
+  if (workspaceCheck?.token === token) return workspaceCheck.result;
+  const entry = {
+    token,
+    settled: false,
+    result: Promise.resolve<string | null>(null)
+  };
+  entry.result = revalidateWorkspace(api)
+    .catch(() => undefined)
+    .then(answer => {
+      entry.settled = true;
+      if (answer === undefined) {
+        if (workspaceCheck === entry) workspaceCheck = null;
+        return null;
+      }
+      return answer;
+    });
+  workspaceCheck = entry;
+  return entry.result;
+}
+
+// A re-check in flight for the token this request will carry: wait for it
+// before stamping X-Tenant-ID, so a request issued between a rotation and
+// its re-check does not go out with the tenant the re-check is about to
+// find gone.
+async function awaitPendingWorkspaceCheck(
+  api: Parameters<BaseQueryFn>[1]
+): Promise<void> {
+  const token = (api.getState() as RootState).auth?.accessToken;
+  const pending = workspaceCheck;
+  if (pending && !pending.settled && pending.token === token) {
+    await pending.result;
+  }
+}
+
+// The X-Tenant-ID a request was stamped with names a tenant that is no
+// longer the user's (the re-check above just found it gone) and is not the
+// chosen impersonation: the request must not go out with it. It is failed
+// here, without a round trip, with the code the backend would answer — the
+// per-tenant caches were purged, so queries refetch in the new workspace,
+// and a write the user meant for the lost tenant is not silently sent to
+// another one.
+function lostWorkspace(
+  api: Parameters<BaseQueryFn>[1],
+  stamped: string | null
+): boolean {
+  if (!stamped) return false;
+  const tenant = (api.getState() as RootState).tenant;
+  if (!tenant?.membershipsLoaded) return false;
+  if (stamped === tenant.impersonatedTenantId) return false;
+  return !tenant.memberships.some(m => m.tenantId === stamped);
+}
+
+const TENANT_NOT_MEMBER = 'tenant.not_member';
+const notMemberLocally = (): { error: FetchBaseQueryError } => ({
+  error: {
+    status: 'CUSTOM_ERROR',
+    error: 'not a member of requested tenant',
+    data: {
+      code: TENANT_NOT_MEMBER,
+      detail: 'not a member of requested tenant'
+    }
+  }
+});
+
 // Enhanced base query with automatic retry, error handling, and tenant context.
 // The explicit 5th (Meta) generic matters: BaseQueryFn defaults it to {},
 // which is what every endpoint's transformResponse/transformErrorResponse
@@ -431,23 +583,37 @@ const baseQueryWithRetry: BaseQueryFn<
 > = async (args, api, extraOptions) => {
   // Inject X-Tenant-ID for every tenant-scoped request. Impersonation (set
   // by NineDotMenu / ImpersonateButton for system.tenants.admin holders)
-  // takes precedence over the user's own currentOrgId — the backend
-  // middleware honors the header only for admin callers and 403s everyone
-  // else.
+  // takes precedence over the user's own currentOrgId and adds the
+  // X-Impersonate-Tenant-ID opt-in — the backend impersonates only with it,
+  // only for admin callers, and 403s (tenant.not_member) everything else.
+  await awaitPendingWorkspaceCheck(api);
   const state = api.getState() as RootState;
   const effectiveTenantId =
     state.tenant?.impersonatedTenantId ?? state.tenant?.currentOrgId;
+  // The tenant this request was issued for, if it carries one.
+  let stampedTenant: string | null = null;
   if (effectiveTenantId) {
     const url = typeof args === 'string' ? args : args.url;
     if (!isTenantAgnostic(url)) {
+      stampedTenant = effectiveTenantId;
+      // The backend impersonates a tenant the user is not a member of only
+      // on this explicit opt-in, naming the same tenant. It goes out exactly
+      // while an impersonation is chosen — while the banner shows — so the
+      // user's own workspace, stale or not, is never impersonated.
+      const tenantHeaders: Record<string, string> = {
+        'X-Tenant-ID': effectiveTenantId
+      };
+      if (state.tenant?.impersonatedTenantId) {
+        tenantHeaders['X-Impersonate-Tenant-ID'] = effectiveTenantId;
+      }
       const merged: FetchArgs =
         typeof args === 'string'
-          ? { url: args, headers: { 'X-Tenant-ID': effectiveTenantId } }
+          ? { url: args, headers: tenantHeaders }
           : {
               ...args,
               headers: {
                 ...(args.headers as Record<string, string> | undefined),
-                'X-Tenant-ID': effectiveTenantId
+                ...tenantHeaders
               }
             };
       args = merged;
@@ -478,6 +644,10 @@ const baseQueryWithRetry: BaseQueryFn<
           expiresIn: refreshed.expiresIn
         })
       );
+      // A rotation re-reads the memberships into the token: re-check the
+      // workspace before anything goes out under it.
+      await revalidateWorkspaceOnce(api, refreshed.accessToken);
+      if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
     }
   }
 
@@ -730,9 +900,15 @@ const baseQueryWithRetry: BaseQueryFn<
         );
         if (rotateWithoutReplay) {
           // The state is updated and that is the whole mitigation. The
-          // request that earned this 401 is never sent twice.
+          // request that earned this 401 is never sent twice. The rotation
+          // still re-reads the memberships, so re-check the workspace.
+          await revalidateWorkspaceOnce(api, refreshResult.accessToken);
           return result;
         }
+        // Same re-check as after the proactive rotation, before the replay
+        // can carry a workspace the new token no longer lists.
+        await revalidateWorkspaceOnce(api, refreshResult.accessToken);
+        if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         result = await baseQuery(args, api, extraOptions);
         if (!result.error || result.error.status !== 401) {
           return result;
@@ -772,6 +948,22 @@ const baseQueryWithRetry: BaseQueryFn<
         navigateToLogin(currentPath());
       }
     }
+  }
+
+  // 403 tenant.not_member: the X-Tenant-ID we sent is not among the tenants
+  // of the token. Re-check the workspace (once per token, so no loop); a
+  // chosen impersonation is not ours to correct here.
+  if (
+    result.error?.status === 403 &&
+    (result.error as { data?: { code?: string } }).data?.code ===
+      TENANT_NOT_MEMBER &&
+    stampedTenant &&
+    stampedTenant !== (api.getState() as RootState).tenant?.impersonatedTenantId
+  ) {
+    await revalidateWorkspaceOnce(
+      api,
+      (api.getState() as RootState).auth?.accessToken
+    );
   }
 
   // Skip toast for other 4xx client errors (except 401 which is handled above)

@@ -62,7 +62,10 @@ type tenantOutcome struct {
 	audits        int
 }
 
-func runSetUserContext(t *testing.T, claims *authModels.JWTClaims, canAdminTenants bool, method, header string) tenantOutcome {
+// runSetUserContext sends X-Tenant-ID = header and, when impersonate is
+// given, X-Impersonate-Tenant-ID = impersonate[0] — the explicit opt-in
+// without which no request impersonates.
+func runSetUserContext(t *testing.T, claims *authModels.JWTClaims, canAdminTenants bool, method, header string, impersonate ...string) tenantOutcome {
 	t.Helper()
 	sink := &capturingSink{}
 	m := newTestMiddleware(&fakeAuthz{allow: canAdminTenants, forPerm: "system.tenants.admin"}, twoTenants(), sink)
@@ -70,6 +73,9 @@ func runSetUserContext(t *testing.T, claims *authModels.JWTClaims, canAdminTenan
 	req := httptest.NewRequest(method, "/v1/crm/persons", nil)
 	if header != "" {
 		req.Header.Set(TenantIDHeader, header)
+	}
+	if len(impersonate) > 0 && impersonate[0] != "" {
+		req.Header.Set(ImpersonateTenantHeader, impersonate[0])
 	}
 	rec := httptest.NewRecorder()
 
@@ -88,12 +94,14 @@ func runSetUserContext(t *testing.T, claims *authModels.JWTClaims, canAdminTenan
 	return out
 }
 
-// TestSetUserContext_OperatorTenantMatrix is the role × header table of.
-// The rule it pins: an explicit X-Tenant-ID naming a tenant the caller is
-// not a member of either enters THAT tenant through the audited
-// impersonation bypass (holders of system.tenants.admin) or is refused with
-// 403 — never the caller's home tenant. Without the header, or with the
-// header of a tenant the caller belongs to, nothing changes.
+// TestSetUserContext_OperatorTenantMatrix is the role × header table of the
+// tenant resolution and of the explicit impersonation opt-in. The rule it pins: an
+// X-Tenant-ID naming a tenant the caller is not a member of enters THAT
+// tenant through the audited impersonation bypass only when the request
+// also names it in X-Impersonate-Tenant-ID and the caller holds
+// system.tenants.admin; otherwise it is refused with 403 — never the
+// caller's home tenant. Without the header, or with the header of a tenant
+// the caller belongs to, nothing changes, opt-in or not.
 func TestSetUserContext_OperatorTenantMatrix(t *testing.T) {
 	type user struct {
 		name            string
@@ -111,33 +119,66 @@ func TestSetUserContext_OperatorTenantMatrix(t *testing.T) {
 
 	for _, u := range users {
 		for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
-			name := u.name + "/header=" + header
-			if header == "" {
-				name = u.name + "/no header"
-			}
-			t.Run(name, func(t *testing.T) {
-				got := runSetUserContext(t, operatorClaims("u-"+u.systemRole, u.systemRole, u.member), u.canAdminTenants, http.MethodGet, header)
+			for _, optIn := range []bool{false, true} {
+				name := u.name + "/header=" + header
+				if header == "" {
+					name = u.name + "/no header"
+				}
+				impersonate := ""
+				if optIn {
+					name += "/opt-in"
+					impersonate = header
+				}
+				t.Run(name, func(t *testing.T) {
+					got := runSetUserContext(t, operatorClaims("u-"+u.systemRole, u.systemRole, u.member), u.canAdminTenants, http.MethodGet, header, impersonate)
 
-				var want tenantOutcome
-				switch {
-				case header == "" && u.member:
-					want = tenantOutcome{tenant: homeTenant}
-				case header == "":
-					want = tenantOutcome{} // no tenant: only RequireGlobal routes run
-				case header == homeTenant && u.member:
-					want = tenantOutcome{tenant: homeTenant}
-				case header == ghostTenant:
-					want = tenantOutcome{status: http.StatusForbidden}
-				case u.canAdminTenants:
-					want = tenantOutcome{tenant: header, impersonating: true, audits: 1}
-				default:
-					want = tenantOutcome{status: http.StatusForbidden}
-				}
-				if got != want {
-					t.Fatalf("got %+v, want %+v", got, want)
-				}
-			})
+					var want tenantOutcome
+					switch {
+					case header == "" && u.member:
+						want = tenantOutcome{tenant: homeTenant}
+					case header == "":
+						want = tenantOutcome{} // no tenant: only RequireGlobal routes run
+					case header == homeTenant && u.member:
+						// A member is a member: the opt-in changes nothing.
+						want = tenantOutcome{tenant: homeTenant}
+					case header == ghostTenant:
+						want = tenantOutcome{status: http.StatusForbidden}
+					case u.canAdminTenants && optIn:
+						want = tenantOutcome{tenant: header, impersonating: true, audits: 1}
+					default:
+						// Not a member and no explicit opt-in (or no right to
+						// it): refused, even for system.tenants.admin.
+						want = tenantOutcome{status: http.StatusForbidden}
+					}
+					if got != want {
+						t.Fatalf("got %+v, want %+v", got, want)
+					}
+				})
+			}
 		}
+	}
+}
+
+// TestSetUserContext_ImpersonationOptInMustNameTheRequestedTenant: the
+// opt-in names the tenant it consents to. One that names another tenant
+// than X-Tenant-ID, or comes without X-Tenant-ID, consents to nothing the
+// request asks for: 403, no impersonation, no audit row — and never the
+// home tenant.
+func TestSetUserContext_ImpersonationOptInMustNameTheRequestedTenant(t *testing.T) {
+	admin := operatorClaims("u-admin", "administrator", true)
+	for _, tc := range []struct {
+		name, header, impersonate string
+	}{
+		{"opt-in for another tenant", otherTenant, ghostTenant},
+		{"opt-in for the home tenant, header of another", otherTenant, homeTenant},
+		{"opt-in without X-Tenant-ID", "", otherTenant},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runSetUserContext(t, admin, true, http.MethodGet, tc.header, tc.impersonate)
+			if want := (tenantOutcome{status: http.StatusForbidden}); got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 
@@ -155,7 +196,7 @@ func TestSetUserContext_WriteWithOtherTenantHeaderNeverLandsInHomeTenant(t *test
 		{"manager", "manager", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := runSetUserContext(t, operatorClaims("u-"+tc.systemRole, tc.systemRole, true), tc.canAdminTenants, http.MethodPost, otherTenant)
+			got := runSetUserContext(t, operatorClaims("u-"+tc.systemRole, tc.systemRole, true), tc.canAdminTenants, http.MethodPost, otherTenant, otherTenant)
 			if got.status == 0 && got.tenant == homeTenant {
 				t.Fatalf("a write sent with X-Tenant-ID=%s ran in the home tenant %s", otherTenant, homeTenant)
 			}
@@ -176,7 +217,8 @@ func TestSetUserContext_PINSessionNeverImpersonates(t *testing.T) {
 	for _, member := range []bool{true, false} {
 		claims := operatorClaims("u-pin", "administrator", member)
 		claims.AMR = []string{"pin"}
-		got := runSetUserContext(t, claims, true, http.MethodGet, otherTenant)
+		// With the explicit opt-in too: a PIN session never impersonates.
+		got := runSetUserContext(t, claims, true, http.MethodGet, otherTenant, otherTenant)
 		if want := (tenantOutcome{status: http.StatusForbidden}); got != want {
 			t.Fatalf("member=%v: got %+v, want %+v", member, got, want)
 		}

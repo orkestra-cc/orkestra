@@ -998,6 +998,15 @@ func (s *userService) RecordFailedPIN(ctx context.Context, userUUID string) (int
 	return n, asUserNotFound(err)
 }
 
+// ReserveFailedPIN implements iface.PINAttemptReserver.
+func (s *userService) ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	if userUUID == "" || expectedHash == "" {
+		return 0, ErrInvalidInput
+	}
+	n, err := s.userRepo.ReserveFailedPIN(ctx, userUUID, expectedHash)
+	return n, asUserNotFound(err)
+}
+
 // LockPIN implements iface.PINCredentialStore.
 func (s *userService) LockPIN(ctx context.Context, userUUID, expectedHash string, until time.Time) error {
 	if userUUID == "" || expectedHash == "" {
@@ -1014,7 +1023,10 @@ func (s *userService) ClearFailedPINs(ctx context.Context, userUUID string) erro
 	return s.userRepo.ClearFailedPINs(ctx, userUUID)
 }
 
-var _ iface.PINCredentialStore = (*userService)(nil)
+var (
+	_ iface.PINCredentialStore = (*userService)(nil)
+	_ iface.PINAttemptReserver = (*userService)(nil)
+)
 
 // ClearFailedLogins delegates to the repository.
 func (s *userService) ClearFailedLogins(ctx context.Context, userUUID string) error {
@@ -1023,6 +1035,41 @@ func (s *userService) ClearFailedLogins(ctx context.Context, userUUID string) er
 	}
 	return s.userRepo.ClearFailedLogins(ctx, userUUID)
 }
+
+// ReserveFailedLogin implements iface.LoginAttemptReserver.
+func (s *userService) ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	if userUUID == "" || expectedHash == "" {
+		return 0, ErrInvalidInput
+	}
+	n, err := s.userRepo.ReserveFailedLogin(ctx, userUUID, expectedHash)
+	return n, asUserNotFound(err)
+}
+
+// ReleaseFailedLogin implements iface.LoginAttemptReserver.
+func (s *userService) ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error {
+	if userUUID == "" || expectedHash == "" {
+		return ErrInvalidInput
+	}
+	return s.userRepo.ReleaseFailedLogin(ctx, userUUID, expectedHash, attempt)
+}
+
+// LockLogin implements iface.LoginAttemptReserver.
+func (s *userService) LockLogin(ctx context.Context, userUUID, expectedHash string, attempt int, until time.Time) error {
+	if userUUID == "" || expectedHash == "" {
+		return ErrInvalidInput
+	}
+	return s.userRepo.LockLogin(ctx, userUUID, expectedHash, attempt, until)
+}
+
+// ClearExpiredLoginLock implements iface.LoginAttemptReserver.
+func (s *userService) ClearExpiredLoginLock(ctx context.Context, userUUID string, expired time.Time) error {
+	if userUUID == "" {
+		return ErrInvalidInput
+	}
+	return s.userRepo.ClearExpiredLoginLock(ctx, userUUID, expired)
+}
+
+var _ iface.LoginAttemptReserver = (*userService)(nil)
 
 // StartMFAGraceIfUnset stamps the MFA grace timestamp only when it isn't
 // already set. Called on first login of a privileged user without a factor,

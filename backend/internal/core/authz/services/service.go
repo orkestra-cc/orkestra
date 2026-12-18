@@ -259,8 +259,13 @@ type repoBackend interface {
 // generation-keyed (see the Cache section below), so an invalidation is
 // one atomic INCR rather than a scan-and-delete.
 type Service struct {
-	repo  repoBackend
-	redis module.RedisClient
+	repo repoBackend
+	// crossTenantBindingsLogged holds the UUIDs of the bindings to a custom
+	// role of another tenant that GetEffectivePermissions has already
+	// reported, so each is logged once per process however often it is
+	// read (see ignoreCrossTenantBinding).
+	crossTenantBindingsLogged sync.Map
+	redis                     module.RedisClient
 	// mget is redis narrowed to the optional MGET extension, resolved
 	// once by setRedis. Nil when the configured client does not provide
 	// MGET, which disables the cache entirely (see MultiGetRedisClient).
@@ -1005,6 +1010,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		if err != nil || !role.IsActive {
 			continue
 		}
+		if s.ignoreCrossTenantBinding(b, role) {
+			continue
+		}
 		for _, p := range role.Permissions {
 			perms[p] = struct{}{}
 		}
@@ -1056,6 +1064,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 			if err != nil || !role.IsActive {
 				continue
 			}
+			if s.ignoreCrossTenantBinding(b, role) {
+				continue
+			}
 			for _, p := range role.Permissions {
 				if p == "*" {
 					continue
@@ -1100,6 +1111,26 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		s.cacheSetAt(ctx, g, u, userUUID, tenantID, out)
 	}
 	return out, nil
+}
+
+// ignoreCrossTenantBinding reports whether binding b points at a custom
+// role of another tenant (roleInBindingTenant), in which case it conveys
+// nothing. The write path refuses that shape; this is the defense for rows
+// written before it did. Each such binding is logged once per process,
+// with the binding, its tenant and the role's ids only — no holder
+// identifier: the binding id is enough to find the row.
+func (s *Service) ignoreCrossTenantBinding(b models.Binding, role *models.Role) bool {
+	if roleInBindingTenant(role, b.TenantID) {
+		return false
+	}
+	if _, seen := s.crossTenantBindingsLogged.LoadOrStore(b.UUID, struct{}{}); !seen && s.logger != nil {
+		s.logger.Warn("authz: ignoring a binding to a custom role of another tenant",
+			slog.String("binding", b.UUID),
+			slog.String("bindingTenant", b.TenantID),
+			slog.String("role", role.UUID),
+			slog.String("roleTenant", role.TenantID))
+	}
+	return true
 }
 
 func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.PermissionSpec) error {
@@ -1341,6 +1372,8 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 	}
 	perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleCreated, auditResourceRole, "", err,
+			map[string]any{"name": name})
 		return nil, err
 	}
 	role := &models.Role{
@@ -1454,6 +1487,8 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		// (edge case 13).
 		perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 		if err != nil {
+			s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
+				map[string]any{"name": existing.Name})
 			return nil, err
 		}
 		fields["permissions"] = perms
@@ -1731,6 +1766,11 @@ func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, ta
 			}
 			return false, err
 		}
+		// A custom role of another tenant conveys nothing here
+		// (ignoreCrossTenantBinding), so it weighs nothing either.
+		if !roleInBindingTenant(role, tenantID) {
+			continue
+		}
 		if !s.tenantRoleCoveredBy(role, perms) {
 			return false, nil
 		}
@@ -1913,6 +1953,17 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 	if err != nil {
 		return nil, err
 	}
+	// Tenant rule: inside a tenant a binding takes a role of the global
+	// catalog or a custom role of that same tenant, never one of another
+	// tenant — whoever manages that tenant could widen it afterwards, past
+	// the cascade rule below, and reach this one. A global binding takes
+	// catalog roles only: the separation rule below tells platform roles
+	// apart by name, and a custom role may be named "manager". Answered as
+	// a role that does not exist, and before the active check, so the
+	// answer reveals nothing about roles elsewhere.
+	if !roleInBindingTenant(role, tenantID) {
+		return nil, repository.ErrNotFound
+	}
 	if !role.IsActive {
 		return nil, ErrRoleInactive
 	}
@@ -1965,6 +2016,7 @@ func (s *Service) afterBindingGrant(ctx context.Context, userUUID, roleName stri
 func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, error) {
 	role, err := s.validateBindingGrant(ctx, tenantID, grantedBy, input)
 	if err != nil {
+		s.emitGrantDenied(ctx, tenantID, grantedBy, input, err)
 		return nil, err
 	}
 	b := &models.Binding{
@@ -2157,6 +2209,11 @@ func (s *Service) assertBindingRevocable(ctx context.Context, tenantID, bindingU
 			return nil
 		}
 		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	// A binding to a custom role of another tenant confers nothing
+	// (ignoreCrossTenantBinding): revocable like one to a deleted role.
+	if !roleInBindingTenant(role, tenantID) {
+		return nil
 	}
 	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
 	if err != nil {
@@ -2729,6 +2786,16 @@ func validateBindingScope(role *models.Role, tenantID string) error {
 		return ErrTenantRoleNotGrantableGlobally
 	}
 	return nil
+}
+
+// roleInBindingTenant reports whether a binding scoped to tenantID ("" for
+// a global binding) may point at role: a role of the global catalog
+// (tenantId "") or a custom role of that same tenant. The single answer the
+// write path (validateBindingGrant) and every read of a binding's role
+// share, so a binding to a custom role of another tenant is refused when
+// written and conveys nothing if one is already in the data.
+func roleInBindingTenant(role *models.Role, tenantID string) bool {
+	return role != nil && (role.TenantID == "" || role.TenantID == tenantID)
 }
 
 // validateBindingCascade enforces the cascade rule: every permission the

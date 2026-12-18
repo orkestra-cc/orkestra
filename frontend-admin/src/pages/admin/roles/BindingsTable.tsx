@@ -3,6 +3,7 @@ import { Button, Spinner } from 'react-bootstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
+import { resolveErrorMessage } from 'helpers/errorMessage';
 import { ColumnDef } from '@tanstack/react-table';
 import SubtleBadge from 'components/common/SubtleBadge';
 import AdvanceTable from 'components/common/advance-table/AdvanceTable';
@@ -246,10 +247,14 @@ function shortUUID(uuid: string, dash: string): string {
   return uuid.slice(0, 8) + '…' + uuid.slice(-4);
 }
 
+// A code the console translates (errors.<code>, e.g.
+// authz.role_not_changeable) wins over the backend's English detail.
 function extractError(err: unknown, unknownLabel: string): string {
   if (err && typeof err === 'object' && 'data' in err) {
-    const data = (err as { data?: { detail?: string; title?: string } }).data;
-    return data?.detail || data?.title || unknownLabel;
+    const data = (
+      err as { data?: { code?: string; detail?: string; title?: string } }
+    ).data;
+    return resolveErrorMessage(data, data?.title || unknownLabel);
   }
   return String(err);
 }

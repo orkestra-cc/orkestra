@@ -322,6 +322,12 @@ const TenantSingleModeConflict = "tenant.single_mode_conflict"
 // transferred. 409.
 const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 
+// TenantPurgeIncomplete signals that a purge is recorded — the tenant is
+// purged and stays so — but at least one module kept rows of the tenant
+// (an owner under legal hold, a failed delete). Repeating the purge re-runs
+// the module purges only. 409.
+const TenantPurgeIncomplete = "tenant.purge_incomplete"
+
 // TenantPrimaryOwnerProtected signals that a caller acting with tenant
 // permissions alone tried to remove the tenant's primary owner
 // (tenant.ownerUserUUID) from its members, or to revoke the primary owner's
@@ -379,6 +385,13 @@ const TenantInviteExpired = "tenant.invite_expired"
 // TenantInviteAlreadyAccepted signals that a tenant invite token was already
 // redeemed. 409.
 const TenantInviteAlreadyAccepted = "tenant.invite_already_accepted"
+
+// TenantNotMember signals that the request's X-Tenant-ID names a tenant the
+// caller's token holds no membership in, and the caller may not impersonate
+// it (no system.tenants.admin). Emitted by the auth middleware before any
+// handler runs; the console reads it as "the workspace I am sending is no
+// longer mine" and re-checks its workspace against GET /v1/tenants. 403.
+const TenantNotMember = "tenant.not_member"
 
 // --- user ---
 

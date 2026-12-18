@@ -41,7 +41,7 @@ func (s *Service) ActiveRoleIDs(ctx context.Context, userUUID, tenantID string) 
 			}
 			return nil, err
 		}
-		if !role.IsActive || (role.TenantID != "" && role.TenantID != tenantID) {
+		if !role.IsActive || !roleInBindingTenant(role, tenantID) {
 			continue
 		}
 		seen[b.RoleUUID] = struct{}{}

@@ -115,14 +115,18 @@ func TestRefreshRepository_ActiveTokensByUserReportsCursorFailure(t *testing.T) 
 		t.Run(method, func(t *testing.T) {
 			repo, cleanup := liveRefreshRepository(t)
 			defer cleanup()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
 			// More than Mongo's default first batch ensures a live server cursor.
+			// The seeding carries no deadline of its own: 150 sequential writes
+			// take about a second on an idle host and well over ten on a loaded
+			// one, and the deadline below exists to bound the cursor wait, not
+			// the setup. `go test -timeout` still bounds a hung server.
 			for i := 0; i < 150; i++ {
-				if err := repo.CreateRefreshToken(ctx, refreshRaceDoc(fmt.Sprintf("cursor-%d", i), "")); err != nil {
+				if err := repo.CreateRefreshToken(context.Background(), refreshRaceDoc(fmt.Sprintf("cursor-%d", i), "")); err != nil {
 					t.Fatal(err)
 				}
 			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			uri := os.Getenv("MONGO_TEST_URI")
 			if uri == "" {
 				uri = os.Getenv("MONGO_URI")

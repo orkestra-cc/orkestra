@@ -445,6 +445,9 @@ func (downChallengeStore) DeleteByPattern(context.Context, string) error {
 func (downChallengeStore) Incr(context.Context, string, time.Duration) (int64, error) {
 	return 0, errStoreDown
 }
+func (downChallengeStore) IncrWhileExists(context.Context, string, string, time.Duration) (int64, error) {
+	return 0, errStoreDown
+}
 
 func silentTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))

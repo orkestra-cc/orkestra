@@ -156,15 +156,15 @@ const TenantDetailModal: React.FC<Props> = ({
                   {t('adminTenants.detailModal.deleteButton')}
                 </Button>
               )}
-              {org.status !== 'purged' && (
-                <Button variant="danger" size="sm" onClick={() => onPurge(org)}>
-                  <FontAwesomeIcon
-                    icon="exclamation-triangle"
-                    className="me-1"
-                  />
-                  {t('adminTenants.detailModal.purgeButton')}
-                </Button>
-              )}
+              {/* A purged tenant keeps the action as "repeat purge": it
+                  re-runs the module purges a first purge left incomplete
+                  (409 tenant.purge_incomplete), and nothing else. */}
+              <Button variant="danger" size="sm" onClick={() => onPurge(org)}>
+                <FontAwesomeIcon icon="exclamation-triangle" className="me-1" />
+                {org.status === 'purged' || org.purgedAt
+                  ? t('adminTenants.detailModal.repeatPurgeButton')
+                  : t('adminTenants.detailModal.purgeButton')}
+              </Button>
             </>
           )}
           {org.status === 'purged' && org.purgedAt && (

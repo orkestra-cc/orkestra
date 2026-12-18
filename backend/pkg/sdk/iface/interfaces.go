@@ -241,12 +241,66 @@ type PINCredentialStore interface {
 	ClearFailedPINs(ctx context.Context, userUUID string) error
 }
 
+// PINAttemptReserver is an optional companion of PINCredentialStore,
+// resolved by the auth module with a type assertion on the same store
+// (additive: a store without it keeps working, with the weaker
+// RecordFailedPIN reservation and one WARN at wiring).
+type PINAttemptReserver interface {
+	// ReserveFailedPIN is RecordFailedPIN bound to the PIN hash the
+	// sign-in read: it increments PINFailedCount and returns the NEW value
+	// only while the stored hash is still expectedHash, in one atomic
+	// write. ErrPINChanged when the PIN was removed or replaced meanwhile:
+	// nothing is counted, so an attempt that started before the change is
+	// never verified against a PIN that is gone and never restarts the
+	// counter a removal cleared or a new PIN reset. ErrUserNotFound for a
+	// missing or deleted row.
+	ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error)
+}
+
+// LoginAttemptReserver is an optional companion of UserProvider, resolved
+// by the auth module with a type assertion on the tier's provider
+// (additive: UserProvider is implemented by forks and stays additive-only;
+// a provider without it keeps the unbound RecordFailedLogin path, with one
+// WARN at wiring). It binds the durable password lockout
+// (FailedLoginCount/LockedUntil) to the attempt that reads it, so a
+// parallel burst of sign-ins cannot all be verified on the same count.
+type LoginAttemptReserver interface {
+	// ReserveFailedLogin counts one password attempt BEFORE it is
+	// verified: it increments FailedLoginCount and returns the NEW value
+	// only while the stored password hash is still expectedHash, the one
+	// the attempt read, in one atomic write. ErrPasswordChanged when the
+	// password was replaced or removed meanwhile (nothing counted);
+	// ErrUserNotFound for a missing or deleted row.
+	ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error)
+	// ReleaseFailedLogin takes back reservation number attempt of a
+	// password that verified: it decrements FailedLoginCount while the
+	// hash is still expectedHash and the count is at least attempt. A run
+	// that ended since (a success, a cleared lock) is left alone.
+	ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error
+	// LockLogin sets LockedUntil while the hash is still expectedHash, the
+	// count is at least attempt and no lock is live: a failed attempt
+	// never locks a newer password, never re-locks an account whose run a
+	// success or an expired-lock clear ended since, and never extends a
+	// live lock.
+	LockLogin(ctx context.Context, userUUID, expectedHash string, attempt int, until time.Time) error
+	// ClearExpiredLoginLock resets FailedLoginCount and removes LockedUntil
+	// only while LockedUntil is still expired, the value the attempt read:
+	// the requests of a burst that all read the same expired lock clear it
+	// once, instead of each restarting the count at zero.
+	ClearExpiredLoginLock(ctx context.Context, userUUID string, expired time.Time) error
+}
+
+// ErrPasswordChanged reports that a conditional password-lockout write
+// (LoginAttemptReserver) found another password hash than the one it was
+// bound to.
+var ErrPasswordChanged = errors.New("password changed since it was read")
+
 // ErrUsernameAmbiguous reports that more than one live user of a tier
 // carries the same username, so a username-keyed sign-in cannot pick one.
 var ErrUsernameAmbiguous = errors.New("username matches more than one user")
 
-// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN)
-// found another PIN hash than the one it was bound to.
+// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN,
+// ReserveFailedPIN) found another PIN hash than the one it was bound to.
 var ErrPINChanged = errors.New("pin changed since it was read")
 
 // ---------------------------------------------------------------------------

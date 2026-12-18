@@ -65,6 +65,12 @@ type UserRepository interface {
 	MarkEmailVerified(ctx context.Context, userUUID string) error
 	RecordFailedLogin(ctx context.Context, userUUID string, lockUntil *time.Time) error
 	ClearFailedLogins(ctx context.Context, userUUID string) error
+	// iface.LoginAttemptReserver: the same counter and lock, bound to the
+	// password hash (and the count, and the expired lock) the attempt read.
+	ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error)
+	ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error
+	LockLogin(ctx context.Context, userUUID, expectedHash string, attempt int, until time.Time) error
+	ClearExpiredLoginLock(ctx context.Context, userUUID string, expired time.Time) error
 
 	// PIN-auth operations (iface.PINCredentialStore). The PIN failure
 	// counter and lock are separate fields from the password ones.
@@ -73,6 +79,7 @@ type UserRepository interface {
 	SetPINHash(ctx context.Context, userUUID, hash string) error
 	ClearPIN(ctx context.Context, userUUID, expectedHash string) error
 	RecordFailedPIN(ctx context.Context, userUUID string) (int, error)
+	ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error)
 	LockPIN(ctx context.Context, userUUID, expectedHash string, until time.Time) error
 	ClearFailedPINs(ctx context.Context, userUUID string) error
 
@@ -1166,6 +1173,114 @@ func (r *mongoUserRepository) ClearFailedLogins(ctx context.Context, userUUID st
 	return nil
 }
 
+// ReserveFailedLogin is RecordFailedLogin bound to the password hash the
+// attempt read, done BEFORE the attempt is verified: one FindOneAndUpdate
+// that increments failedLoginCount and returns the new value only while
+// passwordHash is still expectedHash (iface.ErrPasswordChanged otherwise,
+// nothing counted).
+func (r *mongoUserRepository) ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	filter := bson.M{
+		"uuid":         userUUID,
+		"deletedAt":    bson.M{"$exists": false},
+		"passwordHash": expectedHash,
+	}
+	update := bson.M{
+		"$inc": bson.M{"failedLoginCount": 1},
+		"$set": bson.M{"updatedAt": time.Now()},
+	}
+	var out struct {
+		FailedLoginCount int `bson:"failedLoginCount"`
+	}
+	//tenantscope:allow user rows are global per tier, keyed on the user, never tenant-scoped
+	err := r.collection.FindOneAndUpdate(ctx, filter, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After).SetProjection(bson.M{"failedLoginCount": 1})).Decode(&out)
+	if err == mongo.ErrNoDocuments {
+		return 0, r.missOnPasswordHash(ctx, userUUID)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reserve failed login: %w", err)
+	}
+	return out.FailedLoginCount, nil
+}
+
+// ReleaseFailedLogin takes back reservation number attempt of a password
+// that verified, while the hash is unchanged and the run it belonged to has
+// not been cleared since (failedLoginCount >= attempt).
+func (r *mongoUserRepository) ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error {
+	filter := bson.M{
+		"uuid":             userUUID,
+		"deletedAt":        bson.M{"$exists": false},
+		"passwordHash":     expectedHash,
+		"failedLoginCount": bson.M{"$gte": attempt},
+	}
+	update := bson.M{
+		"$inc": bson.M{"failedLoginCount": -1},
+		"$set": bson.M{"updatedAt": time.Now()},
+	}
+	//tenantscope:allow user rows are global per tier, keyed on the user, never tenant-scoped
+	if _, err := r.collection.UpdateOne(ctx, filter, update); err != nil {
+		return fmt.Errorf("release failed login: %w", err)
+	}
+	return nil
+}
+
+// LockLogin sets lockedUntil for failed attempt number attempt: only while
+// the hash is unchanged, the run has not been cleared since, and no lock is
+// live (a lock never extends itself).
+func (r *mongoUserRepository) LockLogin(ctx context.Context, userUUID, expectedHash string, attempt int, until time.Time) error {
+	now := time.Now()
+	filter := bson.M{
+		"uuid":             userUUID,
+		"deletedAt":        bson.M{"$exists": false},
+		"passwordHash":     expectedHash,
+		"failedLoginCount": bson.M{"$gte": attempt},
+		"$or": bson.A{
+			bson.M{"lockedUntil": bson.M{"$exists": false}},
+			bson.M{"lockedUntil": nil},
+			bson.M{"lockedUntil": bson.M{"$lte": now}},
+		},
+	}
+	//tenantscope:allow user rows are global per tier, keyed on the user, never tenant-scoped
+	if _, err := r.collection.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"lockedUntil": until, "updatedAt": now}}); err != nil {
+		return fmt.Errorf("lock login: %w", err)
+	}
+	return nil
+}
+
+// ClearExpiredLoginLock resets the counter and removes the lock only while
+// lockedUntil is still the expired value the attempt read: of a burst that
+// read the same expired lock, one request clears it.
+func (r *mongoUserRepository) ClearExpiredLoginLock(ctx context.Context, userUUID string, expired time.Time) error {
+	filter := bson.M{
+		"uuid":        userUUID,
+		"deletedAt":   bson.M{"$exists": false},
+		"lockedUntil": expired,
+	}
+	update := bson.M{
+		"$set":   bson.M{"failedLoginCount": 0, "updatedAt": time.Now()},
+		"$unset": bson.M{"lockedUntil": ""},
+	}
+	//tenantscope:allow user rows are global per tier, keyed on the user, never tenant-scoped
+	if _, err := r.collection.UpdateOne(ctx, filter, update); err != nil {
+		return fmt.Errorf("clear expired login lock: %w", err)
+	}
+	return nil
+}
+
+// missOnPasswordHash tells a live user whose password changed from a
+// missing or deleted one, after a hash-bound write matched nothing.
+func (r *mongoUserRepository) missOnPasswordHash(ctx context.Context, userUUID string) error {
+	//tenantscope:allow user rows are global per tier, keyed on the user, never tenant-scoped
+	n, err := r.collection.CountDocuments(ctx, bson.M{"uuid": userUUID, "deletedAt": bson.M{"$exists": false}})
+	if err != nil {
+		return fmt.Errorf("classify login write: %w", err)
+	}
+	if n > 0 {
+		return iface.ErrPasswordChanged
+	}
+	return ErrUserNotFound
+}
+
 // GetForPINAuth returns the single live user whose username is exactly
 // username. Usernames carry no unique index, so two matches are reported
 // as ErrUsernameAmbiguous rather than resolved to an arbitrary one.
@@ -1258,9 +1373,31 @@ func (r *mongoUserRepository) ClearPIN(ctx context.Context, userUUID, expectedHa
 // RecordFailedPIN atomically increments the PIN failure counter and
 // returns the new value.
 func (r *mongoUserRepository) RecordFailedPIN(ctx context.Context, userUUID string) (int, error) {
+	return r.incPINFailures(ctx, userUUID, nil)
+}
+
+// ReserveFailedPIN is RecordFailedPIN bound to the PIN hash the sign-in
+// read: the increment happens only while that hash is still stored, in the
+// same atomic write, so an attempt that started before the PIN was removed
+// or replaced neither counts nor restarts a cleared counter
+// (iface.ErrPINChanged).
+func (r *mongoUserRepository) ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error) {
+	n, err := r.incPINFailures(ctx, userUUID, &expectedHash)
+	if err == ErrUserNotFound {
+		return 0, r.missOnPINHash(ctx, userUUID, expectedHash)
+	}
+	return n, err
+}
+
+// incPINFailures increments the PIN failure counter, only while the stored
+// hash is *expectedHash when that is not nil, and returns the new value.
+func (r *mongoUserRepository) incPINFailures(ctx context.Context, userUUID string, expectedHash *string) (int, error) {
 	filter := bson.M{
 		"uuid":      userUUID,
 		"deletedAt": bson.M{"$exists": false},
+	}
+	if expectedHash != nil {
+		filter["pinHash"] = *expectedHash
 	}
 	update := bson.M{
 		"$inc": bson.M{"pinFailedCount": 1},

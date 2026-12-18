@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -165,7 +166,16 @@ type OAuthStateStore interface {
 	// MFA per-challenge attempt cap is the motivating case: with RMW,
 	// N parallel guesses cost one attempt instead of N.
 	Incr(ctx context.Context, key string, expiry time.Duration) (int64, error)
+	// IncrWhileExists is Incr only while the guard key still exists, in
+	// the same atomic step; ErrCounterGuardGone (nothing written) when it
+	// does not. The MFA per-challenge counter uses it with the challenge
+	// as the guard: a guess that lands after its challenge was consumed or
+	// destroyed must not recreate a counter for it.
+	IncrWhileExists(ctx context.Context, key, guard string, expiry time.Duration) (int64, error)
 }
+
+// ErrCounterGuardGone reports that IncrWhileExists found no guard key.
+var ErrCounterGuardGone = errors.New("counter guard key is gone")
 
 type oAuthStateService struct {
 	store OAuthStateStore
@@ -436,6 +446,42 @@ func (r *RedisOAuthStateStore) Incr(ctx context.Context, key string, expiry time
 	return n, nil
 }
 
+// incrWhileExistsScript is attemptScript's increment behind an EXISTS
+// check on the guard, in one EVAL.
+//
+// KEYS[1] counter key, KEYS[2] guard key
+// ARGV[1] window in milliseconds
+// returns {count, ttlMillis}; {0, -3} when the guard does not exist.
+const incrWhileExistsScript = `
+if redis.call('EXISTS', KEYS[2]) == 0 then return {0, -3} end
+local n = redis.call('INCR', KEYS[1])
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {n, ttl}
+`
+
+// IncrWhileExists implements OAuthStateStore.
+func (r *RedisOAuthStateStore) IncrWhileExists(ctx context.Context, key, guard string, expiry time.Duration) (int64, error) {
+	if expiry <= 0 {
+		expiry = MFAChallengeTTL
+	}
+	raw, err := r.client.Eval(ctx, incrWhileExistsScript, []string{key, guard}, expiry.Milliseconds())
+	if err != nil {
+		return 0, err
+	}
+	n, ttl, err := parseAttemptResult(raw)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 && ttl == -3 {
+		return 0, ErrCounterGuardGone
+	}
+	return n, nil
+}
+
 func (r *RedisOAuthStateStore) DeleteByPattern(ctx context.Context, pattern string) error {
 	keys, err := r.client.Keys(ctx, pattern)
 	if err != nil {
@@ -541,6 +587,11 @@ func GenerateSecureState() (string, error) {
 func (m *MemoryOAuthStateStore) Incr(_ context.Context, key string, expiry time.Duration) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.incrLocked(key, expiry)
+}
+
+// incrLocked is Incr with m.mu already held.
+func (m *MemoryOAuthStateStore) incrLocked(key string, expiry time.Duration) (int64, error) {
 	if exp, ok := m.expiry[key]; ok && time.Now().After(exp) {
 		delete(m.states, key)
 		delete(m.expiry, key)
@@ -559,4 +610,22 @@ func (m *MemoryOAuthStateStore) Incr(_ context.Context, key string, expiry time.
 		m.expiry[key] = time.Now().Add(expiry)
 	}
 	return n, nil
+}
+
+// IncrWhileExists implements OAuthStateStore with the Redis semantics: an
+// expired guard counts as gone.
+func (m *MemoryOAuthStateStore) IncrWhileExists(_ context.Context, key, guard string, expiry time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	exp, hasExp := m.expiry[guard]
+	_, exists := m.states[guard]
+	if exists && hasExp && time.Now().After(exp) {
+		delete(m.states, guard)
+		delete(m.expiry, guard)
+		exists = false
+	}
+	if !exists {
+		return 0, ErrCounterGuardGone
+	}
+	return m.incrLocked(key, expiry)
 }

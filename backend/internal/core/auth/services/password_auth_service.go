@@ -650,12 +650,18 @@ func (s *PasswordAuthService) Login(ctx context.Context, in LoginInput) (*authMo
 		return nil, ErrInvalidCredentials
 	}
 
+	attempt, refusal := s.reserveVerify(ctx, in.IP, user, in.Password)
+	if refusal != "" {
+		s.emitLoginFailed(ctx, email, user.UUID, in.IP, refusal)
+		return nil, ErrInvalidCredentials
+	}
 	ok, err := s.passwordService.Verify(in.Password, user.PasswordHash)
 	if err != nil || !ok {
-		s.recordVerifyFailure(ctx, in.IP, user)
+		s.recordVerifyFailure(ctx, in.IP, user, attempt)
 		s.emitLoginFailed(ctx, email, user.UUID, in.IP, "bad_password")
 		return nil, ErrInvalidCredentials
 	}
+	s.releaseVerified(ctx, user, attempt)
 
 	if s.requireEmailVerification && !user.EmailVerified {
 		s.emitLoginFailed(ctx, email, user.UUID, in.IP, "email_unverified")
@@ -1471,9 +1477,17 @@ func (s *PasswordAuthService) ChangePassword(ctx context.Context, in ChangePassw
 		s.dummyVerify(current)
 		return LockedAfter(v.RetryAfter)
 	}
-	ok, err := s.passwordService.Verify(current, user.PasswordHash)
-	if err != nil || !ok {
-		s.recordVerifyFailure(ctx, in.IP, user)
+	attempt, refusal := s.reserveVerify(ctx, in.IP, user, current)
+	ok := false
+	if refusal == "" {
+		ok, err = s.passwordService.Verify(current, user.PasswordHash)
+		if err != nil || !ok {
+			s.recordVerifyFailure(ctx, in.IP, user, attempt)
+		} else {
+			s.releaseVerified(ctx, user, attempt)
+		}
+	}
+	if refusal != "" || err != nil || !ok {
 		s.emitAudit(ctx, iface.AuditEvent{
 			ActorUserID:  user.UUID,
 			ActorEmail:   user.Email,
@@ -1663,9 +1677,17 @@ func (s *PasswordAuthService) ConfirmPasswordWithSecurity(ctx context.Context, u
 		s.dummyVerify(password)
 		return nil, LockedAfter(v.RetryAfter)
 	}
-	ok, err := s.passwordService.Verify(password, user.PasswordHash)
-	if err != nil || !ok {
-		s.recordVerifyFailure(ctx, security.IPAddress, user)
+	attempt, refusal := s.reserveVerify(ctx, security.IPAddress, user, password)
+	ok := false
+	if refusal == "" {
+		ok, err = s.passwordService.Verify(password, user.PasswordHash)
+		if err != nil || !ok {
+			s.recordVerifyFailure(ctx, security.IPAddress, user, attempt)
+		} else {
+			s.releaseVerified(ctx, user, attempt)
+		}
+	}
+	if refusal != "" || err != nil || !ok {
 		s.emitAudit(ctx, iface.AuditEvent{
 			ActorUserID:  user.UUID,
 			ActorEmail:   user.Email,
@@ -1835,7 +1857,17 @@ func (s *PasswordAuthService) durableLockOrClear(ctx context.Context, user *ifac
 		return time.Until(*user.LockedUntil), true
 	}
 	if user.LockedUntil != nil {
-		if err := s.userService.ClearFailedLogins(ctx, user.UUID); err != nil && s.logger != nil {
+		// Bound to the expired lock this request read: of a burst that all
+		// read it, one request clears it and the others leave the count
+		// the first one's run is building. An unbound clear let each of
+		// them restart the count at zero, and so be verified.
+		var err error
+		if r := s.loginReserver(); r != nil {
+			err = r.ClearExpiredLoginLock(ctx, user.UUID, *user.LockedUntil)
+		} else {
+			err = s.userService.ClearFailedLogins(ctx, user.UUID)
+		}
+		if err != nil && s.logger != nil {
 			s.logger.Warn("auth: failed to clear an expired account lock",
 				slog.String("user_uuid", user.UUID),
 				slog.String("error", err.Error()))
@@ -1868,16 +1900,124 @@ func (s *PasswordAuthService) durableLockOrClear(ctx context.Context, user *ifac
 // on each later failure for the rest of its life. Callers still own
 // their own audit emit — the three routes emit different actions on a
 // failure.
-func (s *PasswordAuthService) recordVerifyFailure(ctx context.Context, ip string, user *iface.User) {
+//
+// attempt is the count reserveVerify returned for this attempt, which has
+// already been counted: the lock decision uses it, never the count read
+// with the user, and the lock is bound to it (LockLogin). 0 means a
+// provider without iface.LoginAttemptReserver, which keeps the unbound
+// count-after-verify it had before.
+func (s *PasswordAuthService) recordVerifyFailure(ctx context.Context, ip string, user *iface.User, attempt int) {
 	emailVerdict := s.recordLoginFailure(ctx, ip, user.Email)
+	count := user.FailedLoginCount + 1
+	if attempt > 0 {
+		count = attempt
+	}
 	var lockUntil *time.Time
 	// AuthPolicyService's readers are nil-receiver safe and answer with
 	// the shipped defaults, so an unwired policy needs no guard here.
-	if emailVerdict.Locked || user.FailedLoginCount+1 >= s.policy.LockoutThreshold(ctx) {
+	if emailVerdict.Locked || count >= s.policy.LockoutThreshold(ctx) {
 		t := time.Now().Add(s.policy.LockoutDuration(ctx))
 		lockUntil = &t
 	}
+	if r := s.loginReserver(); attempt > 0 && r != nil {
+		if lockUntil != nil {
+			lctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+			defer cancel()
+			_ = r.LockLogin(lctx, user.UUID, user.PasswordHash, attempt, *lockUntil)
+		}
+		return
+	}
 	_ = s.userService.RecordFailedLogin(ctx, user.UUID, lockUntil)
+}
+
+// loginReserver is the tier's user provider as an
+// iface.LoginAttemptReserver, or nil when it predates that companion.
+func (s *PasswordAuthService) loginReserver() iface.LoginAttemptReserver {
+	r, _ := s.userService.(iface.LoginAttemptReserver)
+	return r
+}
+
+// reserveVerify counts the attempt the caller is about to verify against
+// user.PasswordHash on the durable FailedLoginCount, BEFORE the verify, in
+// one atomic write bound to that hash (iface.LoginAttemptReserver). Every
+// request of a parallel burst gets a distinct count, so at most
+// accountLockoutThreshold of them are verified between two successes;
+// counting after the verify let all of them read the same count, pass
+// every peek and be verified.
+//
+// It returns the count (the caller hands it to recordVerifyFailure or
+// releaseVerified), or a refusal: the caller must not verify and answers
+// exactly as for a wrong password, with refusal as the audit reason. A
+// refusal has already paid the dummy verification and charged the
+// counters, so it costs what a wrong password costs:
+//   - the password was replaced or removed, or the user deleted, since the
+//     user was read: nothing is counted against the new password;
+//   - the attempt could not be counted (a store error): it is not
+//     verified either, and the answer stays the wrong-password 401 — a 503
+//     for known accounts only would tell them from unknown ones, which
+//     get 401 throughout;
+//   - the count is past the threshold (a burst in flight, or a count left
+//     past it with no lock): the account is locked as the threshold-th
+//     failure locks it. The budget cannot grow with the count read: the
+//     count a request reads includes the reservations of the requests in
+//     flight, so "read count + 1" would let every late reader of a burst
+//     be verified in turn.
+//
+// A provider without the companion returns (0, ""): the unbound
+// count-after-verify of before.
+func (s *PasswordAuthService) reserveVerify(ctx context.Context, ip string, user *iface.User, password string) (int, string) {
+	r := s.loginReserver()
+	if r == nil {
+		return 0, ""
+	}
+	n, err := r.ReserveFailedLogin(ctx, user.UUID, user.PasswordHash)
+	refuse := func(reason string) (int, string) {
+		s.dummyVerify(password)
+		s.recordLoginFailure(ctx, ip, user.Email)
+		return 0, reason
+	}
+	switch {
+	case stderrors.Is(err, iface.ErrPasswordChanged), stderrors.Is(err, iface.ErrUserNotFound):
+		return refuse("password_changed_during_sign_in")
+	case err != nil:
+		if s.logger != nil {
+			s.logger.Warn("auth: password attempt not recorded; refused unverified",
+				slog.String("user_uuid", user.UUID), slog.String("error", err.Error()))
+		}
+		return refuse("attempt_not_recorded")
+	case n > s.policy.LockoutThreshold(ctx):
+		lctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+		_ = r.LockLogin(lctx, user.UUID, user.PasswordHash, n, time.Now().Add(s.policy.LockoutDuration(ctx)))
+		cancel()
+		return refuse("attempts_over_threshold")
+	}
+	return n, ""
+}
+
+// releaseVerified takes back the reservation of an attempt whose password
+// was right, so the count is what it was before the attempt, as when the
+// count followed the verify: a right password never counts as a failure,
+// whatever the route answers next (an unverified email, a reused password).
+// Detached from the request: a client that drops during the verify must
+// not leave a right password counted as a failure.
+func (s *PasswordAuthService) releaseVerified(ctx context.Context, user *iface.User, attempt int) {
+	if r := s.loginReserver(); attempt > 0 && r != nil {
+		ctx, cancel := context.WithTimeout(detached(ctx), followUpWriteTimeout)
+		defer cancel()
+		_ = r.ReleaseFailedLogin(ctx, user.UUID, user.PasswordHash, attempt)
+	}
+}
+
+// followUpWriteTimeout bounds the writes that complete an attempt already
+// reserved, once they are detached from the request.
+const followUpWriteTimeout = 5 * time.Second
+
+// detached keeps ctx's values but not its cancellation: the writes that
+// complete a reserved attempt (its release, its lock) must land even when
+// the client has gone, or the count would say something else than what
+// happened.
+func detached(ctx context.Context) context.Context {
+	return context.WithoutCancel(ctx)
 }
 
 // resetLoginFailures clears the EMAIL scope after a success. The address

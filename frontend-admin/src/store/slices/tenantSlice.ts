@@ -49,8 +49,9 @@ interface TenantState {
   error: string | null;
   /**
    * Operator-admin impersonation target. When set, baseApi stamps this as
-   * X-Tenant-ID instead of currentOrgId, and the backend honors it only for
-   * callers holding system.tenants.admin. Cleared on logout.
+   * X-Tenant-ID instead of currentOrgId, plus the X-Impersonate-Tenant-ID
+   * opt-in naming it; the backend impersonates only on that opt-in and only
+   * for callers holding system.tenants.admin. Cleared on logout.
    */
   impersonatedTenantId: string | null;
   impersonatedTenantName: string | null;

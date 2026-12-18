@@ -195,6 +195,14 @@ var ErrSlugAlreadyInUse = errors.New("tenant: slug already in use")
 // operational internal tenant before retrying the lifecycle mutation.
 var ErrDefaultReassignmentRequired = errors.New("tenant: default must be reassigned first")
 
+// ErrPurgeIncomplete is returned by PurgeTenant when the purge is committed —
+// the tenant is purged and stays so — but at least one purge hook failed, so
+// some module still holds rows of the tenant (an owner under legal hold, a
+// database error). Each failure is audited as tenant.cascade.hook_failed.
+// Calling PurgeTenant again on the purged tenant re-runs the purge hooks and
+// nothing else. Maps to 409 tenant.purge_incomplete.
+var ErrPurgeIncomplete = errors.New("tenant: purge recorded, but a module kept data of the tenant; repeat the purge")
+
 // ErrDefaultAlreadyAssigned is returned by AssignDefaultTenant when the
 // platform default pointer already names a DIFFERENT tenant than the one
 // requested (repository.AssignDefault detects this atomically inside its
@@ -1294,6 +1302,12 @@ func (s *Service) PurgeTenant(ctx context.Context, tenantUUID string) error {
 	// Both reads happen before the guarded write so the cascade context is
 	// computed against pre-mutation state.
 	existing, lookupErr := s.repo.GetTenantByUUIDIncludingDeleted(ctx, tenantUUID)
+	// A tenant whose purge already committed (status purged, or the purgedAt
+	// marker a later archive or suspend kept) is not purged twice: a repeat
+	// only re-runs the purge hooks, to finish what a failed hook left.
+	if lookupErr == nil && existing != nil && (existing.Status == models.TenantStatusPurged || existing.PurgedAt != nil) {
+		return s.repeatPurge(ctx, tenantUUID)
+	}
 	cascadeCtx := s.buildPostDeleteContext(ctx, existing, true)
 	if err := s.repo.RunDefaultGuarded(ctx, models.TenantKindInternal, tenantUUID, func(sc mongo.SessionContext) error {
 		// Inside the guard: the pointer has been read under the same
@@ -1330,8 +1344,26 @@ func (s *Service) PurgeTenant(ctx context.Context, tenantUUID string) error {
 	s.runPostDeleteHooks(ctx, cascadeCtx)
 	// tenantUUID, not cascadeCtx.TenantUUID: the latter is empty when the row
 	// lookup above failed.
-	s.runPurgeHooks(ctx, tenantUUID)
+	if failed := s.runPurgeHooks(ctx, tenantUUID); failed > 0 {
+		s.emitLifecycleOutcome(ctx, "tenant.lifecycle.purged", tenantUUID, "failure", map[string]any{"incomplete": true, "failedHooks": failed})
+		return fmt.Errorf("%w (%d module(s))", ErrPurgeIncomplete, failed)
+	}
 	s.emitLifecycle(ctx, "tenant.lifecycle.purged", tenantUUID)
+	return nil
+}
+
+// repeatPurge finishes the purge of an already purged tenant: it re-runs the
+// purge hooks — each deletes only the tenant's rows and is idempotent — and
+// nothing else: no cascade, no post-delete hook, no second crypto-shred, and
+// purgedAt keeps the first purge's time. Each repeat leaves one
+// tenant.lifecycle.purge_repeated audit row, success or failure.
+func (s *Service) repeatPurge(ctx context.Context, tenantUUID string) error {
+	failed := s.runPurgeHooks(ctx, tenantUUID)
+	if failed > 0 {
+		s.emitLifecycleOutcome(ctx, "tenant.lifecycle.purge_repeated", tenantUUID, "failure", map[string]any{"failedHooks": failed})
+		return fmt.Errorf("%w (%d module(s))", ErrPurgeIncomplete, failed)
+	}
+	s.emitLifecycleOutcome(ctx, "tenant.lifecycle.purge_repeated", tenantUUID, "success", nil)
 	return nil
 }
 
@@ -1358,6 +1390,11 @@ func (s *Service) purgeKeyID(ctx context.Context, tenantUUID string, existing *m
 
 // emitLifecycle is shared boilerplate for the status-transition emits.
 func (s *Service) emitLifecycle(ctx context.Context, action, tenantUUID string) {
+	s.emitLifecycleOutcome(ctx, action, tenantUUID, "", nil)
+}
+
+// emitLifecycleOutcome is emitLifecycle with an outcome and metadata.
+func (s *Service) emitLifecycleOutcome(ctx context.Context, action, tenantUUID, outcome string, metadata map[string]any) {
 	userUUID, email, actorType := actorFromContext(ctx)
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     tenantUUID,
@@ -1367,6 +1404,8 @@ func (s *Service) emitLifecycle(ctx context.Context, action, tenantUUID string) 
 		Action:       action,
 		ResourceType: "tenant",
 		ResourceID:   tenantUUID,
+		Outcome:      outcome,
+		Metadata:     metadata,
 	})
 }
 
@@ -1394,8 +1433,25 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantUUID string, input mod
 // UpdatePlan updates the tenant's plan label. Plan is informational only —
 // entitlements are driven by the capability projection (see HasCapability /
 // GrantCapability) and are not derived from the plan name.
+//
+// A change that succeeds leaves one tenant.plan.changed row — the action
+// the member route's refusal already records (AuditLifecycleDenied) — with
+// the plan before and after, so every route and in-process caller leaves
+// it. The plan before is read first, best effort, from the same rows the
+// write matches (soft-deleted included): a read that fails leaves the row
+// without previousPlan and never fails the change.
 func (s *Service) UpdatePlan(ctx context.Context, tenantUUID string, input models.UpdatePlanInput) error {
-	return s.repo.UpdateTenant(ctx, tenantUUID, bson.M{"plan": input.Plan})
+	md := map[string]any{"plan": input.Plan}
+	if s.auditSink != nil {
+		if prev, err := s.repo.GetTenantByUUIDIncludingDeleted(ctx, tenantUUID); err == nil && prev != nil {
+			md["previousPlan"] = prev.Plan
+		}
+	}
+	if err := s.repo.UpdateTenant(ctx, tenantUUID, bson.M{"plan": input.Plan}); err != nil {
+		return err
+	}
+	s.emitMemberAudit(ctx, tenantUUID, AuditActionTenantPlanChanged, "", "tenant", tenantUUID, md)
+	return nil
 }
 
 func (s *Service) DeleteTenant(ctx context.Context, tenantUUID string) error {
@@ -1532,15 +1588,17 @@ func (s *Service) runPostDeleteHooks(ctx context.Context, c TenantPostDeleteCont
 	}
 }
 
-// runPurgeHooks fans out a hard purge to iface.TenantPurgeHooks subscribers.
-// Best-effort like runPostDeleteHooks: an error is audited and never aborts
-// the remaining hooks or the purge.
-func (s *Service) runPurgeHooks(ctx context.Context, tenantUUID string) {
+// runPurgeHooks fans out a hard purge to iface.TenantPurgeHooks subscribers
+// and returns how many failed. An error is audited and never aborts the
+// remaining hooks or the purge; the caller reports the purge incomplete.
+func (s *Service) runPurgeHooks(ctx context.Context, tenantUUID string) int {
+	failed := 0
 	for _, hook := range s.purgeHooks {
 		if hook == nil {
 			continue
 		}
 		if err := hook(ctx, tenantUUID); err != nil {
+			failed++
 			s.emitAudit(ctx, iface.AuditEvent{
 				TenantID:     tenantUUID,
 				Action:       "tenant.cascade.hook_failed",
@@ -1551,6 +1609,7 @@ func (s *Service) runPurgeHooks(ctx context.Context, tenantUUID string) {
 			})
 		}
 	}
+	return failed
 }
 
 // TenantAdminView is a tenant plus its current member count, used by the
@@ -1881,6 +1940,7 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 		return nil, err
 	}
 	if err := s.checkInviterCanGrant(ctx, invitedBy, tenantUUID, role); err != nil {
+		s.auditInviteNotGrantable(ctx, tenantUUID, auditActionMembershipInvited, "", role, invitedBy, err)
 		return nil, err
 	}
 	raw, hash, err := generateInviteToken()
@@ -1971,6 +2031,7 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	// acceptance so an invite from before the check, or from somebody who
 	// has since lost the permissions, cannot grant more than they could.
 	if err := s.checkInviterCanGrant(ctx, inv.InvitedBy, inv.TenantUUID, role); err != nil {
+		s.auditInviteNotGrantable(ctx, inv.TenantUUID, auditActionInviteAccepted, inv.UUID, role, inv.InvitedBy, err)
 		return nil, err
 	}
 	t, err := s.repo.GetTenantByUUID(ctx, inv.TenantUUID)
@@ -2018,7 +2079,7 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     inv.TenantUUID,
 		ActorUserID:  userUUID,
-		Action:       "tenant.member.invite_accepted",
+		Action:       auditActionInviteAccepted,
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
 		Metadata:     acceptedMD,

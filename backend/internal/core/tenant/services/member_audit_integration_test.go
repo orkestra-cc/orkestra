@@ -10,6 +10,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -200,5 +201,93 @@ func TestMemberAudit_ImpersonatedWriteIsMarked(t *testing.T) {
 	}
 	if !marked {
 		t.Fatal("tenant.member.attached made impersonating is not marked")
+	}
+}
+
+// An invite naming a role the inviter could not grant (the authz cascade
+// rule, checked here because the acceptance binds as the platform granter)
+// is refused with tenant.role_not_grantable, at creation and again at
+// acceptance. Both refusals leave a denied row with what the success row
+// carries — the role and the inviter, never the invitee's e-mail — and the
+// code.
+func TestMemberAudit_InviteBeyondInviterIsDenied(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return false, nil })
+	if _, err := svc.CreateInvite(ctx, tn.UUID, "u-actor", models.InviteInput{Email: "invitee@example.test", Roles: []string{"org_owner"}}); !errors.Is(err, ErrRoleNotGrantable) {
+		t.Fatalf("CreateInvite = %v, want ErrRoleNotGrantable", err)
+	}
+	e := onlyEvent(t, sink, "tenant.membership.invited")
+	assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant_invite", "")
+	want := map[string]any{"role": "org_owner", "invitedBy": "u-actor", "code": errcode.TenantRoleNotGrantable}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+func TestMemberAudit_AcceptInviteBeyondInviterIsDenied(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return true, nil })
+	inv, err := svc.CreateInvite(ctx, tn.UUID, "u-actor", models.InviteInput{Email: "invitee@example.test", Roles: []string{"org_owner"}})
+	if err != nil {
+		t.Fatalf("CreateInvite: %v", err)
+	}
+	// The inviter has since lost what the role confers.
+	svc.SetTenantRoleGrantCheck(func(context.Context, string, string, string) (bool, error) { return false, nil })
+	// The invitee accepts: the row's actor is them, the inviter is in
+	// metadata.invitedBy.
+	actx := context.WithValue(context.Background(), ctxauth.KeyUserUUID, "u-invitee")
+	if _, err := svc.AcceptInvite(actx, "u-invitee", "invitee@example.test", inv.Token); !errors.Is(err, ErrRoleNotGrantable) {
+		t.Fatalf("AcceptInvite = %v, want ErrRoleNotGrantable", err)
+	}
+	e := onlyEvent(t, sink, "tenant.member.invite_accepted")
+	if e.TenantID != tn.UUID || e.ActorUserID != "u-invitee" || e.ActorType != "user" || e.ActorEmail != "" ||
+		e.Outcome != "denied" || e.ResourceType != "tenant_invite" || e.ResourceID != inv.UUID {
+		t.Fatalf("event = %+v, want tenant=%s actor=u-invitee outcome=denied resource=tenant_invite/%s, no e-mail", e, tn.UUID, inv.UUID)
+	}
+	want := map[string]any{"role": "org_owner", "invitedBy": "u-actor", "code": errcode.TenantRoleNotGrantable}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+// A plan change that succeeds leaves a row of the action its refusal
+// already uses (tenant.plan.changed), with the plan before and after,
+// whichever route made it.
+func TestMemberAudit_PlanChanged(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	if err := svc.UpdatePlan(ctx, tn.UUID, models.UpdatePlanInput{Plan: "free"}); err != nil {
+		t.Fatalf("UpdatePlan to free: %v", err)
+	}
+	if err := svc.UpdatePlan(ctx, tn.UUID, models.UpdatePlanInput{Plan: "pro"}); err != nil {
+		t.Fatalf("UpdatePlan to pro: %v", err)
+	}
+	var rows []iface.AuditEvent
+	for _, e := range sink.all() {
+		if e.Action == AuditActionTenantPlanChanged {
+			rows = append(rows, e)
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("%s rows = %+v, want one per change", AuditActionTenantPlanChanged, rows)
+	}
+	for i, want := range []map[string]any{
+		{"previousPlan": "", "plan": "free"},
+		{"previousPlan": "free", "plan": "pro"},
+	} {
+		assertMemberAuditHead(t, rows[i], tn.UUID, "", "tenant", tn.UUID)
+		if !reflect.DeepEqual(rows[i].Metadata, want) {
+			t.Fatalf("row %d metadata = %#v, want %#v", i, rows[i].Metadata, want)
+		}
+	}
+}
+
+// A plan change of a tenant that does not exist writes nothing and no row.
+func TestMemberAudit_PlanChangeOfMissingTenantWritesNothing(t *testing.T) {
+	svc, sink, _, ctx := memberAuditFixture(t)
+	if err := svc.UpdatePlan(ctx, "tenant-missing", models.UpdatePlanInput{Plan: "pro"}); err == nil {
+		t.Fatal("UpdatePlan of a missing tenant succeeded")
+	}
+	if got := sink.all(); len(got) != 0 {
+		t.Fatalf("events = %+v, want none", got)
 	}
 }

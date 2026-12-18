@@ -23,7 +23,15 @@ interface Props {
 // The modal implements a double-confirm: the operator must read the
 // warning AND type the tenant slug verbatim before the confirm button
 // lights up.
+//
+// On an already purged tenant the same flow is a REPEAT: the backend re-runs
+// the module purges only (no second crypto-shred), to erase what a module
+// kept the first time. Either call may answer 409 tenant.purge_incomplete:
+// the purge is recorded but some module kept data, so it is a warning naming
+// the remedy, not a failure: the tenant is purged either way.
 type Stage = 'warn' | 'type-slug';
+
+const PURGE_INCOMPLETE = 'tenant.purge_incomplete';
 
 const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
   const { t } = useTranslation();
@@ -46,6 +54,8 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
   // just fail. isDefault is derived straight from the org payload, never
   // local state.
   const isDefault = !!org.isDefault;
+  // A purged tenant later archived keeps purgedAt: the backend repeats it too.
+  const isRepeat = org.status === 'purged' || !!org.purgedAt;
   const slugMatches = typed.trim() === org.slug;
 
   const handleClose = () => {
@@ -58,11 +68,21 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
     try {
       await purgeOrg(org.id).unwrap();
       toast.success(
-        t('adminTenants.purgeModal.successToast', { name: org.name })
+        isRepeat
+          ? t('adminTenants.purgeModal.repeatSuccessToast', { name: org.name })
+          : t('adminTenants.purgeModal.successToast', { name: org.name })
       );
       onPurged?.();
       onHide();
     } catch (err: unknown) {
+      if (errorCode(err) === PURGE_INCOMPLETE) {
+        toast.warning(
+          t('adminTenants.purgeModal.incompleteToast', { name: org.name })
+        );
+        onPurged?.();
+        onHide();
+        return;
+      }
       toast.error(
         t('adminTenants.purgeModal.errorToast', {
           message: extractError(err, t)
@@ -81,7 +101,9 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
       <Modal.Header closeButton={!isLoading} className="bg-danger-subtle">
         <Modal.Title className="fs-8 text-danger">
           <FontAwesomeIcon icon="exclamation-triangle" className="me-2" />
-          {t('adminTenants.purgeModal.title')}
+          {isRepeat
+            ? t('adminTenants.purgeModal.repeatTitle')
+            : t('adminTenants.purgeModal.title')}
         </Modal.Title>
       </Modal.Header>
 
@@ -92,6 +114,11 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
               <Alert variant="warning" className="fs-10 mb-0">
                 <FontAwesomeIcon icon="info-circle" className="me-2" />
                 {t('adminTenants.default.reassignFirst')}
+              </Alert>
+            ) : isRepeat ? (
+              <Alert variant="warning" className="fs-10 mb-0">
+                <FontAwesomeIcon icon="info-circle" className="me-2" />
+                {t('adminTenants.purgeModal.repeatBody')}
               </Alert>
             ) : (
               <>
@@ -118,6 +145,7 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
                     />
                   </li>
                   <li>{t('adminTenants.purgeModal.consequenceKms')}</li>
+                  <li>{t('adminTenants.purgeModal.consequenceModules')}</li>
                   <li>{t('adminTenants.purgeModal.consequenceNoUndo')}</li>
                   <li>{t('adminTenants.purgeModal.consequenceAudit')}</li>
                 </ul>
@@ -178,7 +206,11 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
                   {t('adminTenants.purgeModal.purging')}
                 </>
               ) : (
-                <>{t('adminTenants.purgeModal.purge')}</>
+                <>
+                  {isRepeat
+                    ? t('adminTenants.purgeModal.repeatButton')
+                    : t('adminTenants.purgeModal.purge')}
+                </>
               )}
             </Button>
           </Modal.Footer>
@@ -187,6 +219,14 @@ const PurgeTenantModal: React.FC<Props> = ({ org, show, onHide, onPurged }) => {
     </Modal>
   );
 };
+
+function errorCode(err: unknown): string | undefined {
+  if (err && typeof err === 'object' && 'data' in err) {
+    const data = (err as { data?: { code?: unknown } }).data;
+    return typeof data?.code === 'string' ? data.code : undefined;
+  }
+  return undefined;
+}
 
 function extractError(err: unknown, t: (key: string) => string): string {
   if (err && typeof err === 'object' && 'data' in err) {
