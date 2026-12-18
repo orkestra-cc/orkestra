@@ -3,13 +3,19 @@ import { useRoleBasedNavigation } from 'hooks/useRoleBasedNavigation';
 import { useGetModulesQuery } from 'store/api/moduleApi';
 import { useAppSelector } from 'store/hooks';
 import { collectVisibleModuleNames } from './runtime/ModuleGlobalOverlays';
-import { activeModuleNames } from './slotContributions';
+import { moduleCatalog } from './index';
+import {
+  activeModuleNames,
+  navigationActiveModuleNames
+} from './slotContributions';
 
 /**
  * The names of the modules active for the current user (see
  * activeModuleNames): the admin module list when readable, else the modules
- * the navigation shows. null while neither is known yet. The admin module
- * list is gated on the access token like useModuleApiInjection.
+ * the navigation shows (navigationActiveModuleNames: visible items, plus the
+ * served items of a module with contributionsFollowServedNavigation). null
+ * while neither is known yet. The admin module list is gated on the access
+ * token like useModuleApiInjection.
  */
 export function useActiveModuleNames(): Set<string> | null {
   const hasAccessToken = useAppSelector(s => !!s.auth.accessToken);
@@ -26,6 +32,8 @@ export function useActiveModuleNames(): Set<string> | null {
   const {
     filteredNavigation,
     realms,
+    servedNavigation,
+    servedRealms,
     isLoading: navLoading,
     isError: navFailed
   } = useRoleBasedNavigation();
@@ -34,7 +42,20 @@ export function useActiveModuleNames(): Set<string> | null {
     const navVisible =
       navLoading || navFailed
         ? null
-        : collectVisibleModuleNames(filteredNavigation, realms);
+        : navigationActiveModuleNames(
+            collectVisibleModuleNames(filteredNavigation, realms),
+            collectVisibleModuleNames(servedNavigation, servedRealms),
+            moduleCatalog
+          );
     return activeModuleNames(admin, adminFailed, navVisible);
-  }, [admin, adminFailed, filteredNavigation, realms, navLoading, navFailed]);
+  }, [
+    admin,
+    adminFailed,
+    filteredNavigation,
+    realms,
+    servedNavigation,
+    servedRealms,
+    navLoading,
+    navFailed
+  ]);
 }

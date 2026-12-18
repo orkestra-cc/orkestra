@@ -337,9 +337,10 @@ func (h *NotificationHandler) UnsubscribePost(ctx context.Context, req *unsubscr
 	return h.consumeUnsubscribe(ctx, token)
 }
 
-// RegisterAdminRoutes registers the admin-only endpoints (delivery log,
-// templates, test email) on an API that has already been gated by the
-// administrator role middleware upstream.
+// RegisterAdminRoutes registers the admin-only reads (delivery log,
+// templates) on an API that has already been gated by notification.log.read
+// upstream. The writes beside them need their own key: see
+// RegisterAdminTemplateWriteRoutes and RegisterAdminTestEmailRoute.
 func (h *NotificationHandler) RegisterAdminRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "notifications-list",
@@ -350,15 +351,6 @@ func (h *NotificationHandler) RegisterAdminRoutes(api huma.API) {
 		Tags:        []string{"Notifications"},
 		Security:    []map[string][]string{{"bearerAuth": {}}},
 	}, h.ListNotifications)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "notifications-test",
-		Method:      http.MethodPost,
-		Path:        "/v1/notifications/test",
-		Summary:     "Send a test email using the current SMTP settings",
-		Tags:        []string{"Notifications"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
-	}, h.SendTestEmail)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "notifications-list-templates",
@@ -377,7 +369,13 @@ func (h *NotificationHandler) RegisterAdminRoutes(api huma.API) {
 		Tags:        []string{"Notifications"},
 		Security:    []map[string][]string{{"bearerAuth": {}}},
 	}, h.GetTemplate)
+}
 
+// RegisterAdminTemplateWriteRoutes registers the writes on the system
+// email templates. The caller gates them with notification.template.manage
+// on top of the admin group's notification.log.read: the delivery log's
+// read key alone must not rewrite the platform's templates.
+func (h *NotificationHandler) RegisterAdminTemplateWriteRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "notifications-update-template",
 		Method:      http.MethodPut,
@@ -395,6 +393,19 @@ func (h *NotificationHandler) RegisterAdminRoutes(api huma.API) {
 		Tags:        []string{"Notifications"},
 		Security:    []map[string][]string{{"bearerAuth": {}}},
 	}, h.DeleteTemplate)
+}
+
+// RegisterAdminTestEmailRoute registers the test email. The caller gates it
+// with notification.test on top of the admin group's notification.log.read.
+func (h *NotificationHandler) RegisterAdminTestEmailRoute(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "notifications-test",
+		Method:      http.MethodPost,
+		Path:        "/v1/notifications/test",
+		Summary:     "Send a test email using the current SMTP settings",
+		Tags:        []string{"Notifications"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, h.SendTestEmail)
 }
 
 // RegisterUserRoutes registers the per-user endpoints (preferences) on an

@@ -863,16 +863,17 @@ func TestSystemActions_NonSystemActionsUnaffected(t *testing.T) {
 
 // --- platform roles at global scope (evaluator rule 2b) -----------------
 
-// A platform manager holds read/create/update on the user keys when no
-// tenant is in scope, never delete, never a system.* action; inside a
-// tenant the system role conveys nothing (tenant_roles decide).
+// A platform manager holds read/create/update when no tenant is in scope,
+// never delete, never a system.* action, and never the platform
+// user-management keys; inside a tenant the system role conveys nothing
+// (tenant_roles decide).
 func TestPlatformManagerGlobalScope(t *testing.T) {
 	e := newTestEngine(t, "production")
 	p := Principal{UserUUID: "u1", SystemRole: "manager", MFAEnrolled: true}
 	global := Resource{}
 	tenant := Resource{TenantUUID: "t1", TenantKind: "internal", TenantStatus: "active"}
 
-	for _, action := range []string{"user.read", "user.create", "user.update", "billing.invoice.create"} {
+	for _, action := range []string{"crm.contact.read", "billing.invoice.create", "reports.definition.update", "user.self", "user.avatar.self"} {
 		if d := e.IsAuthorized(p, action, global); !d.Allowed {
 			t.Errorf("manager at global scope should be allowed %s: %+v", action, d)
 		}
@@ -880,7 +881,7 @@ func TestPlatformManagerGlobalScope(t *testing.T) {
 			t.Errorf("manager inside a tenant must NOT be allowed %s from the system role: %+v", action, d)
 		}
 	}
-	for _, action := range []string{"user.delete", "system.users.admin", "system.modules.admin", "billing.invoice.delete"} {
+	for _, action := range []string{"user.read", "user.create", "user.update", "user.delete", "system.users.admin", "system.modules.admin", "billing.invoice.delete"} {
 		if d := e.IsAuthorized(p, action, global); d.Allowed {
 			t.Errorf("manager at global scope must NOT be allowed %s: %+v", action, d)
 		}
@@ -925,7 +926,7 @@ func TestUserKeysPerPlatformRole(t *testing.T) {
 	want := map[string]map[string]bool{
 		"super_admin":   {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
 		"administrator": {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
-		"manager":       {"user.read": true, "user.create": true, "user.update": true, "user.delete": false},
+		"manager":       {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
 		"operator":      {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
 		"guest":         {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
 	}
@@ -947,7 +948,7 @@ func TestUserKeysPerPlatformRole(t *testing.T) {
 func TestABACUserAdminRequiresMFA(t *testing.T) {
 	e := newTestEngine(t, "development")
 	global := Resource{}
-	for _, role := range []string{"super_admin", "administrator", "manager"} {
+	for _, role := range []string{"super_admin", "administrator"} {
 		for _, act := range []string{"user.read", "user.create", "user.update", "user.delete"} {
 			d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: role, MFAEnrolled: false}, act, global)
 			if d.Allowed || !decidedBy(d, "abac.require_mfa_for_user_admin") {
@@ -955,9 +956,16 @@ func TestABACUserAdminRequiresMFA(t *testing.T) {
 			}
 		}
 	}
-	d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "manager", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, "user.update", global)
+	d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "administrator", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, "user.update", global)
 	if !d.Allowed {
-		t.Fatalf("manager with MFA must keep user.update at global scope: %+v", d)
+		t.Fatalf("administrator with MFA must keep user.update at global scope: %+v", d)
+	}
+	// The manager holds no user-admin key, with or without MFA.
+	for _, act := range []string{"user.read", "user.create", "user.update"} {
+		d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "manager", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, act, global)
+		if d.Allowed {
+			t.Errorf("manager with MFA must not hold %s at global scope: %+v", act, d)
+		}
 	}
 	d = e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "operator", MFAEnrolled: false}, "user.read", global)
 	if decidedBy(d, "abac.require_mfa_for_user_admin") {

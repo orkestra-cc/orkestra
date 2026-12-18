@@ -15,6 +15,7 @@ import authReducer from './slices/authSlice';
 import kanbanReducer from './slices/kanbanSlice';
 import tenantReducer from './slices/tenantSlice';
 import { baseApi } from './api/baseApi';
+import { signOutCleanup } from './signOutCleanup';
 
 const authPersistConfig = {
   key: 'orkestra-auth-storage',
@@ -50,7 +51,9 @@ export const store = configureStore({
       }
     })
       // Add RTK Query middleware
-      .concat(baseApi.middleware);
+      .concat(baseApi.middleware)
+      // Drop the tenant state and the API cache on every sign-out.
+      .prepend(signOutCleanup.middleware);
 
     return middleware;
   },

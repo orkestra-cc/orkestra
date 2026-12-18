@@ -28,6 +28,12 @@ type fakeRepo struct {
 	createBindingErr error
 	listBindingsErr  error
 	getRoleErr       error
+	// roleReads counts GetRoleByUUID calls, so a test can pin that two
+	// refusals do the same work.
+	roleReads int
+	// roleReadErrAfter, when > 0, makes every GetRoleByUUID after that
+	// many reads answer not found, as after a concurrent delete.
+	roleReadErrAfter int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -154,6 +160,10 @@ func (r *fakeRepo) GetRoleByName(_ context.Context, tenantID, name string) (*mod
 func (r *fakeRepo) GetRoleByUUID(_ context.Context, uuid string) (*models.Role, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.roleReads++
+	if r.roleReadErrAfter > 0 && r.roleReads > r.roleReadErrAfter {
+		return nil, fmt.Errorf("fakeRepo: role %q deleted meanwhile: %w", uuid, repository.ErrNotFound)
+	}
 	if r.getRoleErr != nil {
 		return nil, r.getRoleErr
 	}

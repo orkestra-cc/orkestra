@@ -99,13 +99,20 @@ const links = (items: NavItem[]): string[] =>
   items.flatMap(i => [i.to as string, ...links(i.children ?? [])]);
 
 const Probe = () => {
-  const { realms, filteredNavigation } = useRoleBasedNavigation();
+  const { realms, filteredNavigation, servedRealms, servedNavigation } =
+    useRoleBasedNavigation();
   const v2 = realms.flatMap(r => r.sections.flatMap(s => links(s.children)));
   const v1 = filteredNavigation.flatMap(g => links(g.children));
+  const servedV2 = servedRealms.flatMap(r =>
+    r.sections.flatMap(s => links(s.children))
+  );
+  const servedV1 = servedNavigation.flatMap(g => links(g.children));
   return (
     <>
       <div data-testid="v2">{v2.join(' ')}</div>
       <div data-testid="v1">{v1.join(' ')}</div>
+      <div data-testid="served-v2">{servedV2.join(' ')}</div>
+      <div data-testid="served-v1">{servedV1.join(' ')}</div>
     </>
   );
 };
@@ -172,5 +179,19 @@ describe('useRoleBasedNavigation', () => {
       '/forms/event-sites'
     );
     expect(screen.getByTestId('v2').textContent).toContain('/reports');
+  });
+
+  it('also returns the menu as served, before the page filter', async () => {
+    asAuth(['operator']);
+    render();
+    await waitFor(() =>
+      expect(screen.getByTestId('v2').textContent).not.toBe('')
+    );
+    expect(screen.getByTestId('served-v2').textContent).toBe(
+      '/crm/contacts /crm/contacts /crm/consent-requests /forms /forms /forms/event-sites /calendar /reports /user/profile'
+    );
+    expect(screen.getByTestId('served-v1').textContent).toBe(
+      '/crm/contacts /reports'
+    );
   });
 });

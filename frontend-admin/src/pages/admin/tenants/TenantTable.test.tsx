@@ -295,3 +295,63 @@ describe('TenantTable — purge from the row', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+// The plan change was reachable only from TenantDetailModal, which the list
+// pages (detailPathPrefix) never open, while the detail page shows the plan
+// read-only and points at "the row menu". The row now offers it.
+describe('TenantTable — change the plan from the row', () => {
+  const rows = () => [
+    baseOrg({ id: 't-active', name: 'Active Tenant' }),
+    baseOrg({ id: 't-default', name: 'Default Tenant', isDefault: true }),
+    baseOrg({
+      id: 't-archived',
+      name: 'Archived Tenant',
+      status: 'archived',
+      deletedAt: '2026-01-02T00:00:00Z'
+    }),
+    baseOrg({
+      id: 't-purged',
+      name: 'Purged Tenant',
+      status: 'purged',
+      purgedAt: '2026-01-03T00:00:00Z'
+    })
+  ];
+
+  it('offers it on live rows, the default included, and not on archived or purged ones', () => {
+    renderTable(rows(), { onPlanClick: vi.fn() });
+
+    for (const name of ['Active Tenant', 'Default Tenant']) {
+      expect(
+        within(rowFor(name)).getByRole('button', { name: 'Change plan' })
+      ).toBeInTheDocument();
+    }
+    for (const name of ['Archived Tenant', 'Purged Tenant']) {
+      expect(
+        within(rowFor(name)).queryByRole('button', { name: 'Change plan' })
+      ).not.toBeInTheDocument();
+    }
+  });
+
+  it('hands the row to onPlanClick and does not open the row', async () => {
+    const onPlanClick = vi.fn();
+    const onRowClick = vi.fn();
+    renderTable(rows(), { onPlanClick, onRowClick });
+
+    await userEvent.setup().click(
+      within(rowFor('Active Tenant')).getByRole('button', {
+        name: 'Change plan'
+      })
+    );
+
+    expect(onPlanClick).toHaveBeenCalledTimes(1);
+    expect(onPlanClick.mock.calls[0][0].id).toBe('t-active');
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('offers nothing without onPlanClick (caller lacks the permission)', () => {
+    renderTable(rows());
+    expect(
+      screen.queryByRole('button', { name: 'Change plan' })
+    ).not.toBeInTheDocument();
+  });
+});

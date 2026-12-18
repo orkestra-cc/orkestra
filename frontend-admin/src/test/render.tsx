@@ -14,6 +14,7 @@ import authReducer from 'store/slices/authSlice';
 import kanbanReducer from 'store/slices/kanbanSlice';
 import tenantReducer from 'store/slices/tenantSlice';
 import { baseApi } from 'store/api/baseApi';
+import { signOutCleanup } from 'store/signOutCleanup';
 
 // Plain (non-persisted) reducer mirroring src/store/index.ts. Tests should
 // be hermetic, so redux-persist is intentionally skipped — every render
@@ -32,7 +33,8 @@ export const setupStore = (preloadedState?: Partial<TestRootState>) =>
   configureStore({
     reducer: rootReducer,
     preloadedState,
-    middleware: gdm => gdm().concat(baseApi.middleware),
+    middleware: gdm =>
+      gdm().prepend(signOutCleanup.middleware).concat(baseApi.middleware),
     // Batch store notifications on a microtask instead of RTK's default
     // animation frame. The raf queue calls the unqualified global
     // `cancelAnimationFrame` from inside the frame callback, and happy-dom

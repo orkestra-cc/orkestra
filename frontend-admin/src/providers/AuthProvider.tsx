@@ -31,6 +31,15 @@ const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       // Clear any auth state
       dispatch(logoutAction());
 
+      // Already on the login page: a second redirect has nothing to add and
+      // would replace the page saved by the first with "/login". It comes
+      // when a session ends: the sign-out cleanup resets the API cache, the
+      // session check runs again and meets the same 401, and baseApi
+      // redirects once more with the page the browser is on.
+      if (location.pathname === '/login') {
+        return;
+      }
+
       // Navigate to login with the current path for redirect after login.
       //
       // `from` carries a router LOCATION, never a bare string. That is the

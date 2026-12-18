@@ -78,9 +78,12 @@ permit (
 //
 // operator and guest do not read the platform user directory: user.read
 // is excluded from their suffix permits below, as SeedSystemRoles leaves
-// it off their rows (user.cedar names who does hold it).
+// it off their rows (user.cedar names who does hold it). The manager does
+// not run platform users at all: user.read, user.create and user.update
+// are excluded from its permit, as from its seeded row.
 
-// manager: read + create + update, no delete, no admin — global scope.
+// manager: read + create + update, no delete, no admin, no platform user
+// management — global scope.
 @id("platform.manager.global_no_delete_no_admin")
 permit (
     principal,
@@ -90,6 +93,9 @@ permit (
     principal has system_role && principal.system_role == "manager" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    action != Action::"user.read" &&
+    action != Action::"user.create" &&
+    action != Action::"user.update" &&
     context has action_suffix &&
     context.action_suffix != "delete" &&
     context.action_suffix != "admin"

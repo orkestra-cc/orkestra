@@ -477,15 +477,25 @@ func (m *NotificationModule) RegisterRoutes(ri *module.RouteInfo) {
 		})
 	}
 
-	// Admin endpoints: platform-level (delivery log, templates, test email).
+	// Admin endpoints: platform-level (delivery log, templates, test email
+	// and push).
 	ri.Operator.ProtectedRouter.Group(func(r chi.Router) {
 		r.Use(ri.Operator.AuthMW.RequireSystemPermission("notification.log.read"))
 		api := humachi.New(r, ri.APIConfig)
 		m.handler.RegisterAdminRoutes(api)
-		// The test push needs its own permission on top of the group's.
+		// The writes need their own permission on top of the group's: the
+		// delivery log's read key alone (held by a production developer,
+		// read-only by D9) must not change the system email templates or
+		// send test messages.
+		r.Group(func(r chi.Router) {
+			r.Use(ri.Operator.AuthMW.RequireSystemPermission("notification.template.manage"))
+			m.handler.RegisterAdminTemplateWriteRoutes(humachi.New(r, ri.APIConfig))
+		})
 		r.Group(func(r chi.Router) {
 			r.Use(ri.Operator.AuthMW.RequireSystemPermission("notification.test"))
-			m.pushHandler.RegisterAdminTestRoute(humachi.New(r, ri.APIConfig))
+			testAPI := humachi.New(r, ri.APIConfig)
+			m.handler.RegisterAdminTestEmailRoute(testAPI)
+			m.pushHandler.RegisterAdminTestRoute(testAPI)
 		})
 	})
 }

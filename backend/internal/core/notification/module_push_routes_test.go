@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -116,4 +117,52 @@ func TestRegisterRoutes_DeviceRoutesOnBothTiers(t *testing.T) {
 
 func TestRegisterRoutes_NoClientSurface(t *testing.T) {
 	routedModule(t, false) // must not panic when ri.Client is nil
+}
+
+// statusFast is status with a short deadline: a route that passes its gates
+// may reach the (unreachable) database, which then fails fast instead of
+// waiting for server selection.
+func statusFast(h http.Handler, method, path, perms string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(method, path, strings.NewReader(`{"tier":"operator","userUuid":""}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Perms", perms)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+// The delivery log's read key must not open the writes beside it: changing
+// or deleting a system email template needs notification.template.manage,
+// and the test email needs notification.test, the keys declared for them. A
+// production developer holds the .read system keys only (D9), so with the
+// read key alone they could rewrite the platform's templates.
+func TestRegisterRoutes_AdminWritesNeedTheirOwnKey(t *testing.T) {
+	op, _ := routedModule(t, false)
+	const tpl = "/v1/notifications/templates/welcome"
+	writes := []struct {
+		method, path, key string
+	}{
+		{http.MethodPut, tpl, "notification.template.manage"},
+		{http.MethodDelete, tpl, "notification.template.manage"},
+		{http.MethodPost, "/v1/notifications/test", "notification.test"},
+	}
+	for _, w := range writes {
+		if c := statusFast(op, w.method, w.path, "notification.log.read"); c != http.StatusForbidden {
+			t.Errorf("%s %s with notification.log.read alone: got %d, want 403", w.method, w.path, c)
+		}
+		if c := statusFast(op, w.method, w.path, w.key); c != http.StatusForbidden {
+			t.Errorf("%s %s with %s alone must not skip the admin group gate: got %d", w.method, w.path, w.key, c)
+		}
+		if c := statusFast(op, w.method, w.path, "notification.log.read,"+w.key); c == http.StatusForbidden {
+			t.Errorf("%s %s with notification.log.read and %s: got 403", w.method, w.path, w.key)
+		}
+	}
+	// The reads stay behind the delivery log's key alone.
+	for _, p := range []string{"/v1/notifications/templates", tpl, "/v1/notifications"} {
+		if c := statusFast(op, http.MethodGet, p, "notification.log.read"); c == http.StatusForbidden {
+			t.Errorf("GET %s with notification.log.read: got 403", p)
+		}
+	}
 }

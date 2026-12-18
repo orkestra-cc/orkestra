@@ -24,6 +24,14 @@ interface UseRoleBasedNavigationResult {
   filteredNavigation: RouteGroup[];
   /** v2 realm → section tree. Empty array when the backend is pre-v2. */
   realms: NavRealm[];
+  /**
+   * The v1 groups as the backend served them, before the routePermissions
+   * filter: which modules are on, not which pages the caller opens
+   * (modules/useActiveModuleNames.ts). Never render these as the menu.
+   */
+  servedNavigation: RouteGroup[];
+  /** The v2 realms as served, before the routePermissions filter. */
+  servedRealms: NavRealm[];
   /** Current user's role */
   userRole: string | null;
   /** Tenant kind used to filter the menu ("internal" | "external" | ""). */
@@ -79,6 +87,8 @@ export const useRoleBasedNavigation = (): UseRoleBasedNavigationResult => {
       return {
         filteredNavigation: [],
         realms: [],
+        servedNavigation: [],
+        servedRealms: [],
         userRole: null,
         tenantKind: '',
         isAuthenticated,
@@ -103,6 +113,8 @@ export const useRoleBasedNavigation = (): UseRoleBasedNavigationResult => {
         hasAnyPermission,
         moduleCatalog
       ),
+      servedNavigation: navigationData.groups,
+      servedRealms: navigationData.realms ?? [],
       userRole: navigationData.userRole,
       tenantKind: navigationData.tenantKind ?? '',
       isAuthenticated,

@@ -179,8 +179,9 @@ export const useAuth = () => {
     } catch (error: any) {
       console.error('Logout failed:', error);
 
-      // Even if logout fails server-side, clear client state
-      dispatch(logoutAction());
+      // Even if logout fails server-side, clear client state — still the
+      // user's own sign-out.
+      dispatch(logoutAction({ explicit: true }));
 
       // Re-enable session queries even if logout failed
       setSkipSessionQuery(false);
@@ -251,6 +252,8 @@ export const useAuth = () => {
     userProfile,
     currentUser,
     isAuthenticated: !!currentUser?.isActive,
+    // The last sign-out was the user's own Logout (see authSlice).
+    signedOut: auth.signedOut === true,
     isLoading,
     error,
     permissions,

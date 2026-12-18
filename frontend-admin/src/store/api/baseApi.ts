@@ -556,6 +556,45 @@ function lostWorkspace(
 }
 
 const TENANT_NOT_MEMBER = 'tenant.not_member';
+
+// The permission gate (RequirePermission, shared/middleware/auth.go)
+// refuses with a 403 that carries no top-level `code`, its English message
+// in `detail`/`title`/`errors[0].message` and INSUFFICIENT_PERMISSIONS in
+// `errors[0].value` — the value is the same for both of its messages, so
+// the message tells them apart. Pages show `detail` as it comes; the
+// console puts its own sentence there, in the user's language, so every
+// page that reads the refusal reads it translated. A coded 403 keeps its
+// own translation (errors.<code>), and anything else is left untouched.
+const GATE_REFUSALS = new Map<string, string>([
+  ['insufficient permissions', 'errors.insufficient_permissions'],
+  ['tenant context required', 'errors.tenant_context_required']
+]);
+
+interface GateRefusalBody {
+  code?: string;
+  detail?: string;
+  title?: string;
+  errors?: Array<{ message?: string; value?: string }>;
+}
+
+function localizeGateRefusal(error: FetchBaseQueryError): FetchBaseQueryError {
+  if (error.status !== 403) return error;
+  const body = error.data as GateRefusalBody | undefined;
+  if (!body || typeof body !== 'object' || body.code) return error;
+  if (body.errors?.[0]?.value !== 'INSUFFICIENT_PERMISSIONS') return error;
+  const key = body.detail ? GATE_REFUSALS.get(body.detail) : undefined;
+  if (!key) return error;
+  const message = i18n.t(key);
+  return {
+    ...error,
+    data: {
+      ...body,
+      detail: message,
+      title: message,
+      errors: body.errors.map((e, i) => (i === 0 ? { ...e, message } : e))
+    }
+  };
+}
 const notMemberLocally = (): { error: FetchBaseQueryError } => ({
   error: {
     status: 'CUSTOM_ERROR',
@@ -664,6 +703,14 @@ const baseQueryWithRetry: BaseQueryFn<
 
   // Handle authentication errors
   if (result.error && result.error.status === 401) {
+    // The user signed out on purpose (authSlice signedOut): there is no
+    // session to lose. A query still mounted for a moment after the Logout
+    // goes out again with the revoked token; its 401 must neither toast
+    // "session revoked/expired" nor redirect with the page of the user who
+    // left as the next user's return path.
+    if ((api.getState() as RootState).auth?.signedOut) {
+      return result;
+    }
     // Note: No localStorage cleanup needed - using HttpOnly cookies only
 
     const requestUrl = typeof args === 'string' ? args : args.url;
@@ -938,9 +985,19 @@ const baseQueryWithRetry: BaseQueryFn<
       return result; // Return early to avoid showing toast
     }
 
+    // A sign-in route (password, MFA or passkey at login, register…)
+    // answers 401 as its verdict on what the user typed, with no session to
+    // lose: the form that sent it shows the message. Treating it as an
+    // expired session toasted "Session expired" over "Invalid email or
+    // password" and sent the user back to /login after a mistyped MFA code,
+    // throwing away a challenge the backend still held open.
+    if (isAuthEndpoint(requestUrl)) {
+      return result;
+    }
+
     // Don't show error toast for auth failures during normal auth checks
     if (!isAuthCheck) {
-      toast.error('Session expired. Please log in again.', {
+      toast.error(i18n.t('auth.errors.sessionExpired'), {
         toastId: 'auth-expired',
         autoClose: 5000
       });
@@ -964,6 +1021,10 @@ const baseQueryWithRetry: BaseQueryFn<
       api,
       (api.getState() as RootState).auth?.accessToken
     );
+  }
+
+  if (result.error) {
+    result = { ...result, error: localizeGateRefusal(result.error) };
   }
 
   // Skip toast for other 4xx client errors (except 401 which is handled above)

@@ -188,7 +188,9 @@
     },
     "authz": {
       "binding_not_revocable": "Non puoi revocare un ruolo che ha permessi che tu non hai in questo tenant.",
-      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant: non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo."
+      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant: non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo.",
+      "platform_role_not_grantable_in_tenant": "I ruoli di piattaforma (super_admin, administrator, developer, manager, operator, guest) non si assegnano dentro un tenant: scegli un ruolo del tenant.",
+      "tenant_role_not_grantable_globally": "I ruoli del tenant si assegnano solo dentro un tenant."
     },
     "tenant": {
       "slug_already_in_use": "Esiste già un'organizzazione con questo slug.",
@@ -278,7 +280,9 @@
       "siwc_exchange_failed": "OpenAI non ha completato l'accesso. Riprova a collegare più tardi.",
       "siwc_id_token_invalid": "L'identità restituita da OpenAI non è verificabile, oppure appartiene a un altro account. Non è stato modificato nulla."
     },
-    "mfa_enrollment_required": "Questa azione richiede una verifica recente con un secondo fattore. Configura un'app di autenticazione o una passkey nelle impostazioni di sicurezza, poi riprova."
+    "mfa_enrollment_required": "Questa azione richiede una verifica recente con un secondo fattore. Configura un'app di autenticazione o una passkey nelle impostazioni di sicurezza, poi riprova.",
+    "insufficient_permissions": "Non hai il permesso di farlo qui.",
+    "tenant_context_required": "Serve uno spazio di lavoro: non stai agendo in nessun tenant."
   },
   "banner": {
     "impersonation": {
@@ -286,6 +290,11 @@
       "audit": "— tutte le azioni sono tracciate.",
       "stop": "Termina impersonificazione",
       "fallback": "tenant"
+    },
+    "noWorkspace": {
+      "text": "Non sei membro di nessuno spazio di lavoro: le pagine che lavorano sui dati di un tenant non hanno niente da mostrare.",
+      "impersonateHint": "Per agire in un tenant, impersonalo dal menu a nove punti in alto.",
+      "askHint": "Chiedi a un amministratore di aggiungerti a uno spazio di lavoro."
     },
     "mfa": {
       "title": "Autenticazione a due fattori richiesta",
@@ -391,6 +400,7 @@
         "missingCode": "Inserisci il codice mostrato nella tua app di autenticazione.",
         "incorrectCode": "Codice errato. Riprova.",
         "tooMany": "Troppi tentativi. Effettua di nuovo l'accesso dalla pagina di login.",
+        "challengeExpired": "Questo accesso è scaduto. Accedi di nuovo.",
         "generic": "Impossibile verificare il codice. Riprova.",
         "passkeyCancelled": "La richiesta della passkey è stata annullata o è scaduta.",
         "passkeyFailed": "Verifica della passkey non riuscita. Riprova o usa l'app di autenticazione.",
@@ -482,6 +492,7 @@
       "invalidCredentials": "Email o password non valide.",
       "emailNotVerified": "La tua email non è stata verificata.",
       "tooManyAttempts": "Troppi tentativi falliti. Riprova più tardi.",
+      "sessionExpired": "La sessione è scaduta. Accedi di nuovo.",
       "unableToSignIn": "Impossibile accedere. Riprova.",
       "registrationFailed": "Impossibile creare l'account. Riprova.",
       "resetRequestFailed": "Impossibile inviare il link di reset. Riprova.",
@@ -843,7 +854,8 @@
     "deleteModal": {
       "title": "Elimina tenant",
       "intro": "Stai per eliminare logicamente il tenant <code>{{name}}</code>. Smetterà di apparire nell'elenco predefinito e nessun utente potrà accedervi. Potrai comunque visualizzarlo con il toggle \"Includi eliminati\".",
-      "bindingsRemain": "<strong>Binding e membership restano in vigore.</strong> Se devi anche crypto-shred-are la chiave di cifratura del tenant (diritto GDPR all'oblio), apri il modal di dettaglio del tenant e usa l'azione <em>Purge</em>.",
+      "archiveEffects": "<strong>Appartenenze e binding dei ruoli del tenant vengono tolti: i membri non vi accedono più.</strong> I suoi dati restano finché il tenant non viene purgato. Per cancellare anche quelli (diritto all'oblio del GDPR, distruzione della chiave di cifratura), usa <em>Purge</em> nella riga del tenant archiviato, in questo elenco.",
+      "clientOwnerEvicted": "Per un tenant cliente, anche il proprietario che non appartiene ad altri tenant viene disattivato.",
       "typeToConfirm": "Digita <code>{{slug}}</code> per confermare",
       "cancel": "Annulla",
       "delete": "Elimina tenant",
@@ -888,7 +900,7 @@
       "cancel": "Annulla",
       "purge": "Esegui purge",
       "purging": "Purge in corso…",
-      "successToast": "Tenant \"{{name}}\" purged — chiave KMS distrutta.",
+      "successToast": "Purge di \"{{name}}\" eseguito: chiave KMS distrutta.",
       "errorToast": "Purge non riuscito: {{message}}",
       "unknownError": "errore sconosciuto",
       "consequenceModules": "I dati del tenant in tutti i moduli vengono cancellati; le prove di consenso e i registri di compliance restano.",
@@ -897,6 +909,22 @@
       "repeatButton": "Ripeti il purge",
       "repeatSuccessToast": "Purge di \"{{name}}\" ripetuto: dati di tutti i moduli cancellati.",
       "incompleteToast": "\"{{name}}\" è cancellato, ma alcuni moduli hanno tenuto i suoi dati (vedi il registro di audit). Ripeti il purge per finire."
+    },
+    "planModal": {
+      "title": "Cambia piano",
+      "intro": "Piano di <strong>{{name}}</strong>.",
+      "planLabel": "Piano",
+      "plans": {
+        "free": "Free",
+        "pro": "Pro",
+        "enterprise": "Enterprise"
+      },
+      "help": "Un'etichetta del tenant, registrata nel registro di audit con il piano prima e dopo. Gli entitlement provengono dalle sottoscrizioni, non da questo valore.",
+      "cancel": "Annulla",
+      "save": "Salva piano",
+      "saving": "Salvataggio…",
+      "successToast": "Piano di \"{{name}}\" cambiato in {{plan}}.",
+      "unknownError": "Non è stato possibile cambiare il piano. Riprova."
     },
     "detailModal": {
       "badgePurged": "purged",
@@ -1006,13 +1034,15 @@
       "colActions": "Azioni",
       "statusActive": "attivo",
       "statusDeleted": "eliminato",
-      "statusPurged": "rimosso",
+      "statusPurged": "purgato",
       "manage": "Gestisci",
       "archiveTitle": "Archivia (eliminazione soft)",
       "purge": "Purge",
       "purgeTitle": "Purge del tenant archiviato (crypto-shred, irreversibile)",
       "repeatPurge": "Ripeti il purge",
       "repeatPurgeTitle": "Riesegue la cancellazione nei moduli, per togliere ciò che il primo purge ha lasciato",
+      "changePlan": "Cambia piano",
+      "changePlanTitle": "Cambia l'etichetta del piano di questo tenant",
       "empty": "Nessun tenant corrisponde ai filtri attuali.",
       "totalOne": "{{count}} tenant totale · ne vengono mostrati {{shown}}",
       "totalOther": "{{count}} tenant totali · ne vengono mostrati {{shown}}",
@@ -1060,7 +1090,7 @@
       "labelOwner": "Proprietario",
       "labelCreated": "Creato",
       "labelUpdated": "Aggiornato",
-      "planHelp": "Modifica l'etichetta del piano dal menu della riga nella pagina elenco; gli entitlement provengono dalle sottoscrizioni, non dal valore del piano.",
+      "planHelp": "Cambia il piano con l'azione «Cambia piano» nella riga del tenant, nella pagina elenco; gli entitlement provengono dalle sottoscrizioni, non dal valore del piano.",
       "save": "Salva modifiche",
       "saving": "Salvataggio…",
       "toastSaved": "Gruppo esterno aggiornato",
@@ -1088,6 +1118,12 @@
       "actionSendPasswordReset": "Invia reset password",
       "actionResetMfa": "Reset MFA…",
       "actionRemove": "Rimuovi dal tenant",
+      "removeConfirm": {
+        "title": "Rimuovi dal tenant",
+        "body": "Rimuovere <strong>{{member}}</strong> da <strong>{{tenant}}</strong>? Perde l’accesso al tenant e i ruoli che vi aveva.",
+        "cancel": "Annulla",
+        "confirm": "Rimuovi"
+      },
       "empty": "Nessun membro al momento.",
       "toastRemoved": "Membro rimosso",
       "toastRemoveFailed": "Rimozione fallita: {{error}}",
@@ -2786,11 +2822,61 @@
         "action": "Azione",
         "actor": "Autore",
         "resource": "Risorsa",
-        "outcome": "Esito"
+        "outcome": "Esito",
+        "subject": "Su chi"
       },
       "emptyMessage": "Nessun evento di audit.",
       "emptyHint": "Le azioni rilevanti per la sicurezza sulla piattaforma vengono registrate qui.",
-      "searchPlaceholder": "Cerca per azione, autore o risorsa"
+      "searchPlaceholder": "Cerca per azione, autore, utente o risorsa",
+      "impersonated": "impersonando",
+      "codes": {
+        "authz": {
+          "permissions_not_held": "Il ruolo darebbe permessi che l’autore non ha.",
+          "platform_admin_required": "Solo un amministratore di piattaforma può attivare o disattivare un ruolo di sistema.",
+          "permission_unknown": "L’elenco dei permessi conteneva una chiave che nessun modulo registra.",
+          "system_permission_forbidden": "L’elenco dei permessi conteneva una chiave riservata alla piattaforma.",
+          "role_permissions_required": "Un ruolo deve avere almeno un permesso.",
+          "role_inactive": "Il ruolo è disattivato.",
+          "system_role_immutable": "I ruoli di sistema non si modificano né si cancellano.",
+          "role_name_required": "Il nome del ruolo era vuoto.",
+          "role_exists": "Nel tenant esiste già un ruolo con quel nome.",
+          "binding_user_required": "L’assegnazione non indicava nessun utente.",
+          "granter_required": "La richiesta non aveva un utente che agiva.",
+          "binding_exists": "L’utente ha già questo ruolo nel tenant.",
+          "role_not_found": "Il ruolo non esiste.",
+          "role_not_in_tenant": "Il ruolo appartiene a un altro tenant (al client si è risposto come se non esistesse).",
+          "binding_not_found": "L’assegnazione non è in questo tenant."
+        },
+        "tenant": {
+          "default_reassignment_required": "Prima va riassegnato il tenant predefinito della piattaforma."
+        }
+      },
+      "detail": {
+        "open": "Dettagli",
+        "openAria": "Dettagli di {{action}}",
+        "title": "Evento di audit",
+        "code": "Codice del rifiuto",
+        "impersonation": "Impersonificazione",
+        "impersonatedValue": "Sì — impersonando il tenant {{tenant}}",
+        "notImpersonated": "No",
+        "yes": "Sì",
+        "no": "No",
+        "tenant": "Tenant",
+        "ip": "Indirizzo IP",
+        "field": "Campo",
+        "before": "Prima",
+        "after": "Dopo",
+        "fields": {
+          "roles": "Ruoli",
+          "owner": "Proprietario",
+          "plan": "Piano",
+          "name": "Nome",
+          "active": "Attivo",
+          "permissions": "Permessi"
+        },
+        "otherMetadata": "Altri dati registrati",
+        "close": "Chiudi"
+      }
     },
     "policies": {
       "new": "Nuova policy",

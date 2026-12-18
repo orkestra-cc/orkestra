@@ -452,9 +452,11 @@ func mapCreateBindingError(ctx context.Context, err error) error {
 	case errors.Is(err, services.ErrRoleInactive):
 		return huma.Error409Conflict("the selected role is inactive")
 	case errors.Is(err, services.ErrSystemRoleNotGrantableInTenant):
-		return huma.Error400BadRequest("platform roles must be granted globally")
+		return errcode.BadRequest(errcode.AuthzPlatformRoleNotGrantableInTenant,
+			"platform roles must be granted globally")
 	case errors.Is(err, services.ErrTenantRoleNotGrantableGlobally):
-		return huma.Error400BadRequest("tenant roles must be granted within a tenant")
+		return errcode.BadRequest(errcode.AuthzTenantRoleNotGrantableGlobally,
+			"tenant roles must be granted within a tenant")
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot grant a role with permissions you do not hold")
 	case errors.Is(err, services.ErrGranterRequired):

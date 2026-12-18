@@ -73,6 +73,16 @@ export interface ModuleManifest {
    * names that carry it.
    */
   routePermissions?: Record<string, string[]>;
+  /**
+   * For a caller who cannot read the admin module list, the module counts as
+   * active for its `contributions` while the backend serves one of its menu
+   * items, even when `routePermissions` hides that item from the caller:
+   * for a module whose pages are reserved (to administrators, say) but whose
+   * contributions serve a wider audience, each still behind its own
+   * `permission`. Without it a module is active only while one of its items
+   * is visible (modules/useActiveModuleNames.ts).
+   */
+  contributionsFollowServedNavigation?: boolean;
   /** Optional app-wide surface, mounted only while this module is visible. */
   globalOverlay?: LazyExoticComponent<ComponentType>;
   /** Optional top-navbar action, mounted only while this module is visible. */

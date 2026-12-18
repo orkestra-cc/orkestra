@@ -360,3 +360,23 @@ func TestMapRoleErrors_NotChangeable(t *testing.T) {
 		t.Fatalf("delete ErrGranterRequired: want 400, got %T (%v)", err, err)
 	}
 }
+
+// The two scope refusals of a grant carry a stable code, like the other
+// authz.* refusals, so the console can show its own sentence instead of the
+// English detail. Status unchanged.
+func TestMapCreateBindingErrorScopeRefusalsCarryCodes(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		err  error
+		code string
+	}{
+		{services.ErrSystemRoleNotGrantableInTenant, "authz.platform_role_not_grantable_in_tenant"},
+		{services.ErrTenantRoleNotGrantableGlobally, "authz.tenant_role_not_grantable_globally"},
+	} {
+		err := mapCreateBindingError(context.Background(), tt.err)
+		var coded *errcode.Error
+		if !errors.As(err, &coded) || coded.Code != tt.code || coded.GetStatus() != 400 {
+			t.Fatalf("mapCreateBindingError(%v) = %#v, want 400 with code %q", tt.err, err, tt.code)
+		}
+	}
+}

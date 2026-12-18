@@ -25,16 +25,17 @@
 //   auth.service_accounts.read     gated by RequireSystemPermission
 //   auth.service_accounts.manage   gated by RequireSystemPermission
 //   notification.log.read          gated by RequireSystemPermission
-//   notification.template.manage   declared, gates no route
-//   notification.test              declared, gates no route
+//   notification.template.manage   gated by RequireSystemPermission
+//   notification.test              gated by RequireSystemPermission
 //
-// The first three are platform-reserved and live, and this forbid does
-// not reach them. What closes them is D24, not this rule:
+// All five are platform-reserved and live, and this forbid does not
+// reach them. What closes them is D24, not this rule:
 // RequireSystemPermission checks with an empty tenantID, and
 // shadowEvaluate no longer stamps the caller's tenant_roles on a check
 // with no tenant — so no tenant-role permit can fire on them in the
-// first place. The last two are a pre-existing catalog artefact,
-// unrelated to PR C.
+// first place. (The last two gated no route until the notification
+// template writes and the test email stopped riding on
+// notification.log.read alone.)
 //
 // Keying this rule on the System: true flag instead of the module prefix
 // would require the flag on the request context (a context.action_is_system

@@ -83,3 +83,39 @@ describe('DeleteTenantModal — guarded lifecycle for the default tenant', () =>
     expect(screen.getByPlaceholderText('acme')).toBeInTheDocument();
   });
 });
+
+// The warning used to say "Bindings and memberships remain in place" and
+// sent the operator to the tenant's detail modal for the purge. Archiving
+// drops every membership and role binding of the tenant (cascadeTenantData
+// and the authz post-delete hook), and now the purge is offered on
+// the row of the archived tenant in the list.
+describe('DeleteTenantModal — what archiving does', () => {
+  it('says memberships and bindings are removed and points to the row for the purge', () => {
+    renderWithProviders(
+      <DeleteTenantModal org={baseOrg()} show onHide={() => {}} />
+    );
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent(/remain in place/i);
+    expect(dialog).not.toHaveTextContent(/detail modal/i);
+    expect(dialog).toHaveTextContent(
+      'Its memberships and role bindings are removed: its members lose access to it.'
+    );
+    expect(dialog).toHaveTextContent(
+      "use Purge on the archived tenant's row in this list"
+    );
+  });
+
+  it('warns that a client owner with no other tenant is deactivated', () => {
+    renderWithProviders(
+      <DeleteTenantModal
+        org={baseOrg({ kind: 'external' })}
+        show
+        onHide={() => {}}
+      />
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'owner who belongs to no other tenant is deactivated'
+    );
+  });
+});

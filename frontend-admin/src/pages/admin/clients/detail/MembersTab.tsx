@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Dropdown, Spinner, Table } from 'react-bootstrap';
+import { Alert, Dropdown, Modal, Spinner, Table } from 'react-bootstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
@@ -85,10 +85,14 @@ const MembersTab: React.FC<Props> = ({ org }) => {
   const [attachOpen, setAttachOpen] = useState(false);
   const [mfaTarget, setMfaTarget] = useState<MfaTarget | null>(null);
   const [pinTarget, setPinTarget] = useState<MfaTarget | null>(null);
+  // The member a removal waits on: removing is asked for first.
+  const [removeTarget, setRemoveTarget] = useState<MfaTarget | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const unknownErr = t('adminClients.members.errorUnknown');
 
   const onRemove = async (userUUID: string) => {
+    setRemoving(true);
     try {
       await removeMember({ tenantId: org.id, userUUID }).unwrap();
       toast.success(t('adminClients.members.toastRemoved'));
@@ -98,6 +102,9 @@ const MembersTab: React.FC<Props> = ({ org }) => {
           error: extractError(err, unknownErr)
         })
       );
+    } finally {
+      setRemoving(false);
+      setRemoveTarget(null);
     }
   };
 
@@ -304,7 +311,12 @@ const MembersTab: React.FC<Props> = ({ org }) => {
                             as="button"
                             type="button"
                             className="text-danger"
-                            onClick={() => onRemove(m.userUUID)}
+                            onClick={() =>
+                              setRemoveTarget({
+                                id: m.userUUID,
+                                email: m.email || m.userUUID
+                              })
+                            }
                           >
                             <FontAwesomeIcon
                               icon="trash-alt"
@@ -345,6 +357,43 @@ const MembersTab: React.FC<Props> = ({ org }) => {
         tier={tier}
         onHide={() => setPinTarget(null)}
       />
+      <Modal
+        show={!!removeTarget}
+        onHide={() => !removing && setRemoveTarget(null)}
+        centered
+      >
+        <Modal.Header closeButton={!removing}>
+          <Modal.Title>
+            {t('adminClients.members.removeConfirm.title')}
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <Trans
+            i18nKey="adminClients.members.removeConfirm.body"
+            values={{ member: removeTarget?.email, tenant: org.name }}
+            components={{ strong: <strong /> }}
+          />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button
+            variant="secondary"
+            onClick={() => setRemoveTarget(null)}
+            disabled={removing}
+          >
+            {t('adminClients.members.removeConfirm.cancel')}
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => removeTarget && onRemove(removeTarget.id)}
+            disabled={removing}
+          >
+            {removing && (
+              <Spinner size="sm" animation="border" className="me-2" />
+            )}
+            {t('adminClients.members.removeConfirm.confirm')}
+          </Button>
+        </Modal.Footer>
+      </Modal>
     </>
   );
 };

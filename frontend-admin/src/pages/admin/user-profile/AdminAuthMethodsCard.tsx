@@ -163,9 +163,10 @@ const AdminAuthMethodsCard: React.FC<AdminAuthMethodsCardProps> = ({
   }
 
   // The auth-methods surface stays on system.users.admin (it reaches
-  // credentials: MFA reset, OAuth unlink). A manager who reaches this
-  // profile through user.read is not entitled to it, and a 403 is not a
-  // load failure to retry: hide the card rather than nag.
+  // credentials: MFA reset, OAuth unlink). A caller who reaches this
+  // profile through user.read without it (a production developer) is not
+  // entitled to it, and a 403 is not a load failure to retry: hide the
+  // card rather than nag.
   if (
     error &&
     typeof error === 'object' &&

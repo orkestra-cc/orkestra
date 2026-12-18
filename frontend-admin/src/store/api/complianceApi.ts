@@ -19,6 +19,9 @@ export interface AuditEvent {
   outcome: string;
   ipAddress?: string;
   timestamp: string;
+  /** What the emitter recorded: the subject (userUUID), values before and
+   * after, the code of a refusal, the impersonation mark. Shape per action. */
+  metadata?: Record<string, unknown>;
 }
 export interface AuditEventsResponse {
   items: AuditEvent[];

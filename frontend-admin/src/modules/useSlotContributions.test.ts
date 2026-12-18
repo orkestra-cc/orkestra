@@ -40,6 +40,23 @@ vi.mock('./index', () => {
             }
           ]
         }
+      },
+      // Its page is reserved, its contributions are not: they follow the
+      // served menu item even when the visible menu hides it.
+      follower: {
+        name: 'follower',
+        routes: () => [],
+        contributionsFollowServedNavigation: true,
+        contributions: {
+          'reports.detail.tabs': [
+            {
+              key: 'follower.tab',
+              labelKey: 'tabs.follower',
+              permission: 'follower.read',
+              component: Dummy
+            }
+          ]
+        }
       }
     }
   };
@@ -47,11 +64,23 @@ vi.mock('./index', () => {
 
 import { useSlotContributions } from './useSlotContributions';
 
-const navWith = (moduleName?: string) => ({
-  filteredNavigation: moduleName
-    ? [{ label: 'Tools', children: [{ name: 'W', moduleName }] }]
-    : [],
+const group = (names: string[]) =>
+  names.length
+    ? [
+        {
+          label: 'Tools',
+          children: names.map(moduleName => ({ name: moduleName, moduleName }))
+        }
+      ]
+    : [];
+
+// visible: the menu after the routePermissions filter; served: what the
+// backend sent (defaults to the visible menu).
+const navWith = (moduleName?: string, served?: string[]) => ({
+  filteredNavigation: group(moduleName ? [moduleName] : []),
   realms: [],
+  servedNavigation: group(served ?? (moduleName ? [moduleName] : [])),
+  servedRealms: [],
   isLoading: false,
   isError: false
 });
@@ -114,5 +143,22 @@ describe('useSlotContributions', () => {
     navigation.mockReturnValue(navWith());
     hasPermission.mockImplementation(p => p !== 'widgets.secret.read');
     expect(keysFor()).toEqual(['widgets.summary']);
+  });
+
+  it('non-admin: a module whose item is served but hidden contributes nothing', () => {
+    modulesQuery.mockReturnValue({ data: undefined, isError: true });
+    navigation.mockReturnValue(navWith(undefined, ['widgets']));
+    expect(keysFor()).toEqual([]);
+  });
+
+  it('non-admin: an opted-in module contributes while its item is served, even hidden', () => {
+    modulesQuery.mockReturnValue({ data: undefined, isError: true });
+    navigation.mockReturnValue(navWith(undefined, ['follower']));
+    expect(keysFor()).toEqual(['follower.tab']);
+    hasPermission.mockImplementation(p => p !== 'follower.read');
+    expect(keysFor()).toEqual([]);
+    hasPermission.mockImplementation(() => true);
+    navigation.mockReturnValue(navWith());
+    expect(keysFor()).toEqual([]);
   });
 });

@@ -95,7 +95,11 @@ const (
 	// writes the literals: it cannot import this package. Every write on a
 	// membership or an invite leaves one row; the removal also has a denied
 	// row (metadata.code tenant.primary_owner_protected or
-	// tenant.member_not_removable). A write made while impersonating the
+	// tenant.member_not_removable), an invite whose role the inviter could
+	// not grant has one (tenant.role_not_grantable), and so do an attach,
+	// a role change or an invite naming a role a membership may not carry
+	// (tenant.role_invalid, tenant.owner_flag_requires_owner_role). A
+	// write made while impersonating the
 	// tenant carries metadata.impersonated = true and
 	// metadata.impersonatedTenantId.
 	ActionMembershipInvited       = "tenant.membership.invited"
@@ -107,9 +111,13 @@ const (
 	ActionMemberInviteAccepted    = "tenant.member.invite_accepted"
 
 	// authz.* — emitted by the authz service (services/audit.go), same
-	// literals rule. role.updated and role.deleted have a denied row
-	// (authz.role_not_changeable), binding.revoked too
-	// (authz.binding_not_revocable, tenant.primary_owner_protected).
+	// literals rule. Every refusal of a role or binding write has a denied
+	// row with the code of the refusal in metadata.code (the table in the
+	// authz AGENTS.md, «Audit trail»), e.g. authz.role_not_changeable,
+	// authz.binding_not_revocable, authz.permissions_not_held,
+	// authz.platform_role_not_grantable_in_tenant, authz.role_not_found
+	// and authz.role_not_in_tenant (a custom role of another tenant,
+	// answered to the client as a role that does not exist).
 	// Bindings the tenant module creates or drops for a membership write
 	// (attach, role change, removal) add no row of their own.
 	ActionAuthzRoleCreated    = "authz.role.created"

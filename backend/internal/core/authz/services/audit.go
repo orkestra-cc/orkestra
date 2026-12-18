@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/orkestra/backend/internal/core/authz/models"
+	"github.com/orkestra/backend/internal/core/authz/repository"
 	"github.com/orkestra/backend/internal/shared/errcode"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 	"github.com/orkestra/backend/pkg/sdk/iface"
@@ -31,6 +32,28 @@ const (
 	// in the audit trail only: the 403 those writes answer carries no code,
 	// and this change leaves the answer as it is.
 	auditCodePermissionsNotHeld = "authz.permissions_not_held"
+
+	// The codes below name, in metadata.code of a denied row, the other
+	// refusals of a role or binding write. Like
+	// authz.permissions_not_held they live in the audit trail only: the
+	// answers those refusals give are unchanged, and most carry no code.
+	//
+	// authz.role_not_in_tenant is the one that must never reach a client:
+	// the role of another tenant is answered exactly like a role that does
+	// not exist (404 "role not found"). The trail tells the two
+	// apart because only the platform reads it (GET /v1/admin/audit-events,
+	// system.compliance.audit.read), and the platform sees both tenants.
+	auditCodeRoleNotFound            = "authz.role_not_found"
+	auditCodeRoleNotInTenant         = "authz.role_not_in_tenant"
+	auditCodeBindingNotFound         = "authz.binding_not_found"
+	auditCodeRoleInactive            = "authz.role_inactive"
+	auditCodeRoleExists              = "authz.role_exists"
+	auditCodeRoleNameRequired        = "authz.role_name_required"
+	auditCodeRolePermissionsRequired = "authz.role_permissions_required"
+	auditCodeSystemRoleImmutable     = "authz.system_role_immutable"
+	auditCodeGranterRequired         = "authz.granter_required"
+	auditCodeBindingUserRequired     = "authz.binding_user_required"
+	auditCodeBindingExists           = "authz.binding_exists"
 )
 
 // The compliance module finds the service through this interface: a
@@ -43,10 +66,12 @@ func (s *Service) SetAuditSink(sink iface.AuditSink) { s.auditSink = sink }
 
 // emitAudit writes one row for a role or binding write, on the model of
 // the tenant module's tenant.member.attached: the tenant, the actor's UUID
-// (never their e-mail), the resource, and the metadata needed to
-// reconstruct the change. A write made while impersonating the tenant
-// (ctxauth.IsImpersonating) says so; the actor is always the authenticated
-// user. Best effort like every emit: the sink never fails the write.
+// and, when the actor is the request's user, their e-mail (as the tenant
+// lifecycle and auth rows of the same trail carry it), the resource, and
+// the metadata needed to reconstruct the change. A write made while
+// impersonating the tenant (ctxauth.IsImpersonating) says so; the actor is
+// always the authenticated user. Best effort like every emit: the sink
+// never fails the write.
 func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcome, resourceType, resourceID string, metadata map[string]any) {
 	if s.auditSink == nil {
 		return
@@ -54,6 +79,10 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 	actorType := "user"
 	if actor == "" || actor == granterSystem {
 		actor, actorType = "", "system"
+	}
+	actorEmail := ""
+	if reqUser, ok := ctxauth.GetUserUUID(ctx); ok && actor != "" && reqUser == actor {
+		actorEmail, _ = ctxauth.GetUserEmail(ctx)
 	}
 	if ctxauth.IsImpersonating(ctx) {
 		metadata["impersonated"] = true
@@ -64,6 +93,7 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 	s.auditSink.Emit(ctx, iface.AuditEvent{
 		TenantID:     tenantID,
 		ActorUserID:  actor,
+		ActorEmail:   actorEmail,
 		ActorType:    actorType,
 		Action:       action,
 		Outcome:      outcome,
@@ -73,14 +103,16 @@ func (s *Service) emitAudit(ctx context.Context, tenantID, actor, action, outcom
 	})
 }
 
-// deniedAuditCode maps the refusals this module records to their error
-// code. Only the cascade rule, forwards (a role or a binding beyond the
-// actor) and backwards (a role or a binding the actor could not grant), and
-// the primary-owner guard are recorded, with the existing denied-event
-// convention (the action of the success, Outcome "denied", metadata.code —
-// see the tenant module's emitDefaultGuardDenied); every other error writes
-// no row.
-func deniedAuditCode(err error) (string, bool) {
+// deniedAuditCode maps a refusal of a role or binding write to the code of
+// its denied row, with the existing denied-event convention (the action of
+// the success, Outcome "denied", metadata.code — see the tenant module's
+// emitDefaultGuardDenied). Every refusal of the request is recorded: the
+// cascade rule both ways, the primary-owner guard, the tenant and scope
+// rules of a grant, validation, and a role or binding that is not there.
+// A failure of the server (the cache gate's 503, a store error) is not a
+// refusal and writes no row. action tells which resource a "not found" is
+// about: the binding of a revocation, otherwise the role.
+func deniedAuditCode(err error, action string) (string, bool) {
 	switch {
 	case errors.Is(err, ErrInsufficientPermissionsToGrant):
 		return auditCodePermissionsNotHeld, true
@@ -90,19 +122,72 @@ func deniedAuditCode(err error) (string, bool) {
 		return errcode.AuthzBindingNotRevocable, true
 	case errors.Is(err, ErrPrimaryOwnerProtected):
 		return errcode.TenantPrimaryOwnerProtected, true
+	case errors.Is(err, ErrPlatformAdminRequired):
+		return errcode.AuthzPlatformAdminRequired, true
+	case errors.Is(err, ErrUnknownPermission):
+		return errcode.AuthzPermissionUnknown, true
+	case errors.Is(err, ErrSystemPermissionInCustomRole):
+		return errcode.AuthzSystemPermissionForbidden, true
+	case errors.Is(err, ErrSystemRoleNotGrantableInTenant):
+		return errcode.AuthzPlatformRoleNotGrantableInTenant, true
+	case errors.Is(err, ErrTenantRoleNotGrantableGlobally):
+		return errcode.AuthzTenantRoleNotGrantableGlobally, true
+	case errors.Is(err, ErrRoleInactive):
+		return auditCodeRoleInactive, true
+	case errors.Is(err, ErrSystemRoleImmutable):
+		return auditCodeSystemRoleImmutable, true
+	case errors.Is(err, ErrRoleNameRequired):
+		return auditCodeRoleNameRequired, true
+	case errors.Is(err, ErrRolePermissionsRequired):
+		return auditCodeRolePermissionsRequired, true
+	// No request reaches this with a real user: the handlers pass an empty
+	// actor only for a reserved subject, so its row reads actorType
+	// "system" with this code, which says why.
+	case errors.Is(err, ErrGranterRequired):
+		return auditCodeGranterRequired, true
+	case errors.Is(err, ErrBindingUserRequired):
+		return auditCodeBindingUserRequired, true
+	case errors.Is(err, ErrBindingExists):
+		return auditCodeBindingExists, true
+	case errors.Is(err, repository.ErrRoleExists):
+		return auditCodeRoleExists, true
+	// errRoleNotInTenant wraps repository.ErrNotFound: before it.
+	case errors.Is(err, errRoleNotInTenant):
+		return auditCodeRoleNotInTenant, true
+	case errors.Is(err, repository.ErrNotFound):
+		if action == auditActionBindingRevoked {
+			return auditCodeBindingNotFound, true
+		}
+		return auditCodeRoleNotFound, true
 	}
 	return "", false
 }
 
-// emitDenied records err as a denied write when it is one of the recorded
-// refusals; any other error is ignored.
+// emitDenied records err as a denied write when it is a refusal of the
+// request (deniedAuditCode); a failure of the server is ignored.
 func (s *Service) emitDenied(ctx context.Context, tenantID, actor, action, resourceType, resourceID string, err error, metadata map[string]any) {
-	code, ok := deniedAuditCode(err)
+	code, ok := deniedAuditCode(err, action)
 	if !ok {
 		return
 	}
 	metadata["code"] = code
 	s.emitAudit(ctx, tenantID, actor, action, "denied", resourceType, resourceID, metadata)
+}
+
+// deniedRoleMetadata describes the role a refused write named: its name,
+// and isSystem for a platform role, as the success row would. Nothing when
+// the role was not found or is another tenant's: the row is written in this
+// tenant's trail, and the role's name belongs to the other one.
+func deniedRoleMetadata(role *models.Role, err error) map[string]any {
+	md := map[string]any{}
+	if role == nil || errors.Is(err, repository.ErrNotFound) {
+		return md
+	}
+	md["name"] = role.Name
+	if role.IsSystem {
+		md["isSystem"] = true
+	}
+	return md
 }
 
 // roleUpdateAuditMetadata describes what a role patch changed: the name
@@ -173,18 +258,18 @@ func (s *Service) bindingAuditMetadata(ctx context.Context, tenantID, bindingUUI
 	return md
 }
 
-// emitGrantDenied records a binding grant the cascade rule refused, with
-// what the authz.binding.granted row of the success would carry (the
-// grantee, the role) and the code. Every other refusal of the grant is
-// validation and writes no row. The role is read again only on that
-// refusal: validateBindingGrant found it, in the tenant, before the
-// cascade ran; a lookup that fails leaves the row without the role's name.
-func (s *Service) emitGrantDenied(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput, err error) {
-	if s.auditSink == nil || !errors.Is(err, ErrInsufficientPermissionsToGrant) {
+// emitGrantDenied records a refused binding grant with what the
+// authz.binding.granted row of the success carries (the grantee, the role)
+// and the code. role is what validateBindingGrant resolved, so the role is
+// never read again here: a role of another tenant comes back nil, and a role
+// that does not exist too, so both rows carry the requested role UUID and
+// nothing else of the role, and both refusals do the same work.
+func (s *Service) emitGrantDenied(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput, role *models.Role, err error) {
+	if s.auditSink == nil {
 		return
 	}
 	md := map[string]any{"userUUID": input.UserUUID, "roleUUID": input.RoleUUID}
-	if role, lookupErr := s.repo.GetRoleByUUID(ctx, input.RoleUUID); lookupErr == nil && role != nil {
+	if role != nil {
 		md["roleName"] = role.Name
 	}
 	s.emitDenied(ctx, tenantID, grantedBy, auditActionBindingGranted, auditResourceBinding, "", err, md)

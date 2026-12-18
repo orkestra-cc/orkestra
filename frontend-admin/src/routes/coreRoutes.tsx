@@ -28,6 +28,7 @@ import ResetPassword from 'components/authentication/ResetPassword';
 import VerifyEmailPage from 'components/authentication/VerifyEmailPage';
 import SocialAuthCallback from 'components/authentication/SocialAuthCallback';
 import LoginMfaVerify from 'components/authentication/LoginMfaVerify';
+import { PLATFORM_USER_ADMIN_ROLES } from 'utils/roleUtils';
 
 const SetupWizard = lazy(() => import('pages/setup/SetupWizard'));
 const UserManagement = lazy(() => import('pages/admin/users'));
@@ -127,10 +128,8 @@ export function buildCoreRoutes(
                     <ProtectedRoute
                       requiredPermissions={[
                         // Platform roles that hold user.read at global scope
-                        // (authz rule 2b): a manager runs the operators without
-                        // being an administrator. Role names, not `user.read`:
-                        // /authz/me is tenant-scoped and never lists global keys.
-                        ['super_admin', 'administrator', 'developer', 'manager']
+                        // (authz rule 2b); not the manager.
+                        [...PLATFORM_USER_ADMIN_ROLES]
                       ]}
                     >
                       <Suspense
@@ -485,7 +484,7 @@ export function buildCoreRoutes(
                     <ProtectedRoute
                       requiredPermissions={[
                         // Same audience as /admin/users (user.read at global scope).
-                        ['super_admin', 'administrator', 'developer', 'manager']
+                        [...PLATFORM_USER_ADMIN_ROLES]
                       ]}
                     >
                       <Suspense

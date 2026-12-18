@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { ModuleManifest } from './types';
 import {
   activeModuleNames,
-  collectSlotContributions
+  collectSlotContributions,
+  navigationActiveModuleNames
 } from './slotContributions';
 
 const Dummy = lazy(async () => ({ default: () => null }));
@@ -111,5 +112,48 @@ describe('activeModuleNames', () => {
 
   it('is unknown while the admin list is loading', () => {
     expect(activeModuleNames(undefined, false, new Set(['alpha']))).toBeNull();
+  });
+});
+
+describe('navigationActiveModuleNames', () => {
+  const nav: Record<string, ModuleManifest> = {
+    ...catalog,
+    follower: {
+      ...manifest('follower', undefined),
+      contributionsFollowServedNavigation: true
+    }
+  };
+
+  it('is the visible menu for a module that does not opt in', () => {
+    // widgets' item was served but hidden (its page is closed to the caller).
+    expect([
+      ...navigationActiveModuleNames(
+        new Set(['alpha']),
+        new Set(['alpha', 'widgets']),
+        nav
+      )
+    ]).toEqual(['alpha']);
+  });
+
+  it('adds a module that opts in when its item was served, even hidden', () => {
+    expect(
+      [
+        ...navigationActiveModuleNames(
+          new Set(['alpha']),
+          new Set(['alpha', 'follower']),
+          nav
+        )
+      ].sort()
+    ).toEqual(['alpha', 'follower']);
+  });
+
+  it('does not add a module that opts in when its item was not served', () => {
+    expect([
+      ...navigationActiveModuleNames(
+        new Set(['alpha']),
+        new Set(['alpha']),
+        nav
+      )
+    ]).toEqual(['alpha']);
   });
 });
