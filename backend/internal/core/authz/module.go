@@ -288,6 +288,18 @@ func (m *Module) Init(deps *module.Dependencies) error {
 			}
 			return nil
 		})
+		// Primary-owner lookup: DeleteBinding refuses revoking the org_owner
+		// binding of tenant.OwnerUserUUID unless the actor administers every
+		// tenant (system.tenants.admin).
+		svc.SetTenantOwnerLookup(tenantConcrete.PrimaryOwnerUUID)
+		// Role-name validator: an invite, an attach or a member role change
+		// may only name an active, non-platform role of the global catalog —
+		// the roles the OwnerRoleBinder above can actually bind.
+		tenantConcrete.SetTenantRoleValidator(svc.IsAssignableTenantRole)
+		// Inviter check: accepting an invite binds its role as "system",
+		// which skips the cascade rule, so the tenant module asks here
+		// whether the inviter could have granted the role directly.
+		tenantConcrete.SetTenantRoleGrantCheck(svc.CanGrantTenantRole)
 	}
 	return nil
 }

@@ -41,6 +41,8 @@ const tenantState = (impersonating: boolean) => ({
   permissions: ['*'],
   features: [],
   systemRole: '',
+  membershipsLoaded: true,
+  permissionsOrgId: 'org-a',
   loading: false,
   error: null,
   impersonatedTenantId: impersonating ? 'org-x' : null,

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -39,7 +40,7 @@ type tenantSvc interface {
 	CreateInvite(ctx context.Context, tenantUUID, invitedBy string, input models.InviteInput) (*models.TenantInvite, error)
 	ListInvites(ctx context.Context, tenantUUID string, onlyPending bool) ([]models.TenantInvite, error)
 	RevokeInvite(ctx context.Context, tenantUUID, inviteUUID string) error
-	AcceptInvite(ctx context.Context, userUUID, token string) (*models.Tenant, error)
+	AcceptInvite(ctx context.Context, userUUID, userEmail, token string) (*models.Tenant, error)
 	ListAllTenantsFiltered(ctx context.Context, filter repository.TenantListFilter) ([]services.TenantAdminView, error)
 	ListDivisions(ctx context.Context, parentUUID string) ([]models.Tenant, error)
 	CreateDivision(ctx context.Context, parentUUID, ownerUUID, name, slug string) (*models.Tenant, error)
@@ -54,6 +55,8 @@ type tenantSvc interface {
 	// See services/service.go's "Platform default tenant" section.
 	DefaultTenantUUID(ctx context.Context) (string, error)
 	TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error
+	// PrimaryOwnerUUID backs the primary-owner guard on the member route.
+	PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error)
 }
 
 type Handler struct {
@@ -72,6 +75,20 @@ type Handler struct {
 func tenantInternalError(ctx context.Context, operation string, err error) error {
 	slog.ErrorContext(ctx, "tenant operation failed", "operation", operation, "error", err)
 	return huma.Error500InternalServerError("Unable to " + operation + ". The failure has been logged.")
+}
+
+// roleNotGrantableError answers an invite whose role carries permissions the
+// inviter does not hold (services.ErrRoleNotGrantable).
+func roleNotGrantableError() error {
+	return errcode.Forbidden(errcode.TenantRoleNotGrantable,
+		"The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant.")
+}
+
+// tenantRoleInvalidError is the shared answer when a membership write names
+// something that is not an assignable tenant role (services.ErrTenantRoleInvalid).
+func tenantRoleInvalidError() error {
+	return errcode.UnprocessableEntity(errcode.TenantRoleInvalid,
+		"The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing); platform roles and free text are not accepted.")
 }
 
 // New wires a handler to the tenant service. The registry is optional;
@@ -453,9 +470,22 @@ func (h *Handler) updatePlanScoped(ctx context.Context, in *updatePlanInput) (*t
 	return h.updatePlan(ctx, in)
 }
 
+// removeMemberScoped refuses removing the tenant's primary owner: the route
+// is gated by tenant.member.remove, which every org_owner and org_admin
+// holds, so without this check a co-owner could evict the owner of record.
+// A platform tenant administrator (system.tenants.admin) keeps the power the
+// /v1/admin/tenants surface already gives them.
 func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput) (*struct{}, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	owner, err := h.svc.PrimaryOwnerUUID(ctx, in.TenantID)
+	if err != nil {
+		return nil, tenantInternalError(ctx, "remove the tenant member", err)
+	}
+	if owner != "" && owner == in.UserUUID && !h.callerIsTenantAdmin(ctx) {
+		return nil, errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
+			"The tenant's primary owner can only be removed by a platform administrator.")
 	}
 	return h.removeMember(ctx, in)
 }
@@ -635,6 +665,8 @@ func (h *Handler) setMemberRoleAdmin(ctx context.Context, in *setMemberRoleAdmin
 	}
 	if err := h.svc.SetMemberRoles(ctx, in.TenantID, in.UserUUID, []string{role}); err != nil {
 		switch {
+		case errors.Is(err, services.ErrTenantRoleInvalid):
+			return nil, tenantRoleInvalidError()
 		case errors.Is(err, repository.ErrNotFound):
 			return nil, huma.Error404NotFound("member not found")
 		default:
@@ -648,7 +680,8 @@ func (h *Handler) setMemberRoleAdmin(ctx context.Context, in *setMemberRoleAdmin
 // Either UserUUID or UserEmail must be supplied; UserUUID wins when both are
 // provided. Role is the authz role name to grant (typically org_owner /
 // org_admin / org_member); IsOwner stamps the denormalized owner flag on the
-// membership row but does not change the tenant's primary owner.
+// membership row but does not change the tenant's primary owner. IsOwner is
+// only accepted with role org_owner (422 tenant.owner_flag_requires_owner_role).
 type attachMemberAdminInput struct {
 	TenantID string `path:"tenantId"`
 	Body     struct {
@@ -708,6 +741,11 @@ func (h *Handler) attachMemberAdmin(ctx context.Context, in *attachMemberAdminIn
 	mbr, err := h.svc.AttachMember(ctx, in.TenantID, userUUID, in.Body.Role, in.Body.IsOwner)
 	if err != nil {
 		switch {
+		case errors.Is(err, services.ErrTenantRoleInvalid):
+			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrOwnerFlagRequiresOwnerRole):
+			return nil, errcode.UnprocessableEntity(errcode.TenantOwnerFlagRequiresOwnerRole,
+				"Only a member with the org_owner role can be flagged as an owner.")
 		case errors.Is(err, services.ErrAttachInput):
 			return nil, huma.Error400BadRequest("tenant, user, and role are required")
 		case errors.Is(err, services.ErrMembershipExists):
@@ -735,7 +773,16 @@ func (h *Handler) createInvite(ctx context.Context, in *inviteInput) (*inviteOut
 	userUUID, _ := ctxauth.GetUserUUID(ctx)
 	inv, err := h.svc.CreateInvite(ctx, in.TenantID, userUUID, in.Body)
 	if err != nil {
-		return nil, tenantInternalError(ctx, "create the invite", err)
+		switch {
+		case errors.Is(err, services.ErrTenantRoleInvalid):
+			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrRoleNotGrantable):
+			return nil, roleNotGrantableError()
+		case errors.Is(err, services.ErrInviteInput):
+			return nil, huma.Error400BadRequest("email is required")
+		default:
+			return nil, tenantInternalError(ctx, "create the invite", err)
+		}
 	}
 	return &inviteOutput{Body: inv}, nil
 }
@@ -745,9 +792,40 @@ func (h *Handler) acceptInvite(ctx context.Context, in *acceptInviteInput) (*ten
 	if !ok {
 		return nil, huma.Error401Unauthorized("not authenticated")
 	}
-	t, err := h.svc.AcceptInvite(ctx, userUUID, in.Body.Token)
+	// The invite names the person it was issued to; the caller's email comes
+	// from their user record (accept-invite is an operator-surface route).
+	if h.registry == nil {
+		return nil, huma.Error503ServiceUnavailable("user provider not configured")
+	}
+	provider, ok := module.GetTyped[iface.UserProvider](h.registry, module.ServiceOperatorUserProvider)
+	if !ok || provider == nil {
+		return nil, huma.Error503ServiceUnavailable("user provider not configured")
+	}
+	u, err := provider.GetUserByID(ctx, userUUID)
+	if err != nil || u == nil {
+		return nil, tenantInternalError(ctx, "accept the invite", fmt.Errorf("resolve caller email: %w", err))
+	}
+	t, err := h.svc.AcceptInvite(ctx, userUUID, u.Email, in.Body.Token)
 	if err != nil {
-		return nil, tenantInternalError(ctx, "accept the invite", err)
+		switch {
+		case errors.Is(err, services.ErrInviteEmailMismatch):
+			return nil, errcode.Forbidden(errcode.TenantInviteEmailMismatch,
+				"This invite was issued to another email address.")
+		case errors.Is(err, services.ErrTenantRoleInvalid):
+			return nil, tenantRoleInvalidError()
+		case errors.Is(err, services.ErrRoleNotGrantable):
+			return nil, roleNotGrantableError()
+		case errors.Is(err, services.ErrInviteExpired):
+			return nil, errcode.New(http.StatusGone, errcode.TenantInviteExpired, "This invite has expired.")
+		case errors.Is(err, services.ErrInviteAlreadyAccepted):
+			return nil, errcode.Conflict(errcode.TenantInviteAlreadyAccepted, "This invite has already been used.")
+		case errors.Is(err, services.ErrMembershipExists):
+			return nil, huma.Error409Conflict("you are already a member of this tenant")
+		case errors.Is(err, repository.ErrNotFound):
+			return nil, huma.Error404NotFound("invite not found")
+		default:
+			return nil, tenantInternalError(ctx, "accept the invite", err)
+		}
 	}
 	return &tenantOutput{Body: t}, nil
 }

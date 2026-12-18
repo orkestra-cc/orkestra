@@ -46,13 +46,16 @@ const ORG_ROLES = [
 ] as const;
 
 /**
- * Members tab — mirrors the MembersTab from the legacy TenantDetailModal.
- * Role assignments live on the Role Management page; this tab only shows
- * current memberships and allows removing non-owner rows. The per-row
- * actions menu also exposes the admin trigger surface that previously
- * lived on the retired user-detail page (resend verification, send
- * password reset, reset MFA) so operators can recover a Tier-2 client
- * user without leaving the tenant.
+ * Members tab — the tenant's memberships, with the inline role menu and the
+ * per-row actions. Every row except the tenant's primary owner
+ * (org.ownerUserUUID) can change role and be removed; the primary owner is
+ * read-only here and protected by the backend too. The isOwner flag is only
+ * the "owner" badge: it follows the org_owner role (the backend clears it
+ * when the role changes) and no longer gates any action. The actions menu
+ * also exposes the admin trigger surface that previously lived on the
+ * retired user-detail page (resend verification, send password reset,
+ * reset MFA, PIN) so operators can recover a Tier-2 client user without
+ * leaving the tenant.
  */
 const MembersTab: React.FC<Props> = ({ org }) => {
   const { t } = useTranslation();
@@ -184,7 +187,8 @@ const MembersTab: React.FC<Props> = ({ org }) => {
               </td>
               <td className="font-monospace fs-11">{m.userUUID}</td>
               <td className="text-900">
-                {m.isOwner ? (
+                {/* Only the tenant's primary owner is read-only. */}
+                {m.userUUID === org.ownerUserUUID ? (
                   m.roles.join(', ') || '—'
                 ) : (
                   <Dropdown>
@@ -276,7 +280,7 @@ const MembersTab: React.FC<Props> = ({ org }) => {
                         <FontAwesomeIcon icon="key" className="me-2" />
                         {t('adminClients.members.actionManagePin')}
                       </Dropdown.Item>
-                      {!m.isOwner && (
+                      {m.userUUID !== org.ownerUserUUID && (
                         <>
                           <Dropdown.Divider className="my-1" />
                           <Dropdown.Item

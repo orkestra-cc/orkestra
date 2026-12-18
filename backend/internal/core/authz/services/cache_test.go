@@ -692,7 +692,7 @@ func TestDeleteBinding_FlushesEveryAuthzCache(t *testing.T) {
 	svc.cacheSet(context.Background(), "u-1", "tenant-A", []string{"old"})
 	svc.cacheSet(context.Background(), "u-other", "tenant-A", []string{"keep-me-but-flushed"})
 
-	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1"); err != nil {
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "u-actor"); err != nil {
 		t.Fatalf("DeleteBinding: %v", err)
 	}
 	if _, ok := svc.cacheGet(context.Background(), "u-1", "tenant-A"); ok {
@@ -1471,7 +1471,7 @@ func TestDeleteBinding_CacheUnavailableStillRevokes(t *testing.T) {
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-X")
 	mr.Close()
 
-	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1"); err != nil {
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "u-actor"); err != nil {
 		t.Fatalf("a revocation must not be refused over a cache, got %v", err)
 	}
 	if _, ok := repo.bindings["b-1"]; ok {
@@ -1567,7 +1567,7 @@ func TestDeleteBinding_UnmatchedDeleteRetiresNothing(t *testing.T) {
 	svc, _, mr := newCacheTestService(t, staticRoleLookup(""))
 	rec := recordCommands(t, mr)
 
-	err := svc.DeleteBinding(context.Background(), "tenant-A", "b-nonexistent")
+	err := svc.DeleteBinding(context.Background(), "tenant-A", "b-nonexistent", "u-actor")
 	if !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("err = %v, want repository.ErrNotFound", err)
 	}

@@ -89,42 +89,47 @@ import OrkestraLoader from 'components/common/OrkestraLoader';
 const WidgetList = lazy(() => import('pages/widgets/list'));
 const WidgetDetail = lazy(() => import('pages/widgets/detail'));
 
+// The key the backend asks to READ each page (your module.go
+// RegisterRoutes), evaluated in the active org — never a list of platform
+// role names, which say nothing of what the user may do in that org.
+// Holding any key of the list opens the page.
+const READ = ['widgets.widget.read'];
+
+const ROUTES = [
+  {
+    path: 'widgets',
+    key: 'widget-list',
+    perms: READ,
+    render: () => <WidgetList />
+  },
+  {
+    path: 'widgets/:id',
+    key: 'widget-detail',
+    perms: READ,
+    render: () => <WidgetDetail />
+  }
+];
+
+const wrap = (node: React.ReactNode, key: string, perms: string[]) => (
+  <ModuleGate module="widgets">
+    <ProtectedRoute requiredPermissions={[perms]}>
+      <Suspense key={key} fallback={<OrkestraLoader />}>
+        {node}
+      </Suspense>
+    </ProtectedRoute>
+  </ModuleGate>
+);
+
 export const widgetsManifest: ModuleManifest = {
   name: 'widgets',
-  routes: () => [
-    {
-      path: 'widgets',
-      element: (
-        <ModuleGate module="widgets">
-          <ProtectedRoute
-            requiredPermissions={[
-              ['super_admin', 'administrator', 'developer', 'operator']
-            ]}
-          >
-            <Suspense key="widget-list" fallback={<OrkestraLoader />}>
-              <WidgetList />
-            </Suspense>
-          </ProtectedRoute>
-        </ModuleGate>
-      )
-    },
-    {
-      path: 'widgets/:id',
-      element: (
-        <ModuleGate module="widgets">
-          <ProtectedRoute
-            requiredPermissions={[
-              ['super_admin', 'administrator', 'developer', 'operator']
-            ]}
-          >
-            <Suspense key="widget-detail" fallback={<OrkestraLoader />}>
-              <WidgetDetail />
-            </Suspense>
-          </ProtectedRoute>
-        </ModuleGate>
-      )
-    }
-  ],
+  routes: () =>
+    ROUTES.map(r => ({
+      path: r.path,
+      element: wrap(r.render(), r.key, r.perms)
+    })),
+  // Read by the sidebar too: a NavItem pointing at a page the caller cannot
+  // open is hidden (modules/routeAccess.ts).
+  routePermissions: Object.fromEntries(ROUTES.map(r => [r.path, r.perms])),
   injectApi: () => import('store/api/widgetsApi'),
   injectI18n: async () => ({
     en: (await import('pages/widgets/locales/en.json')).default,

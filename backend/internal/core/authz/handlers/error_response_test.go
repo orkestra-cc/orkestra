@@ -285,3 +285,18 @@ func TestMapDeleteErrorsPreserveTheirOwnRows(t *testing.T) {
 		})
 	}
 }
+
+// Revoking the primary owner's org_owner binding from inside the tenant is a
+// 403 with a stable catalog code, so the console can say why.
+func TestMapBindingDeleteError_PrimaryOwnerProtected(t *testing.T) {
+	t.Parallel()
+	err := mapBindingDeleteError(context.Background(), services.ErrPrimaryOwnerProtected)
+	se, ok := err.(huma.StatusError)
+	if !ok || se.GetStatus() != 403 {
+		t.Fatalf("want 403, got %T (%v)", err, err)
+	}
+	var coded *errcode.Error
+	if !errors.As(err, &coded) || coded.Code != errcode.TenantPrimaryOwnerProtected {
+		t.Fatalf("want code %q, got %v", errcode.TenantPrimaryOwnerProtected, err)
+	}
+}

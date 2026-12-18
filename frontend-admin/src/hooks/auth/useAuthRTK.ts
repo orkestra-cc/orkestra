@@ -15,7 +15,10 @@ import {
   selectAuth,
   selectPreferences
 } from 'store/slices/authSlice';
-import { selectPermissions as selectTenantPermissions } from 'store/slices/tenantSlice';
+import {
+  selectPermissions as selectTenantPermissions,
+  selectTenantPermissionsResolved
+} from 'store/slices/tenantSlice';
 
 /**
  * Enhanced auth hook using RTK Query for server state and Redux for client state
@@ -29,6 +32,11 @@ export const useAuth = () => {
   // on the auth slice, since they are org-scoped.
   const auth = useAppSelector(selectAuth);
   const tenantPermissions = useAppSelector(selectTenantPermissions);
+  // Whether tenantPermissions are those of the active org, or still on
+  // their way: a missing key means "denied" only once this is true.
+  const tenantPermissionsResolved = useAppSelector(
+    selectTenantPermissionsResolved
+  );
   const preferences = useAppSelector(selectPreferences);
 
   // Check if logout is in progress (dynamic check)
@@ -62,10 +70,7 @@ export const useAuth = () => {
   // system role so that:
   //   1) legacy role-name guards like [['developer','administrator']]
   //      keep working immediately after login, before any org is selected,
-  //   2) the array is never empty for an authenticated user — which
-  //      unblocks ProtectedRoute's permissionsAreLoading spinner for
-  //      accounts that don't yet have an organization membership,
-  //   3) real permission keys from the authz evaluator still take effect
+  //   2) real permission keys from the authz evaluator still take effect
   //      once useTenantBootstrap resolves an orgId.
   const permissions = useMemo(() => {
     const merged = [...tenantPermissions];
@@ -249,6 +254,7 @@ export const useAuth = () => {
     isLoading,
     error,
     permissions,
+    tenantPermissionsResolved,
     preferences,
 
     // Loading states

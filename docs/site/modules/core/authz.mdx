@@ -50,8 +50,8 @@ Eleven roles are seeded, all stored as global rows. The platform-vs-tenant disti
 | `administrator` | Every registered permission |
 | `developer` | Everything in dev and staging; read and self scopes in production |
 | `manager` | Everything except delete and admin suffixes |
-| `operator` | Read plus self-service |
-| `guest` | Read-only |
+| `operator` | Read plus self-service, except the platform user directory (`user.read`) |
+| `guest` | Read-only, except the platform user directory (`user.read`) |
 
 **Tenant-level** — granted through tenant-scoped bindings:
 
@@ -89,7 +89,8 @@ One consequence to expect in practice: a role holding a permission from a module
 
 1. `super_admin` short-circuits with the wildcard.
 2. `administrator` and `developer` inherit every permission flagged `System: true` by any module.
-3. **At global scope only** (no org in the check — `RequireSystemPermission`, the platform user routes), the seeded platform role named by the user's system role conveys its permission set, platform-reserved keys excluded: `manager` everything but `.delete`/`.admin`, `operator` `.read`/`.self`, `guest` `.read`, `administrator` and `developer` every non-system key (developer read-only in production). This is how a platform manager holds `user.update` without being an administrator. Inside an org the system role conveys nothing: membership is bindings only.
+3. **At global scope only** (no org in the check — `RequireSystemPermission`, the platform user routes), the seeded platform role named by the user's system role conveys its permission set, platform-reserved keys excluded: `manager` everything but `.delete`/`.admin`, `operator` `.read`/`.self` and `guest` `.read`, both without `user.read`, `administrator` and `developer` every non-system key (developer read-only in production). This is how a platform manager holds `user.update` without being an administrator. Inside an org the system role conveys nothing: membership is bindings only.
+   A platform-reserved key whose module also marks it `PlatformRoleGrant` is the one exception: the seeded role conveys it when it carries it, at every scope, like the `administrator` shortcut. The role matrix still decides who gets it, and no org role or custom role ever does. A module marks a key this way when a `manager` should hold it without being an administrator.
 4. Otherwise: the union of every active binding for this user in this org, plus their global bindings.
 5. **System permissions — and the wildcard — require a global grant.** A tenant-scoped binding never contributes either: the evaluator skips them on that branch. Keys already stored that way are *ignored*, not deleted — they stay on the role and role reads still show them. The global branch is deliberately unfiltered, because that is where a platform role legitimately conveys a platform key.
 
@@ -110,6 +111,8 @@ Separately, `iface.AuthzRoleLister.ActiveRoleIDs(user, tenant)` lists the active
 | DELETE | `/v1/tenants/{tenantId}/authz/bindings/{bindingId}` | + MFA step-up |
 
 Every mutation is behind a step-up because each one grants or revokes effective permissions. Each also carries its own permission key (`authz.role.create`, `authz.role.update`, `authz.role.delete`, `authz.binding.create`, `authz.binding.delete`) rather than the read key.
+
+`DELETE .../bindings/{bindingId}` answers `403 tenant.primary_owner_protected` when the binding is the `org_owner` role of the tenant's primary owner and the caller does not hold `system.tenants.admin`: inside the tenant, nobody — the owner included — can strip the owner of record of their role.
 
 `PATCH .../roles/{roleId}` can also answer `403 authz.platform_admin_required` — see the system-role invariant below.
 

@@ -3,6 +3,8 @@ import { useAppDispatch, useAppSelector } from 'store/hooks';
 import {
   setMemberships,
   setEffectivePermissions,
+  markPermissionsUnavailable,
+  markMembershipsUnavailable,
   setFeatures,
   resetTenantState,
   selectCurrentOrgId
@@ -42,9 +44,10 @@ export function useTenantBootstrap() {
   const hasAccessToken = useAppSelector(s => !!s.auth.accessToken);
   const gate = isAuthenticated && hasAccessToken;
 
-  const { data: membershipsData } = useListMyOrgsQuery(undefined, {
-    skip: !gate
-  });
+  const { data: membershipsData, isError: membershipsFailed } =
+    useListMyOrgsQuery(undefined, {
+      skip: !gate
+    });
 
   // fulfilledTimeStamp is part of both mirror effects' deps below: a
   // tag-invalidated refetch that returns a payload deep-equal to the cached
@@ -76,10 +79,13 @@ export function useTenantBootstrap() {
   // change when currentOrgId later settles on the very value localStorage
   // already held, so no refetch ever fires and tenant.permissions/features
   // stay empty for the whole session.
-  const { data: effective, fulfilledTimeStamp: effectiveFulfilledAt } =
-    useGetEffectivePermissionsQuery(currentOrgId as string, {
-      skip: !gate || !currentOrgId
-    });
+  const {
+    data: effective,
+    fulfilledTimeStamp: effectiveFulfilledAt,
+    isError: effectiveFailed
+  } = useGetEffectivePermissionsQuery(currentOrgId as string, {
+    skip: !gate || !currentOrgId
+  });
 
   const { data: org, fulfilledTimeStamp: orgFulfilledAt } = useGetOrgQuery(
     currentOrgId as string,
@@ -100,14 +106,31 @@ export function useTenantBootstrap() {
       }
       return;
     }
-    if (membershipsData?.memberships) {
-      dispatch(setMemberships(membershipsData.memberships));
+    // The backend sends {"memberships": null} for a user who belongs to no
+    // org: an answer, not a missing one — it must mark the memberships known.
+    if (membershipsData) {
+      dispatch(setMemberships(membershipsData.memberships ?? []));
     }
   }, [isAuthenticated, isAuthLoading, membershipsData, dispatch]);
 
   useEffect(() => {
     if (effective) dispatch(setEffectivePermissions(effective));
   }, [effective, effectiveFulfilledAt, dispatch]);
+
+  // A failed request still ends the wait of the route guards
+  // (selectTenantPermissionsResolved): they then decide on what is known —
+  // no org, or no permission in it — instead of spinning forever. isError
+  // belongs to the current argument, so a failure of a previous org's
+  // request cannot mark this one.
+  useEffect(() => {
+    if (gate && membershipsFailed) dispatch(markMembershipsUnavailable());
+  }, [gate, membershipsFailed, dispatch]);
+
+  useEffect(() => {
+    if (gate && currentOrgId && effectiveFailed) {
+      dispatch(markPermissionsUnavailable(currentOrgId));
+    }
+  }, [gate, currentOrgId, effectiveFailed, dispatch]);
 
   useEffect(() => {
     if (org?.features) dispatch(setFeatures(org.features));

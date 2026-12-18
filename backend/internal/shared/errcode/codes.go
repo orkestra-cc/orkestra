@@ -303,6 +303,47 @@ const TenantSingleModeConflict = "tenant.single_mode_conflict"
 // transferred. 409.
 const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 
+// TenantPrimaryOwnerProtected signals that a caller acting with tenant
+// permissions alone tried to remove the tenant's primary owner
+// (tenant.ownerUserUUID) from its members, or to revoke the primary owner's
+// org_owner binding. Only a platform tenant administrator
+// (system.tenants.admin) may do either. Emitted by the tenant member route
+// and by the authz binding route. 403.
+const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
+
+// TenantRoleInvalid signals that an invite, a member attach or a member role
+// change named something that is not an assignable tenant role: a platform
+// role such as super_admin, free text, or (on an invite) more than one role.
+// A membership may only carry a role a binding can back. 422.
+const TenantRoleInvalid = "tenant.role_invalid"
+
+// TenantInviteEmailMismatch signals that the caller redeeming a tenant invite
+// is not the person it was issued to (their email differs from the invite's).
+// 403.
+const TenantInviteEmailMismatch = "tenant.invite_email_mismatch"
+
+// TenantOwnerFlagRequiresOwnerRole signals that a member attach asked to
+// flag the member as an owner (isOwner) with a role other than org_owner.
+// The flag is only ever carried alongside org_owner, and a role change away
+// from org_owner turns it off. 422.
+const TenantOwnerFlagRequiresOwnerRole = "tenant.owner_flag_requires_owner_role"
+
+// TenantRoleNotGrantable signals that an invite names a tenant role carrying
+// permissions the inviter does not hold in that tenant. Accepting an invite
+// binds its role as the platform granter, so the authz cascade rule ("you
+// cannot grant what you do not hold") is checked against the inviter, at
+// creation and again at acceptance. A platform tenant administrator
+// (system.tenants.admin) may invite with any tenant role. 403.
+const TenantRoleNotGrantable = "tenant.role_not_grantable"
+
+// TenantInviteExpired signals that a tenant invite token is past its expiry.
+// 410.
+const TenantInviteExpired = "tenant.invite_expired"
+
+// TenantInviteAlreadyAccepted signals that a tenant invite token was already
+// redeemed. 409.
+const TenantInviteAlreadyAccepted = "tenant.invite_already_accepted"
+
 // --- user ---
 
 // UserSelfDeleteForbidden signals that an admin tried to delete (or

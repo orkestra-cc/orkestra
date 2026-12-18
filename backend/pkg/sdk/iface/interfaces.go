@@ -946,6 +946,14 @@ type PermissionSpec struct {
 	// System marks the permission as granted globally by system roles
 	// (platform-wide, not org-scoped). E.g. "system.modules.admin".
 	System bool
+	// PlatformRoleGrant, on a System key only, lets the seeded platform role
+	// named by the user's system role convey the key when its SeedSystemRoles
+	// set carries it (authz evaluator rule 2c), at every scope like rule 2's
+	// shortcuts. Without it a System key reaches only super_admin,
+	// administrator and developer. The seeded matrix still decides who gets
+	// it: manager carries every key but .delete/.admin, operator only
+	// .read/.self, guest only .read. Ignored when System is false.
+	PlatformRoleGrant bool
 }
 
 type AuthzProvider interface {

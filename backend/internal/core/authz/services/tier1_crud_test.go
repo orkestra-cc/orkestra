@@ -385,7 +385,7 @@ func TestDeleteBinding_CrossTenantRefused(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup(""))
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-c")
 
-	err := svc.DeleteBinding(context.Background(), "tenant-B", "b-1")
+	err := svc.DeleteBinding(context.Background(), "tenant-B", "b-1", "u-actor")
 	if !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for cross-tenant binding delete, got %v", err)
 	}
@@ -435,7 +435,7 @@ func TestDeleteBinding_RemovesRow(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup(""))
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-X")
 
-	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1"); err != nil {
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "u-actor"); err != nil {
 		t.Fatalf("DeleteBinding: %v", err)
 	}
 	if _, ok := repo.bindings["b-1"]; ok {

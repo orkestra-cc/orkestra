@@ -185,7 +185,14 @@
       "last_admin_forbidden": "Impossibile rimuovere l'ultimo amministratore attivo."
     },
     "tenant": {
-      "slug_already_in_use": "Esiste già un'organizzazione con questo slug."
+      "slug_already_in_use": "Esiste già un'organizzazione con questo slug.",
+      "primary_owner_protected": "Solo un amministratore di piattaforma può togliere il proprietario principale del tenant o revocargli il ruolo org_owner.",
+      "role_invalid": "Il ruolo deve essere un ruolo attivo del tenant (org_owner, org_admin, org_member, org_viewer, org_billing).",
+      "invite_email_mismatch": "Questo invito è stato emesso per un altro indirizzo email.",
+      "owner_flag_requires_owner_role": "Solo un membro con il ruolo org_owner può essere segnato come proprietario.",
+      "role_not_grantable": "Chi ha invitato non può concedere questo ruolo: comprende permessi che non ha in questo tenant.",
+      "invite_expired": "Questo invito è scaduto.",
+      "invite_already_accepted": "Questo invito è già stato usato."
     },
     "auth": {
       "jwt_not_configured": "Accesso non disponibile: il server non riesce a leggere le proprie chiavi di firma. Contatta un amministratore.",
@@ -1086,7 +1093,7 @@
       "helpEmailOperator": "Risolto sulla collezione utenti operatore (corrisponde al tier di questo tenant).",
       "labelRole": "Ruolo",
       "labelIsOwner": "Segna come proprietario del tenant",
-      "helpIsOwner": "Imposta il flag denormalizzato di proprietario sulla riga di appartenenza. Non modifica il record di proprietario primario del tenant.",
+      "helpIsOwner": "Segna il membro come proprietario del tenant (badge, tenant preferito all'accesso, avvisi di budget). Disponibile solo con il ruolo org_owner; si spegne se il ruolo cambia. Non modifica il proprietario principale del tenant.",
       "cancel": "Annulla",
       "attach": "Collega",
       "attaching": "Collegamento…",
