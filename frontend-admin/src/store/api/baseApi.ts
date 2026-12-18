@@ -718,6 +718,11 @@ const baseQueryWithRetry: BaseQueryFn<
     tokenNeedsRefresh(api.getState() as RootState)
   ) {
     const refreshed = await performRefresh(runtimeConfig.apiUrl);
+    // Signed out while the rotation ran: its token belongs to the user who
+    // left. Stored, it would replace the next user's bearer, and the
+    // re-check it starts would read the new session's counter and pass the
+    // guard in revalidateWorkspace. So it is dropped before anything.
+    if (session !== workspaceSession) return sessionEndedLocally();
     if (refreshed.ok) {
       api.dispatch(
         setAccessToken({
@@ -820,6 +825,10 @@ const baseQueryWithRetry: BaseQueryFn<
     ) {
       const verified = await requestStepUp();
       if (verified) {
+        // The modal waited on the user: the session or the tenant the
+        // request was issued for may be gone by now.
+        if (session !== workspaceSession) return sessionEndedLocally();
+        if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         return await baseQuery(args, api, extraOptions);
       }
       return result;
@@ -839,6 +848,10 @@ const baseQueryWithRetry: BaseQueryFn<
     ) {
       const verified = await requestPasswordConfirm();
       if (verified) {
+        // The modal waited on the user: the session or the tenant the
+        // request was issued for may be gone by now.
+        if (session !== workspaceSession) return sessionEndedLocally();
+        if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         return await baseQuery(args, api, extraOptions);
       }
       return result;
@@ -984,6 +997,9 @@ const baseQueryWithRetry: BaseQueryFn<
         return result;
       }
       const refreshResult = await performRefresh(runtimeConfig.apiUrl);
+      // As after the proactive rotation: a token minted for a session that
+      // ended meanwhile is dropped, never stored or re-checked.
+      if (session !== workspaceSession) return sessionEndedLocally();
       if (refreshResult.ok) {
         api.dispatch(
           setAccessToken({

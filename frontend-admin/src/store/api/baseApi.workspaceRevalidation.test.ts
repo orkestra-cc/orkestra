@@ -9,10 +9,11 @@ import {
   __resetWorkspaceCheckForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
-import { logout } from 'store/slices/authSlice';
+import { logout, setAccessToken } from 'store/slices/authSlice';
 import {
   setCurrentOrg,
   setMemberships,
+  stopImpersonation,
   type Membership
 } from 'store/slices/tenantSlice';
 
@@ -453,6 +454,31 @@ describe('a re-check that could not answer is not remembered', () => {
     expect(held.sent).toContainEqual({ method: 'POST', tenant: B });
     expect(held.sent).not.toContainEqual({ method: 'POST', tenant: A });
   });
+  it('refuses a held write issued during an impersonation that ended while it waited', async () => {
+    const held = armHeld([member(A, 'Alpha', true)]);
+    const store = await seededStore({
+      currentOrgId: A,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2),
+      impersonated: { id: T, name: 'Target' }
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(held.calls.tenants).toBe(1));
+    const write = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
+    );
+    // The banner's "stop" while the write waits: it was meant for T.
+    store.dispatch(stopImpersonation());
+    held.release();
+    const [, written] = await Promise.all([first, write]);
+
+    expect(held.sent.filter(r => r.method === 'POST')).toEqual([]);
+    expect(
+      (written as { error?: { data?: { code?: string } } }).error?.data?.code
+    ).toBe('tenant.not_member');
+  });
 });
 
 // A re-check is bound to the session that started it. Its answer, landing
@@ -551,5 +577,57 @@ describe('a re-check that outlives its session is dropped', () => {
     expect(store.getState().tenant.memberships).toEqual(next);
     expect(store.getState().tenant.currentOrgId).toBe(B);
     expect(toast.warn).not.toHaveBeenCalled();
+  });
+
+  it('drops a rotation that lands after the sign-out: the next user keeps their token and memberships', async () => {
+    let releaseRefresh: () => void = () => {};
+    const refreshGate = new Promise<void>(resolve => {
+      releaseRefresh = resolve;
+    });
+    const calls = { refresh: 0, tenants: 0 };
+    const sent: Array<string | null> = [];
+    server.use(
+      http.post('*/refresh-cookie', async () => {
+        calls.refresh += 1;
+        await refreshGate;
+        return HttpResponse.json({
+          accessToken: 'previous-user-token',
+          expiresIn: 900
+        });
+      }),
+      http.get('*/v1/tenants', () => {
+        calls.tenants += 1;
+        return HttpResponse.json({ memberships: [member(A, 'Alpha', true)] });
+      }),
+      http.all('*/v1/crm/:what', ({ request }) => {
+        sent.push(request.headers.get('X-Tenant-ID'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(calls.refresh).toBe(1));
+
+    store.dispatch(logout({ explicit: true }));
+    // The next user signs in, with B among their tenants.
+    store.dispatch(
+      setAccessToken({ accessToken: 'next-user-token', expiresIn: 900 })
+    );
+    const next = [member(B, 'Beta', true)];
+    store.dispatch(setMemberships(next));
+    releaseRefresh();
+    await first;
+    await lateAnswerLanded();
+
+    expect(store.getState().auth.accessToken).toBe('next-user-token');
+    expect(calls.tenants).toBe(0);
+    expect(store.getState().tenant.memberships).toEqual(next);
+    expect(sent).toEqual([]);
   });
 });
