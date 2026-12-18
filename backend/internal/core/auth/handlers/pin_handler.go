@@ -89,10 +89,19 @@ func (h *PINHandler) Login(ctx context.Context, req *PINLoginRequest) (*PINLogin
 	resp.Body.TokenType = tokens.TokenType
 	resp.Body.ExpiresIn = tokens.ExpiresIn
 	resp.Body.User = tokens.User
-	if p := strings.ToLower(req.Body.Platform); p == "ios" || p == "android" {
+	if isNativePlatform(req.Body.Platform) {
 		resp.Body.RefreshToken = tokens.RefreshToken
 	}
 	return resp, nil
+}
+
+// isNativePlatform reports whether a sign-in came from a native app (iOS,
+// Android), which keeps its refresh token from the response body: a cookie
+// jar is not something a native HTTP client can be assumed to have. A
+// browser gets the refresh token only as the HttpOnly cookie.
+func isNativePlatform(platform string) bool {
+	p := strings.ToLower(platform)
+	return p == "ios" || p == "android"
 }
 
 // PINDeviceEnrollRequest is POST /v1/auth/{tier}/login/pin/device.

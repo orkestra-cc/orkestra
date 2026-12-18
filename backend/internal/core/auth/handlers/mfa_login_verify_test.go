@@ -316,3 +316,58 @@ func TestWebAuthnLoginFinish_PasswordPolicyRecheck(t *testing.T) {
 		}
 	})
 }
+
+// A challenge opened by a native app (the mobile ID-token sign-in pauses on
+// one) completes with the refresh token in the body, so the app can renew
+// its session; a browser's completion keeps it in the HttpOnly cookie only.
+func TestLoginCompletion_RefreshTokenInBodyOnlyForNativeApps(t *testing.T) {
+	ctx := context.Background()
+	challengeFor := func(t *testing.T, svc services.MFAChallengeService, platform string) *services.MFAChallenge {
+		t.Helper()
+		ch, err := svc.BeginLogin(ctx, services.LoginChallengeInput{
+			UserUUID: "u-1", SessionID: "sid-1", SourceAMR: []string{"oauth"}, LoginMethod: "oauth",
+			Audience: "client", Platform: platform,
+		})
+		if err != nil {
+			t.Fatalf("BeginLogin: %v", err)
+		}
+		return ch
+	}
+	policy := services.NewAuthPolicyServiceForTest(map[string]string{})
+	for _, tc := range []struct {
+		platform string
+		want     string
+	}{{"ios", "rt"}, {"Android", "rt"}, {"web", ""}, {"", ""}} {
+		t.Run("mfa verify, platform "+tc.platform, func(t *testing.T) {
+			svc := newChallengeService(t)
+			ch := challengeFor(t, svc, tc.platform)
+			r := &MFALoginVerifyRequest{}
+			r.Body.ChallengeID = ch.ID
+			r.Body.Code = "123456"
+			resp, err := newCompletionMFAHandler(t, policy, svc, &completionIssuer{}).LoginVerify(ctx, r)
+			if err != nil {
+				t.Fatalf("LoginVerify: %v", err)
+			}
+			if resp.Body.RefreshToken != tc.want || resp.SetCookie == "" {
+				t.Fatalf("body refresh token = %q, cookie set = %v; want %q and a cookie", resp.Body.RefreshToken, resp.SetCookie != "", tc.want)
+			}
+		})
+		t.Run("passkey finish, platform "+tc.platform, func(t *testing.T) {
+			svc := newChallengeService(t)
+			ch := challengeFor(t, svc, tc.platform)
+			r := &webAuthnLoginFinishRequest{}
+			r.Body.LoginChallengeID = ch.ID
+			r.Body.WebAuthnChallengeID = "wa-1"
+			r.Body.AssertionResponse = json.RawMessage(`{}`)
+			h := NewWebAuthnHandler(completionWebAuthn{}, svc, completionJWT{}, completionUsers{}, &completionIssuer{}, "cookie", "", false)
+			h.SetPolicy(policy)
+			resp, err := h.LoginFinish(ctx, r)
+			if err != nil {
+				t.Fatalf("LoginFinish: %v", err)
+			}
+			if resp.Body.RefreshToken != tc.want || resp.SetCookie == "" {
+				t.Fatalf("body refresh token = %q, cookie set = %v; want %q and a cookie", resp.Body.RefreshToken, resp.SetCookie != "", tc.want)
+			}
+		})
+	}
+}
