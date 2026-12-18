@@ -183,6 +183,16 @@ describe('TenantManagementPage — purge from the list', () => {
         name: 'Repeat purge'
       })
     ).toBeInTheDocument();
+    // The plan change follows the same check: offered, and its dialog opens.
+    fireEvent.click(
+      within(await rowFor('Active Tenant')).getByRole('button', {
+        name: 'Change plan'
+      })
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('button', { name: 'Save plan' })
+    ).toBeInTheDocument();
   });
 
   it('offers no purge to a caller without system.tenants.admin', async () => {
