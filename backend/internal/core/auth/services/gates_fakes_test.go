@@ -282,7 +282,7 @@ func (f *gateUserFake) ReserveFailedLogin(_ context.Context, userUUID, expectedH
 func (f *gateUserFake) ReleaseFailedLogin(_ context.Context, userUUID, expectedHash string, attempt int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if u, ok := f.byUUID[userUUID]; ok && u.PasswordHash == expectedHash && u.FailedLoginCount >= attempt {
+	if u, ok := f.byUUID[userUUID]; ok && attempt > 0 && u.PasswordHash == expectedHash && u.FailedLoginCount > 0 {
 		u.FailedLoginCount--
 	}
 	return nil

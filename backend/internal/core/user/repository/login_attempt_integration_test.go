@@ -78,28 +78,84 @@ func TestLoginReserve_ConcurrentReservationsAreDistinct(t *testing.T) {
 	}
 }
 
-func TestLoginRelease_OnlyWithinTheSameRun(t *testing.T) {
+func TestLoginRelease_BoundToTheHashAndNeverBelowZero(t *testing.T) {
 	repo, cleanup := liveUserRepository(t)
 	defer cleanup()
 	ctx := context.Background()
-	seedPINUser(t, repo, bson.M{"uuid": "u-1", "passwordHash": "h1", "failedLoginCount": 3})
+	seedPINUser(t, repo, bson.M{"uuid": "u-1", "passwordHash": "h1", "failedLoginCount": 1})
 
-	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", 3); err != nil {
-		t.Fatal(err)
-	}
-	if count, _ := loginState(t, repo, "u-1"); count != 2 {
-		t.Fatalf("count = %d after a release, want 2", count)
-	}
-	// The run was cleared since reservation 5: nothing to take back.
-	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", 5); err != nil {
-		t.Fatal(err)
-	}
-	// The password changed: nothing to take back either.
+	// The password changed: nothing to take back.
 	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h-old", 1); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ := loginState(t, repo, "u-1"); count != 2 {
-		t.Fatalf("count = %d, want 2: a release outside its run must change nothing", count)
+	if count, _ := loginState(t, repo, "u-1"); count != 1 {
+		t.Fatalf("count = %d, want 1: a release on another hash must change nothing", count)
+	}
+	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", 1); err != nil {
+		t.Fatal(err)
+	}
+	// The run was cleared since (a success zeroed the count): a late
+	// release must not take the count below zero.
+	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", 4); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ := loginState(t, repo, "u-1"); count != 0 {
+		t.Fatalf("count = %d, want 0", count)
+	}
+}
+
+// Two right passwords in flight at once: reservations 1 and 2. The first
+// release brings the count to 1, below the second reservation's number:
+// bound to "count >= attempt" the second release matched nothing and left a
+// right password counted as a failure, so repeated parallel sign-ins that
+// end without a reset (an unverified email, a reused password) locked the
+// account. Every reservation is taken back, whatever order the releases
+// land in.
+func TestLoginRelease_ParallelRightPasswordsLeaveNothingCounted(t *testing.T) {
+	repo, cleanup := liveUserRepository(t)
+	defer cleanup()
+	ctx := context.Background()
+	seedPINUser(t, repo, bson.M{"uuid": "u-1", "passwordHash": "h1"})
+
+	first, err := repo.ReserveFailedLogin(ctx, "u-1", "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.ReserveFailedLogin(ctx, "u-1", "h1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", second); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ := loginState(t, repo, "u-1"); count != 0 {
+		t.Fatalf("count = %d after two right passwords, want 0", count)
+	}
+
+	// And a burst of them, released concurrently.
+	const burst = 20
+	attempts := make([]int, burst)
+	for i := range attempts {
+		if attempts[i], err = repo.ReserveFailedLogin(ctx, "u-1", "h1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Add(1)
+		go func(attempt int) {
+			defer wg.Done()
+			if err := repo.ReleaseFailedLogin(ctx, "u-1", "h1", attempt); err != nil {
+				t.Error(err)
+			}
+		}(attempts[i])
+	}
+	wg.Wait()
+	if count, _ := loginState(t, repo, "u-1"); count != 0 {
+		t.Fatalf("count = %d after a burst of right passwords, want 0", count)
 	}
 }
 

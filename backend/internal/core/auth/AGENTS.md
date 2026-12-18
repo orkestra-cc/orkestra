@@ -546,9 +546,17 @@ independent admin-managed pairs:
   takes its reservation back (`ReleaseFailedLogin`), so the serial
   behaviour is unchanged: a right password answered `email_unverified` or
   `ErrPasswordReused` never counts as a failure. Every write is bound to
-  the run it belongs to: `LockLogin` and `ReleaseFailedLogin` need
-  `failedLoginCount >= attempt` (a run a success or a clear ended since is
-  left alone), `LockLogin` never extends a live lock, and
+  the run it belongs to: `LockLogin` needs `failedLoginCount >= attempt`
+  (a run a success or a clear ended since is left alone) and never extends
+  a live lock. `ReleaseFailedLogin` is bound to the hash and never takes
+  the count below zero, but NOT to `attempt`: the releases of a burst land
+  in any order, and under `>= attempt` the release of reservation 2 found
+  1 after reservation 1's, matched nothing and left a right password
+  counted — parallel right passwords answered `email_unverified` or
+  `ErrPasswordReused` locked the account
+  (`TestLoginRelease_ParallelRightPasswordsLeaveNothingCounted`). The
+  price: a release landing after a reset and a new failure takes that
+  failure back, which only a holder of the password can cause. And
   `durableLockOrClear` heals an expired lock with
   `ClearExpiredLoginLock`, which matches only the `lockedUntil` the
   request read — of a burst that all read the same expired lock, one

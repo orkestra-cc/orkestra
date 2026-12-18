@@ -1203,15 +1203,28 @@ func (r *mongoUserRepository) ReserveFailedLogin(ctx context.Context, userUUID, 
 	return out.FailedLoginCount, nil
 }
 
-// ReleaseFailedLogin takes back reservation number attempt of a password
-// that verified, while the hash is unchanged and the run it belonged to has
-// not been cleared since (failedLoginCount >= attempt).
+// ReleaseFailedLogin takes back the reservation of a password that
+// verified, while the hash is unchanged and the count is above zero.
+//
+// attempt is NOT a guard. The releases of a burst land in any order, and
+// each one lowers the count: bound to failedLoginCount >= attempt, the
+// release of reservation 2 found 1 after reservation 1's release, matched
+// nothing, and left a right password counted as a failure — repeated
+// parallel sign-ins that end without a reset (an unverified email, a reused
+// password) locked the account. The price of dropping the bound: a release
+// that lands after a reset AND after a new failure of the next run takes
+// that failure back, one per right password in flight across the reset.
+// Only a verified password releases, so no one who lacks the password can
+// cause it, and its holder could reset the count with a success anyway.
 func (r *mongoUserRepository) ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error {
+	if attempt < 1 {
+		return nil
+	}
 	filter := bson.M{
 		"uuid":             userUUID,
 		"deletedAt":        bson.M{"$exists": false},
 		"passwordHash":     expectedHash,
-		"failedLoginCount": bson.M{"$gte": attempt},
+		"failedLoginCount": bson.M{"$gt": 0},
 	}
 	update := bson.M{
 		"$inc": bson.M{"failedLoginCount": -1},
