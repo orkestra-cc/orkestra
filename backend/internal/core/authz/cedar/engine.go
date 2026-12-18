@@ -74,8 +74,13 @@ type Engine struct {
 // platform-level system role and the tenant-level roles they hold in the
 // acting tenant.
 type Principal struct {
-	UserUUID    string
-	SystemRole  string   // super_admin | administrator | developer | manager | operator | guest
+	UserUUID   string
+	SystemRole string // super_admin | administrator | developer | manager | operator | guest
+	// UserKind is the user's kind: "service" for a service account (a guest
+	// by construction, ADR-0014), "" for a person. Stamped as
+	// principal.user_kind when non-empty, so platform.cedar's guest tenant
+	// forbid can leave machine principals out.
+	UserKind    string
 	TenantRoles []string // role names the user holds in the acting tenant
 	// Capabilities is the list of capability IDs the acting tenant currently
 	// holds an active entitlement for. Populated from
@@ -243,6 +248,9 @@ func (e *Engine) Evaluate(req Request) Decision {
 	principalAttrs := types.RecordMap{}
 	if p.SystemRole != "" {
 		principalAttrs["system_role"] = types.String(p.SystemRole)
+	}
+	if p.UserKind != "" {
+		principalAttrs["user_kind"] = types.String(p.UserKind)
 	}
 	if len(p.TenantRoles) > 0 {
 		rs := make([]types.Value, 0, len(p.TenantRoles))

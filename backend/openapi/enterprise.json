@@ -26091,6 +26091,7 @@
     },
     "/v1/tenants/{tenantId}": {
       "delete": {
+        "description": "On an internal tenant only its primary owner or a platform tenant administrator may (403 tenant.primary_owner_required).",
         "operationId": "delete-tenant",
         "parameters": [
           {
@@ -26760,6 +26761,7 @@
     },
     "/v1/tenants/{tenantId}/members": {
       "get": {
+        "description": "Requires tenant.member.read (org_owner, org_admin) or system.tenants.admin. Each row carries the member's e-mail.",
         "operationId": "list-members",
         "parameters": [
           {
@@ -26843,6 +26845,7 @@
     },
     "/v1/tenants/{tenantId}/plan": {
       "patch": {
+        "description": "On an internal tenant only its primary owner or a platform tenant administrator may (403 tenant.primary_owner_required).",
         "operationId": "update-plan",
         "parameters": [
           {

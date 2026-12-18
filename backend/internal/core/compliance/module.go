@@ -472,6 +472,10 @@ func publishAuditSink(registry *module.ServiceRegistry, sink iface.AuditSink) {
 	if ts, ok := module.GetTyped[*tenantServices.Service](registry, module.ServiceTenantService); ok {
 		ts.SetAuditSink(sink)
 	}
+	// Role and binding writes (authz.role.*, authz.binding.*).
+	if as, ok := module.GetTyped[iface.AuditSinkSetter](registry, module.ServiceAuthzService); ok {
+		as.SetAuditSink(sink)
+	}
 	if gw, ok := module.GetTyped[iface.AuditSinkSetter](registry, module.ServiceLLMGateway); ok {
 		gw.SetAuditSink(sink)
 	}

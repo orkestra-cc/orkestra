@@ -34,7 +34,10 @@ func tenantClaims(audience, actingTenant string, mbrs ...authModels.TenantMember
 // TestResolveCurrentTenant_OperatorSwitcher locks in the org-switcher fix: an
 // operator-audience token may override its stamped ActingTenantID by sending
 // X-Tenant-ID for another tenant it belongs to. Client-portal tokens stay
-// pinned. A header naming a non-member tenant falls back to the default.
+// pinned. A header naming a non-member tenant resolves nothing: setUserContext
+// then tries the admin impersonation bypass or answers 403 (the old
+// expectation here, "falls back to acting tenant", served the home tenant
+// under another tenant's header).
 func TestResolveCurrentTenant_OperatorSwitcher(t *testing.T) {
 	tenantA := authModels.TenantMembership{TenantUUID: "tenant-A", TenantKind: iface.TenantKindInternal, Roles: []string{"org_owner"}}
 	tenantB := authModels.TenantMembership{TenantUUID: "tenant-B", TenantKind: iface.TenantKindInternal, Roles: []string{"org_admin"}}
@@ -64,12 +67,12 @@ func TestResolveCurrentTenant_OperatorSwitcher(t *testing.T) {
 			wantOK:     true,
 		},
 		{
-			name:       "operator header to non-member falls back to acting tenant",
+			name:       "operator header to non-member resolves nothing",
 			audience:   authServices.AudienceOperator,
 			acting:     "tenant-A",
 			header:     "tenant-X",
-			wantTenant: "tenant-A",
-			wantOK:     true,
+			wantTenant: "",
+			wantOK:     false,
 		},
 		{
 			name:       "client token stays pinned and ignores header",

@@ -61,15 +61,21 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 | Surface | Paths | Gate |
 |---|---|---|
 | Global | `GET`/`POST /v1/tenants`, `POST /v1/tenants/accept-invite` | authenticated |
-| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read` |
-| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | `tenant.read` **+ MFA step-up** |
+| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read`; the member list also `tenant.member.read` or `system.tenants.admin` |
+| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | the route's own key (`tenant.update`, `tenant.delete`, `tenant.plan.update`, `tenant.member.remove`, `tenant.member.invite`) **+ MFA step-up** |
 | Platform admin — reads + non-destructive | most of `/v1/admin/tenants` and `/v1/admin/clients` | `system.tenants.admin` |
 | Platform admin — destructive / default | `PUT /v1/admin/tenants/default`, `DELETE /v1/admin/tenants/{tenantId}`, `POST /v1/admin/tenants/{tenantId}/purge` | `system.tenants.admin` **+ MFA step-up** |
 | Tier-2 self-service | `/v1/me/billing-identity`, `/v1/me/italian-billable` | authenticated, client surface |
 
+The member list carries every member's e-mail, so only who manages the tenant reads it: among the seeded tenant roles `org_owner` and `org_admin` hold `tenant.member.read`, `org_member` and `org_viewer` do not (`403`). A platform tenant administrator (`system.tenants.admin`) who is a member reads it with any role. A member still sees their own memberships through `GET /v1/tenants`.
+
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
 
 The tenant's **primary owner** (`ownerUserUUID`) cannot be removed through the per-tenant member route: `DELETE /v1/tenants/{tenantId}/members/{userUUID}` answers `403 tenant.primary_owner_protected` for that user unless the caller holds `system.tenants.admin`. Revoking the primary owner's `org_owner` binding on the authz routes is refused the same way, with the same code (see [authz](/modules/core/authz)).
+
+Archiving an **internal** tenant (`DELETE /v1/tenants/{tenantId}`) and changing its plan (`PATCH /v1/tenants/{tenantId}/plan`) are reserved to its primary owner and to callers holding `system.tenants.admin`: another `org_owner`, or an `org_admin` holding `tenant.plan.update`, gets `403 tenant.primary_owner_required`, and the refusal is recorded in the audit trail. External tenants are not concerned: whoever holds the key acts.
+
+On the same route, a caller cannot remove a member holding a tenant role they could not grant themselves: the route answers `403 tenant.member_not_removable` unless the caller's permissions in the tenant cover every role the member holds there. An `org_admin` therefore removes an `org_admin`, an `org_member` or an `org_viewer`, but not an `org_owner`. Removing yourself is always allowed, and a caller holding `system.tenants.admin` may remove anyone.
 
 An invite carries exactly **one tenant role** (`org_owner`, `org_admin`, `org_member`, `org_viewer`, `org_billing`): a platform role or free text answers `422 tenant.role_invalid`, and so does an attach or a member role change naming one. The inviter must hold every permission of that role in the tenant, as for a direct grant (`403 tenant.role_not_grantable`; a platform tenant administrator may invite with any tenant role), checked again when the invite is accepted. Accepting an invite requires the caller's email to be the invited one (`403 tenant.invite_email_mismatch`) and binds the invited role, so the new member has that role's permissions from the first request.
 
@@ -87,10 +93,14 @@ The platform-admin group is gated by a **system** permission rather than per-org
 | `tenant.update` | — | Update name, slug, settings |
 | `tenant.delete` | — | Archive the tenant |
 | `tenant.plan.update` | — | Change plan and features |
-| `tenant.member.read` | — | List members |
+| `tenant.member.read` | — | List members, with their e-mail (`org_owner`, `org_admin`) |
 | `tenant.member.invite` | — | Invite new members |
 | `tenant.member.remove` | — | Remove members |
 | `system.tenants.admin` | ✅ | Administer every tenant platform-wide |
+
+## Audit
+
+Every membership and invite write leaves one row in the [compliance](/modules/core/compliance) audit trail, whichever route made it: `tenant.member.attached`, `tenant.member.role_changed` (roles before and after), `tenant.membership.removed`, `tenant.membership.invited` (role and inviter, not the invitee's e-mail), `tenant.membership.invite_revoked` and `tenant.member.invite_accepted`. A removal refused to protect the primary owner or by the cascade rule leaves a `denied` row with its code. A write made while impersonating the tenant is marked `impersonated`; the actor is always the authenticated user.
 
 ## Storage
 

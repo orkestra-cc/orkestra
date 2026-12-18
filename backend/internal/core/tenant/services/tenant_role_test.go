@@ -117,3 +117,30 @@ func TestCreateInvite_RefusesRoleTheInviterCannotGrant(t *testing.T) {
 		t.Fatalf("grant check calls = %v", asked)
 	}
 }
+
+// CanRemoveMember asks the wired removal check, says yes when none is wired
+// (authz disabled, unit tests), and never turns a check failure into a yes.
+func TestCanRemoveMember(t *testing.T) {
+	ctx := context.Background()
+	s := &Service{}
+	if ok, err := s.CanRemoveMember(ctx, "u-a", "t-1", "u-b"); err != nil || !ok {
+		t.Fatalf("no check wired: got %v, %v; want true", ok, err)
+	}
+	var asked [3]string
+	s.SetTenantMemberRemoveCheck(func(_ context.Context, actor, tenant, target string) (bool, error) {
+		asked = [3]string{actor, tenant, target}
+		return false, nil
+	})
+	if ok, err := s.CanRemoveMember(ctx, "u-a", "t-1", "u-b"); err != nil || ok {
+		t.Fatalf("check says no: got %v, %v; want false", ok, err)
+	}
+	if asked != [3]string{"u-a", "t-1", "u-b"} {
+		t.Fatalf("check asked %v", asked)
+	}
+	s.SetTenantMemberRemoveCheck(func(context.Context, string, string, string) (bool, error) {
+		return true, errors.New("boom")
+	})
+	if ok, err := s.CanRemoveMember(ctx, "u-a", "t-1", "u-b"); err == nil || ok {
+		t.Fatalf("check fails: got %v, %v; want false and an error", ok, err)
+	}
+}

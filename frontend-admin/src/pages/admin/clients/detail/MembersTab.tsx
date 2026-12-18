@@ -12,7 +12,9 @@ import {
 } from 'store/api/tenantApi';
 import {
   useResendVerificationClientUserAdminMutation,
-  useSendPasswordResetClientUserAdminMutation
+  useResendVerificationUserAdminMutation,
+  useSendPasswordResetClientUserAdminMutation,
+  useSendPasswordResetUserAdminMutation
 } from 'store/api/userApi';
 import { Button } from 'react-bootstrap';
 import AttachMemberModal from './AttachMemberModal';
@@ -54,16 +56,31 @@ const ORG_ROLES = [
  * when the role changes) and no longer gates any action. The actions menu
  * also exposes the admin trigger surface that previously lived on the
  * retired user-detail page (resend verification, send password reset,
- * reset MFA, PIN) so operators can recover a Tier-2 client user without
- * leaving the tenant.
+ * reset MFA, PIN) so operators can recover a member without leaving the
+ * tenant. The members of an internal tenant are operators and those of an
+ * external tenant are client users — the backend resolves their emails the
+ * same way — so every account action calls the routes of that tier.
  */
 const MembersTab: React.FC<Props> = ({ org }) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useListOrgMembersAdminQuery(org.id);
   const [removeMember] = useRemoveOrgMemberAdminMutation();
   const [setMemberRole] = useSetOrgMemberRoleAdminMutation();
-  const [resendVerification] = useResendVerificationClientUserAdminMutation();
-  const [sendPasswordReset] = useSendPasswordResetClientUserAdminMutation();
+  // A tenant without a kind is internal, as on the backend.
+  const tier: 'operator' | 'client' =
+    org.kind === 'external' ? 'client' : 'operator';
+  // Both tiers' hooks are instantiated (rules of hooks); only the tenant's
+  // tier is called.
+  const [resendVerificationOperator] = useResendVerificationUserAdminMutation();
+  const [resendVerificationClient] =
+    useResendVerificationClientUserAdminMutation();
+  const [sendPasswordResetOperator] = useSendPasswordResetUserAdminMutation();
+  const [sendPasswordResetClient] =
+    useSendPasswordResetClientUserAdminMutation();
+  const resendVerification =
+    tier === 'client' ? resendVerificationClient : resendVerificationOperator;
+  const sendPasswordReset =
+    tier === 'client' ? sendPasswordResetClient : sendPasswordResetOperator;
   const suppressionLinks = useSuppressionManageLinks();
   const [attachOpen, setAttachOpen] = useState(false);
   const [mfaTarget, setMfaTarget] = useState<MfaTarget | null>(null);
@@ -320,10 +337,14 @@ const MembersTab: React.FC<Props> = ({ org }) => {
       <AdminResetMfaModal
         show={!!mfaTarget}
         user={mfaTarget}
-        tier="client"
+        tier={tier}
         onHide={() => setMfaTarget(null)}
       />
-      <ClientPinModal target={pinTarget} onHide={() => setPinTarget(null)} />
+      <ClientPinModal
+        target={pinTarget}
+        tier={tier}
+        onHide={() => setPinTarget(null)}
+      />
     </>
   );
 };

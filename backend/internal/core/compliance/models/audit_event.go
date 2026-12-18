@@ -76,7 +76,11 @@ const (
 	ActionAuthMFAPasskeyRegistered = "auth.mfa.passkey_registered"
 	ActionAuthMFAPasskeyRemoved    = "auth.mfa.passkey_removed"
 
-	// tenant.*
+	// tenant.* — tenant.deleted and tenant.plan.changed also have a denied
+	// row, written by the tenant service when the member route refuses an
+	// internal tenant's archive or plan change to a caller who is neither
+	// its primary owner nor a platform tenant administrator (metadata.code
+	// tenant.primary_owner_required).
 	ActionTenantProvisioned = "tenant.lifecycle.provisioned"
 	ActionTenantActivated   = "tenant.lifecycle.activated"
 	ActionTenantSuspended   = "tenant.lifecycle.suspended"
@@ -86,10 +90,32 @@ const (
 	ActionTenantDeleted     = "tenant.deleted"
 	ActionTenantPlanChanged = "tenant.plan.changed"
 
-	// membership.*
-	ActionMembershipInvited = "tenant.membership.invited"
-	ActionMembershipJoined  = "tenant.membership.joined"
-	ActionMembershipRemoved = "tenant.membership.removed"
+	// membership.* — emitted by the tenant service (member_audit.go), which
+	// writes the literals: it cannot import this package. Every write on a
+	// membership or an invite leaves one row; the removal also has a denied
+	// row (metadata.code tenant.primary_owner_protected or
+	// tenant.member_not_removable). A write made while impersonating the
+	// tenant carries metadata.impersonated = true and
+	// metadata.impersonatedTenantId.
+	ActionMembershipInvited       = "tenant.membership.invited"
+	ActionMembershipJoined        = "tenant.membership.joined"
+	ActionMembershipRemoved       = "tenant.membership.removed"
+	ActionMembershipInviteRevoked = "tenant.membership.invite_revoked"
+	ActionMemberAttached          = "tenant.member.attached"
+	ActionMemberRoleChanged       = "tenant.member.role_changed"
+	ActionMemberInviteAccepted    = "tenant.member.invite_accepted"
+
+	// authz.* — emitted by the authz service (services/audit.go), same
+	// literals rule. role.updated and role.deleted have a denied row
+	// (authz.role_not_changeable), binding.revoked too
+	// (authz.binding_not_revocable, tenant.primary_owner_protected).
+	// Bindings the tenant module creates or drops for a membership write
+	// (attach, role change, removal) add no row of their own.
+	ActionAuthzRoleCreated    = "authz.role.created"
+	ActionAuthzRoleUpdated    = "authz.role.updated"
+	ActionAuthzRoleDeleted    = "authz.role.deleted"
+	ActionAuthzBindingGranted = "authz.binding.granted"
+	ActionAuthzBindingRevoked = "authz.binding.revoked"
 
 	// identity.*
 	ActionIdentityIdPCreated  = "identity.idp.created"

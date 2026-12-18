@@ -22,6 +22,8 @@ import (
 // methods panic so a regression that wanders past the intended call site
 // fails loud rather than silently returning zero values.
 type fakeTenantSvc struct {
+	deniedRemovals           [][3]string
+	deniedLifecycle          [][3]string
 	getTenantFn              func(ctx context.Context, tenantUUID string) (*iface.Tenant, error)
 	getTenantModelFn         func(ctx context.Context, tenantUUID string) (*models.Tenant, error)
 	listUserMembershipsFn    func(ctx context.Context, userUUID string) ([]iface.TenantMembership, error)
@@ -49,6 +51,7 @@ type fakeTenantSvc struct {
 	defaultTenantUUIDFn      func(ctx context.Context) (string, error)
 	transferDefaultTenantFn  func(ctx context.Context, tenantUUID, actorUUID string) error
 	primaryOwnerUUIDFn       func(ctx context.Context, tenantUUID string) (string, error)
+	canRemoveMemberFn        func(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
 }
 
 func (f *fakeTenantSvc) GetTenant(ctx context.Context, t string) (*iface.Tenant, error) {
@@ -221,6 +224,25 @@ func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string)
 		return f.primaryOwnerUUIDFn(ctx, tenantUUID)
 	}
 	panic("unused: PrimaryOwnerUUID")
+}
+
+// CanRemoveMember defaults to yes: only the tests of the cascade rule on the
+// member route set it.
+// AuditMemberRemovalDenied records the refusals the member route reports
+// through the service, as [tenant, target, code].
+func (f *fakeTenantSvc) AuditLifecycleDenied(_ context.Context, tenantUUID, action, code string) {
+	f.deniedLifecycle = append(f.deniedLifecycle, [3]string{tenantUUID, action, code})
+}
+
+func (f *fakeTenantSvc) AuditMemberRemovalDenied(_ context.Context, tenantUUID, userUUID, code string) {
+	f.deniedRemovals = append(f.deniedRemovals, [3]string{tenantUUID, userUUID, code})
+}
+
+func (f *fakeTenantSvc) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
+	if f.canRemoveMemberFn != nil {
+		return f.canRemoveMemberFn(ctx, actor, tenantUUID, targetUUID)
+	}
+	return true, nil
 }
 func (f *fakeTenantSvc) TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error {
 	if f.transferDefaultTenantFn != nil {

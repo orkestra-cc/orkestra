@@ -1,0 +1,204 @@
+package services
+
+// Every membership write that succeeds leaves one row in the compliance
+// audit trail, on the model of tenant.member.attached: the tenant, the
+// actor's UUID, the membership (or invite) as resource, and what changed.
+// Before this only AttachMember and AcceptInvite emitted: removing a member,
+// changing a member's role, creating or revoking an invite left nothing.
+// Emitted from the service, so the tenant routes, the /v1/admin/tenants
+// routes and any in-process caller all leave the row.
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/orkestra/backend/internal/core/tenant/models"
+	"github.com/orkestra/backend/internal/core/tenant/repository"
+	"github.com/orkestra/backend/internal/shared/errcode"
+	"github.com/orkestra/backend/pkg/sdk/ctxauth"
+	"github.com/orkestra/backend/pkg/sdk/iface"
+)
+
+func memberAuditFixture(t *testing.T) (*Service, *recordingAuditSink, *models.Tenant, context.Context) {
+	t.Helper()
+	db, cleanup := newDefaultsTestDB(t)
+	t.Cleanup(cleanup)
+	repo := repository.New(db)
+	svc := New(repo)
+	sink := &recordingAuditSink{}
+	svc.SetAuditSink(sink)
+	tn := seedDefaultsTenant(t, repo, nil)
+	ctx := context.WithValue(context.Background(), ctxauth.KeyUserUUID, "u-actor")
+	return svc, sink, tn, ctx
+}
+
+func onlyEvent(t *testing.T, sink *recordingAuditSink, action string) iface.AuditEvent {
+	t.Helper()
+	var found []iface.AuditEvent
+	for _, e := range sink.all() {
+		if e.Action == action {
+			found = append(found, e)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s events = %d (all: %+v), want exactly 1", action, len(found), sink.all())
+	}
+	return found[0]
+}
+
+func assertMemberAuditHead(t *testing.T, e iface.AuditEvent, tenantUUID, outcome, resourceType, resourceID string) {
+	t.Helper()
+	if e.TenantID != tenantUUID || e.ActorUserID != "u-actor" || e.ActorType != "user" ||
+		e.Outcome != outcome || e.ResourceType != resourceType || e.ResourceID != resourceID {
+		t.Fatalf("event = %+v\nwant tenant=%s actor=u-actor outcome=%q resource=%s/%s", e, tenantUUID, outcome, resourceType, resourceID)
+	}
+	if e.ActorEmail != "" {
+		t.Fatalf("ActorEmail = %q: the rows of tenant.member.attached carry no e-mail", e.ActorEmail)
+	}
+}
+
+func TestMemberAudit_RemoveMember(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	m, err := svc.AttachMember(ctx, tn.UUID, "u-target", "org_owner", true)
+	if err != nil {
+		t.Fatalf("AttachMember: %v", err)
+	}
+	if err := svc.RemoveMember(ctx, tn.UUID, "u-target"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	e := onlyEvent(t, sink, "tenant.membership.removed")
+	assertMemberAuditHead(t, e, tn.UUID, "", "tenant_membership", m.UUID)
+	want := map[string]any{"userUUID": "u-target", "roles": []string{"org_owner"}, "isOwner": true}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+// Removing somebody who is not a member deletes nothing (204 as before) and
+// writes no row.
+func TestMemberAudit_RemoveNonMemberWritesNothing(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	if err := svc.RemoveMember(ctx, tn.UUID, "u-nobody"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	if got := sink.all(); len(got) != 0 {
+		t.Fatalf("events = %+v, want none", got)
+	}
+}
+
+func TestMemberAudit_SetMemberRoles(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	m, err := svc.AttachMember(ctx, tn.UUID, "u-target", "org_owner", true)
+	if err != nil {
+		t.Fatalf("AttachMember: %v", err)
+	}
+	if err := svc.SetMemberRoles(ctx, tn.UUID, "u-target", []string{"org_admin"}); err != nil {
+		t.Fatalf("SetMemberRoles: %v", err)
+	}
+	e := onlyEvent(t, sink, "tenant.member.role_changed")
+	assertMemberAuditHead(t, e, tn.UUID, "", "tenant_membership", m.UUID)
+	want := map[string]any{
+		"userUUID":        "u-target",
+		"previousRoles":   []string{"org_owner"},
+		"roles":           []string{"org_admin"},
+		"previousIsOwner": true,
+		"isOwner":         false,
+	}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+func TestMemberAudit_CreateAndRevokeInvite(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	inv, err := svc.CreateInvite(ctx, tn.UUID, "u-actor", models.InviteInput{Email: "invitee@example.test", Roles: []string{"org_member"}})
+	if err != nil {
+		t.Fatalf("CreateInvite: %v", err)
+	}
+	e := onlyEvent(t, sink, "tenant.membership.invited")
+	assertMemberAuditHead(t, e, tn.UUID, "", "tenant_invite", inv.UUID)
+	want := map[string]any{"role": "org_member", "invitedBy": "u-actor"}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("invited metadata = %#v, want %#v (no invitee e-mail)", e.Metadata, want)
+	}
+
+	if err := svc.RevokeInvite(ctx, tn.UUID, inv.UUID); err != nil {
+		t.Fatalf("RevokeInvite: %v", err)
+	}
+	e = onlyEvent(t, sink, "tenant.membership.invite_revoked")
+	assertMemberAuditHead(t, e, tn.UUID, "", "tenant_invite", inv.UUID)
+}
+
+func TestMemberAudit_RevokeMissingInviteWritesNothing(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	if err := svc.RevokeInvite(ctx, tn.UUID, "inv-missing"); err == nil {
+		t.Fatal("RevokeInvite of a missing invite succeeded")
+	}
+	if got := sink.all(); len(got) != 0 {
+		t.Fatalf("events = %+v, want none", got)
+	}
+}
+
+// The member route decides two refusals (primary owner, cascade read
+// backwards) before reaching the service; it records them through the
+// service with the existing denied-event convention.
+func TestMemberAudit_RemovalDenied(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	svc.AuditMemberRemovalDenied(ctx, tn.UUID, "u-target", errcode.TenantMemberNotRemovable)
+	e := onlyEvent(t, sink, "tenant.membership.removed")
+	assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant_membership", "")
+	want := map[string]any{"userUUID": "u-target", "code": errcode.TenantMemberNotRemovable}
+	if !reflect.DeepEqual(e.Metadata, want) {
+		t.Fatalf("metadata = %#v, want %#v", e.Metadata, want)
+	}
+}
+
+// The member route refuses archiving an internal tenant or changing its
+// plan to anyone but the primary owner or a platform tenant
+// administrator, and records the refusal with the same convention.
+func TestMemberAudit_LifecycleDenied(t *testing.T) {
+	for _, action := range []string{AuditActionTenantDeleted, AuditActionTenantPlanChanged} {
+		svc, sink, tn, ctx := memberAuditFixture(t)
+		svc.AuditLifecycleDenied(ctx, tn.UUID, action, errcode.TenantPrimaryOwnerRequired)
+		e := onlyEvent(t, sink, action)
+		assertMemberAuditHead(t, e, tn.UUID, "denied", "tenant", tn.UUID)
+		want := map[string]any{"code": errcode.TenantPrimaryOwnerRequired}
+		if !reflect.DeepEqual(e.Metadata, want) {
+			t.Fatalf("%s metadata = %#v, want %#v", action, e.Metadata, want)
+		}
+	}
+}
+
+// A write made while impersonating the tenant says so in its own row.
+func TestMemberAudit_ImpersonatedWriteIsMarked(t *testing.T) {
+	svc, sink, tn, ctx := memberAuditFixture(t)
+	if _, err := svc.AttachMember(ctx, tn.UUID, "u-target", "org_member", false); err != nil {
+		t.Fatalf("AttachMember: %v", err)
+	}
+	ictx := context.WithValue(ctx, ctxauth.KeyTenantID, tn.UUID)
+	ictx = context.WithValue(ictx, ctxauth.KeyTenantImpersonated, true)
+	if err := svc.RemoveMember(ictx, tn.UUID, "u-target"); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	e := onlyEvent(t, sink, "tenant.membership.removed")
+	if e.ActorUserID != "u-actor" || e.Metadata["impersonated"] != true || e.Metadata["impersonatedTenantId"] != tn.UUID {
+		t.Fatalf("event = %+v, want actor u-actor, impersonated=true, impersonatedTenantId=%s", e, tn.UUID)
+	}
+	if _, ok := onlyEvent(t, sink, "tenant.member.attached").Metadata["impersonated"]; ok {
+		t.Fatal("a write made without impersonation is marked impersonated")
+	}
+	// The existing rows follow the same rule: an attach made impersonating.
+	if _, err := svc.AttachMember(ictx, tn.UUID, "u-other", "org_member", false); err != nil {
+		t.Fatalf("AttachMember impersonating: %v", err)
+	}
+	var marked bool
+	for _, ev := range sink.all() {
+		if ev.Action == "tenant.member.attached" && ev.Metadata["userUUID"] == "u-other" {
+			marked = ev.Metadata["impersonated"] == true
+		}
+	}
+	if !marked {
+		t.Fatal("tenant.member.attached made impersonating is not marked")
+	}
+}

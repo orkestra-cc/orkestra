@@ -273,6 +273,25 @@ const AuthzPlatformAdminRequired = "authz.platform_admin_required"
 // this code is never emitted.
 const AuthzCacheUnavailable = "authz.cache_unavailable"
 
+// AuthzBindingNotRevocable signals that a caller tried to revoke another
+// member's role binding whose role carries permissions the caller does not
+// hold in the tenant: the cascade rule read backwards (whoever could not
+// grant a role cannot take it away). Revoking one's own binding stays
+// allowed; a platform tenant administrator (system.tenants.admin) may revoke
+// anything. Emitted by DELETE /v1/tenants/{tenantId}/authz/bindings/{id}.
+// 403.
+const AuthzBindingNotRevocable = "authz.binding_not_revocable"
+
+// AuthzRoleNotChangeable signals that a caller tried to change what a
+// custom tenant role confers — drop a permission, disable or re-enable it,
+// delete it — while the role carries permissions the caller does not hold
+// in the tenant: whoever could not grant the role cannot lower it for its
+// holders, nor hand it back. A rename or a new description is not checked;
+// a platform tenant administrator (system.tenants.admin) may change any
+// custom role. Emitted by PATCH and DELETE
+// /v1/tenants/{tenantId}/authz/roles/{roleId}. 403.
+const AuthzRoleNotChangeable = "authz.role_not_changeable"
+
 // --- tenant ---
 
 // TenantSlugAlreadyInUse signals that a tenant create or update would reuse an
@@ -310,6 +329,23 @@ const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
 // (system.tenants.admin) may do either. Emitted by the tenant member route
 // and by the authz binding route. 403.
 const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
+
+// TenantPrimaryOwnerRequired signals that a caller holding tenant.delete or
+// tenant.plan.update through a tenant role tried to archive an INTERNAL
+// tenant or change its plan without being its primary owner
+// (tenant.ownerUserUUID). Only the primary owner and a platform tenant
+// administrator (system.tenants.admin) may; an org_owner given the role to
+// work does neither. External tenants are not concerned. Emitted by DELETE
+// /v1/tenants/{tenantId} and PATCH /v1/tenants/{tenantId}/plan. 403.
+const TenantPrimaryOwnerRequired = "tenant.primary_owner_required"
+
+// TenantMemberNotRemovable signals that a caller tried to remove from a
+// tenant a member holding a tenant role the caller could not grant: the
+// cascade rule read backwards (an org_admin cannot remove an org_owner).
+// A member may always remove themselves; a platform tenant administrator
+// (system.tenants.admin) may remove anyone. Emitted by the tenant member
+// route. 403.
+const TenantMemberNotRemovable = "tenant.member_not_removable"
 
 // TenantRoleInvalid signals that an invite, a member attach or a member role
 // change named something that is not an assignable tenant role: a platform

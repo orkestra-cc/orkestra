@@ -1,0 +1,212 @@
+package middleware
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	authModels "github.com/orkestra/backend/internal/core/auth/models"
+	authServices "github.com/orkestra/backend/internal/core/auth/services"
+	"github.com/orkestra/backend/pkg/sdk/ctxauth"
+	"github.com/orkestra/backend/pkg/sdk/iface"
+)
+
+// The tests in this file use the claims shape the issuer really mints
+// (jwt_service.go GenerateEnhancedAccessToken): an operator token stamps
+// ActingTenantID = TenantFallbackID = its home tenant. The older
+// impersonation tests build claims with no audience and no acting tenant,
+// which is why they never saw a member of one tenant land back in it when
+// asking for another.
+
+const (
+	homeTenant  = "tenant-A"
+	otherTenant = "tenant-B"
+	ghostTenant = "tenant-ghost" // no such tenant
+)
+
+func homeMembership() authModels.TenantMembership {
+	return authModels.TenantMembership{TenantUUID: homeTenant, TenantKind: iface.TenantKindInternal, Roles: []string{"org_owner"}}
+}
+
+// operatorClaims mirrors an operator-audience access token. With a home
+// membership the issuer stamps it as both the acting and the fallback
+// tenant; with none, both stay empty.
+func operatorClaims(userUUID, systemRole string, member bool) *authModels.JWTClaims {
+	c := &authModels.JWTClaims{
+		UserUUID:   userUUID,
+		Email:      userUUID + "@example.test",
+		SystemRole: systemRole,
+		Audience:   authServices.AudienceOperator,
+	}
+	if member {
+		c.Memberships = []authModels.TenantMembership{homeMembership()}
+		c.TenantFallbackID = homeTenant
+		c.ActingTenantID = homeTenant
+		c.ActingTenantKind = iface.TenantKindInternal
+	}
+	return c
+}
+
+func twoTenants() *fakeTenantProvider {
+	return &fakeTenantProvider{tenants: map[string]*iface.Tenant{
+		homeTenant:  {UUID: homeTenant, Kind: iface.TenantKindInternal, Name: "A", Slug: "a", IsCompany: true},
+		otherTenant: {UUID: otherTenant, Kind: iface.TenantKindExternal, Name: "B", Slug: "b", IsCompany: true},
+	}}
+}
+
+type tenantOutcome struct {
+	status        int    // 0 = the handler ran
+	tenant        string // resolved tenant seen by the handler ("" = none)
+	impersonating bool
+	audits        int
+}
+
+func runSetUserContext(t *testing.T, claims *authModels.JWTClaims, canAdminTenants bool, method, header string) tenantOutcome {
+	t.Helper()
+	sink := &capturingSink{}
+	m := newTestMiddleware(&fakeAuthz{allow: canAdminTenants, forPerm: "system.tenants.admin"}, twoTenants(), sink)
+
+	req := httptest.NewRequest(method, "/v1/crm/persons", nil)
+	if header != "" {
+		req.Header.Set(TenantIDHeader, header)
+	}
+	rec := httptest.NewRecorder()
+
+	var seen context.Context
+	m.setUserContext(rec, req, claims, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = r.Context()
+	}))
+
+	out := tenantOutcome{audits: len(sink.events)}
+	if seen == nil {
+		out.status = rec.Code
+		return out
+	}
+	out.tenant, _ = ctxauth.GetTenantID(seen)
+	out.impersonating = ctxauth.IsImpersonating(seen)
+	return out
+}
+
+// TestSetUserContext_OperatorTenantMatrix is the role × header table of.
+// The rule it pins: an explicit X-Tenant-ID naming a tenant the caller is
+// not a member of either enters THAT tenant through the audited
+// impersonation bypass (holders of system.tenants.admin) or is refused with
+// 403 — never the caller's home tenant. Without the header, or with the
+// header of a tenant the caller belongs to, nothing changes.
+func TestSetUserContext_OperatorTenantMatrix(t *testing.T) {
+	type user struct {
+		name            string
+		systemRole      string
+		member          bool
+		canAdminTenants bool // holds system.tenants.admin (global)
+	}
+	users := []user{
+		{"administrator member of A", "administrator", true, true},
+		{"administrator without memberships", "administrator", false, true},
+		{"super_admin member of A", "super_admin", true, true},
+		{"manager member of A", "manager", true, false},
+		{"operator member of A", "operator", true, false},
+	}
+
+	for _, u := range users {
+		for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
+			name := u.name + "/header=" + header
+			if header == "" {
+				name = u.name + "/no header"
+			}
+			t.Run(name, func(t *testing.T) {
+				got := runSetUserContext(t, operatorClaims("u-"+u.systemRole, u.systemRole, u.member), u.canAdminTenants, http.MethodGet, header)
+
+				var want tenantOutcome
+				switch {
+				case header == "" && u.member:
+					want = tenantOutcome{tenant: homeTenant}
+				case header == "":
+					want = tenantOutcome{} // no tenant: only RequireGlobal routes run
+				case header == homeTenant && u.member:
+					want = tenantOutcome{tenant: homeTenant}
+				case header == ghostTenant:
+					want = tenantOutcome{status: http.StatusForbidden}
+				case u.canAdminTenants:
+					want = tenantOutcome{tenant: header, impersonating: true, audits: 1}
+				default:
+					want = tenantOutcome{status: http.StatusForbidden}
+				}
+				if got != want {
+					t.Fatalf("got %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// TestSetUserContext_WriteWithOtherTenantHeaderNeverLandsInHomeTenant is the
+// write half of the tenant resolution: a POST that a member of A sends with the header of B must
+// either run in B (impersonation, audited) or not run at all. Before the fix
+// it ran in A, and the created record carried tenantId = A.
+func TestSetUserContext_WriteWithOtherTenantHeaderNeverLandsInHomeTenant(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		systemRole      string
+		canAdminTenants bool
+	}{
+		{"administrator", "administrator", true},
+		{"manager", "manager", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runSetUserContext(t, operatorClaims("u-"+tc.systemRole, tc.systemRole, true), tc.canAdminTenants, http.MethodPost, otherTenant)
+			if got.status == 0 && got.tenant == homeTenant {
+				t.Fatalf("a write sent with X-Tenant-ID=%s ran in the home tenant %s", otherTenant, homeTenant)
+			}
+			if got.status == 0 && (got.tenant != otherTenant || !got.impersonating || got.audits != 1) {
+				t.Fatalf("a write sent with X-Tenant-ID=%s ran as %+v, want the audited impersonation of %s", otherTenant, got, otherTenant)
+			}
+		})
+	}
+}
+
+// TestSetUserContext_PINSessionNeverImpersonates: a PIN session never uses
+// a system.* key (pinSessionForbidden, applied by RequirePermission and
+// RequireSystemPermission), and the impersonation bypass is the use of
+// system.tenants.admin. PIN is for operator/guest only, but authz reads the
+// system role from the user record, not the token: a PIN session whose
+// user was later made administrator must still get 403, not the tenant.
+func TestSetUserContext_PINSessionNeverImpersonates(t *testing.T) {
+	for _, member := range []bool{true, false} {
+		claims := operatorClaims("u-pin", "administrator", member)
+		claims.AMR = []string{"pin"}
+		got := runSetUserContext(t, claims, true, http.MethodGet, otherTenant)
+		if want := (tenantOutcome{status: http.StatusForbidden}); got != want {
+			t.Fatalf("member=%v: got %+v, want %+v", member, got, want)
+		}
+	}
+}
+
+// TestSetUserContext_PinnedAudiencesIgnoreTheHeader: client-portal and
+// service-account tokens resolve their acting tenant whatever header they
+// send, member or not, and none of them reaches the impersonation bypass —
+// not even when the subject would hold system.tenants.admin.
+//
+// For client-portal tokens that is the design: the issuer pins them to one
+// tenant. Service-account tokens are NOT issuer-pinned — they are minted
+// like operator tokens, with every membership and ActingTenantID = the
+// fallback — so a service account sending another tenant's header is still
+// served its fallback tenant silently. A known residual, left
+// unchanged on purpose: refusing it (403) would change what live
+// integrations receive, which is a product decision.
+func TestSetUserContext_PinnedAudiencesIgnoreTheHeader(t *testing.T) {
+	for _, aud := range []string{authServices.AudienceClient, authServices.AudienceService} {
+		for _, header := range []string{homeTenant, otherTenant, "", ghostTenant} {
+			t.Run(aud+"/header="+header, func(t *testing.T) {
+				claims := operatorClaims("u-pinned", "administrator", true)
+				claims.Audience = aud
+				got := runSetUserContext(t, claims, true, http.MethodPost, header)
+				want := tenantOutcome{tenant: homeTenant}
+				if got != want {
+					t.Fatalf("got %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}

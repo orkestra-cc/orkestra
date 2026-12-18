@@ -57,6 +57,15 @@ type tenantSvc interface {
 	TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error
 	// PrimaryOwnerUUID backs the primary-owner guard on the member route.
 	PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error)
+	// CanRemoveMember backs the cascade guard on the member route: whether
+	// the actor could grant every tenant role the target holds.
+	CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
+	// AuditLifecycleDenied records an archive or a plan change of an
+	// internal tenant refused by the member route.
+	AuditLifecycleDenied(ctx context.Context, tenantUUID, action, code string)
+	// AuditMemberRemovalDenied records a removal the member route refused
+	// (denied row of tenant.membership.removed with the error code).
+	AuditMemberRemovalDenied(ctx context.Context, tenantUUID, userUUID, code string)
 }
 
 type Handler struct {
@@ -220,6 +229,7 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/v1/tenants/{tenantId}/members",
 		Summary:     "List tenant members",
+		Description: "Requires tenant.member.read (org_owner, org_admin) or system.tenants.admin. Each row carries the member's e-mail.",
 		Tags:        []string{"Tenants"},
 	}, h.listMembersScoped)
 
@@ -266,6 +276,7 @@ func (h *Handler) RegisterScopedPlanRoutes(api huma.API) {
 		Method:      http.MethodPatch,
 		Path:        "/v1/tenants/{tenantId}/plan",
 		Summary:     "Change plan and features",
+		Description: "On an internal tenant only its primary owner or a platform tenant administrator may (403 tenant.primary_owner_required).",
 		Tags:        []string{"Tenants"},
 	}, h.updatePlanScoped)
 }
@@ -277,6 +288,7 @@ func (h *Handler) RegisterScopedDeleteRoutes(api huma.API) {
 		Method:      http.MethodDelete,
 		Path:        "/v1/tenants/{tenantId}",
 		Summary:     "Archive the tenant (owner only)",
+		Description: "On an internal tenant only its primary owner or a platform tenant administrator may (403 tenant.primary_owner_required).",
 		Tags:        []string{"Tenants"},
 	}, h.deleteTenantScoped)
 }
@@ -402,6 +414,22 @@ func (h *Handler) callerIsTenantAdmin(ctx context.Context) bool {
 	return err == nil && allowed
 }
 
+// callerHasTenantPermission checks key for the caller in tenantID through
+// the authz provider, resolved lazily like callerIsTenantAdmin. Fails
+// closed: a missing provider or a lookup error denies.
+func (h *Handler) callerHasTenantPermission(ctx context.Context, tenantID, key string) bool {
+	userUUID, ok := ctxauth.GetUserUUID(ctx)
+	if !ok || userUUID == "" || h.registry == nil {
+		return false
+	}
+	authz, ok := module.GetTyped[iface.AuthzProvider](h.registry, module.ServiceAuthzProvider)
+	if !ok || authz == nil {
+		return false
+	}
+	allowed, err := authz.HasPermission(ctx, userUUID, tenantID, key)
+	return err == nil && allowed
+}
+
 // assertTenantScope fails the request unless the {tenantId} path segment names
 // the same tenant the auth middleware resolved for this request (from a
 // membership-validated X-Tenant-ID / ActingTenantID / TenantFallbackID, or the
@@ -435,9 +463,24 @@ func (h *Handler) getTenantScoped(ctx context.Context, in *tenantIDPath) (*tenan
 	return h.getTenant(ctx, in)
 }
 
+// listMembersScoped serves the member list, which carries every member's
+// e-mail, only to who manages the tenant: tenant.member.read in the
+// resolved tenant (org_owner and org_admin among the seeded roles;
+// org_member, org_viewer and a guest do not hold it) or
+// system.tenants.admin (a platform tenant administrator who is a member
+// with any role). The route is gated by tenant.read, a membership, as
+// before: a gate on tenant.member.read alone would refuse the platform
+// administrator. A member still reads their own memberships through GET
+// /v1/tenants. A failed check refuses.
 func (h *Handler) listMembersScoped(ctx context.Context, in *tenantIDPath) (*membershipListOutput, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	// The platform check first: for an administrator bound org_member the
+	// tenant key is a role-table deny Cedar's administrator permit allows,
+	// and asking it would log a divergence on every request.
+	if !h.callerIsTenantAdmin(ctx) && !h.callerHasTenantPermission(ctx, in.TenantID, "tenant.member.read") {
+		return nil, huma.Error403Forbidden("listing the tenant members requires tenant.member.read")
 	}
 	return h.listMembers(ctx, in)
 }
@@ -460,6 +503,9 @@ func (h *Handler) deleteTenantScoped(ctx context.Context, in *tenantIDPath) (*st
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
+	if err := h.assertPrimaryOwnerLifecycle(ctx, in.TenantID, services.AuditActionTenantDeleted); err != nil {
+		return nil, err
+	}
 	return h.deleteTenant(ctx, in)
 }
 
@@ -467,14 +513,51 @@ func (h *Handler) updatePlanScoped(ctx context.Context, in *updatePlanInput) (*t
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
+	if err := h.assertPrimaryOwnerLifecycle(ctx, in.TenantID, services.AuditActionTenantPlanChanged); err != nil {
+		return nil, err
+	}
 	return h.updatePlan(ctx, in)
+}
+
+// assertPrimaryOwnerLifecycle reserves archiving an INTERNAL tenant and
+// changing its plan to its primary owner (ownerUserUUID) and to a platform
+// tenant administrator (system.tenants.admin). The routes are gated by
+// tenant.delete and tenant.plan.update, which every org_owner holds
+// (org_admin the second): without this an org_owner given the role to work
+// archived the tenant of record, a stronger move than removing its owner,
+// which removeMemberScoped already refuses. Anyone else gets 403
+// tenant.primary_owner_required, and the refusal is audited. External
+// tenants keep the key alone: their org_owner is the client. An internal
+// tenant with no recorded owner is acted on only by a platform tenant
+// administrator. The /v1/admin/tenants routes are not concerned.
+func (h *Handler) assertPrimaryOwnerLifecycle(ctx context.Context, tenantID, action string) error {
+	t, err := h.svc.GetTenantModel(ctx, tenantID)
+	if err != nil {
+		return huma.Error404NotFound("tenant not found")
+	}
+	if t.Kind != models.TenantKindInternal {
+		return nil
+	}
+	actor, _ := ctxauth.GetUserUUID(ctx)
+	if actor != "" && actor == t.OwnerUserUUID {
+		return nil
+	}
+	if h.callerIsTenantAdmin(ctx) {
+		return nil
+	}
+	h.svc.AuditLifecycleDenied(ctx, tenantID, action, errcode.TenantPrimaryOwnerRequired)
+	return errcode.Forbidden(errcode.TenantPrimaryOwnerRequired,
+		"Only the tenant's primary owner or a platform administrator can archive this tenant or change its plan.")
 }
 
 // removeMemberScoped refuses removing the tenant's primary owner: the route
 // is gated by tenant.member.remove, which every org_owner and org_admin
 // holds, so without this check a co-owner could evict the owner of record.
-// A platform tenant administrator (system.tenants.admin) keeps the power the
-// /v1/admin/tenants surface already gives them.
+// It then refuses removing a member whose tenant role the caller could not
+// grant (the cascade rule read backwards): without it an org_admin, who
+// cannot grant org_owner, could evict an org_owner. A member may always
+// remove themselves. A platform tenant administrator (system.tenants.admin)
+// keeps the power the /v1/admin/tenants surface already gives them.
 func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput) (*struct{}, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
@@ -484,8 +567,19 @@ func (h *Handler) removeMemberScoped(ctx context.Context, in *removeMemberInput)
 		return nil, tenantInternalError(ctx, "remove the tenant member", err)
 	}
 	if owner != "" && owner == in.UserUUID && !h.callerIsTenantAdmin(ctx) {
+		h.svc.AuditMemberRemovalDenied(ctx, in.TenantID, in.UserUUID, errcode.TenantPrimaryOwnerProtected)
 		return nil, errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
 			"The tenant's primary owner can only be removed by a platform administrator.")
+	}
+	actor, _ := ctxauth.GetUserUUID(ctx)
+	allowed, err := h.svc.CanRemoveMember(ctx, actor, in.TenantID, in.UserUUID)
+	if err != nil {
+		return nil, tenantInternalError(ctx, "remove the tenant member", err)
+	}
+	if !allowed {
+		h.svc.AuditMemberRemovalDenied(ctx, in.TenantID, in.UserUUID, errcode.TenantMemberNotRemovable)
+		return nil, errcode.Forbidden(errcode.TenantMemberNotRemovable,
+			"You cannot remove a member whose tenant role carries permissions you do not hold.")
 	}
 	return h.removeMember(ctx, in)
 }

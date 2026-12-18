@@ -749,7 +749,7 @@ func TestDeleteRole_FlushesCache(t *testing.T) {
 	repo.seedRole("role-c", "x", false, []string{"x.read"}, "tenant-A")
 	svc.cacheSet(context.Background(), "u-1", "tenant-A", []string{"old"})
 
-	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c"); err != nil {
+	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c", granterSystem); err != nil {
 		t.Fatalf("DeleteRole: %v", err)
 	}
 	if _, ok := svc.cacheGet(context.Background(), "u-1", "tenant-A"); ok {
@@ -1070,7 +1070,7 @@ func TestDeleteRole_SystemRoleRefusalBumpsNothing(t *testing.T) {
 	repo.seedRole("role-sys", "administrator", true, []string{"system.users.admin"}, "")
 	rec := recordCommands(t, mr)
 
-	if err := svc.DeleteRole(context.Background(), "", "role-sys"); !errors.Is(err, ErrSystemRoleImmutable) {
+	if err := svc.DeleteRole(context.Background(), "", "role-sys", granterSystem); !errors.Is(err, ErrSystemRoleImmutable) {
 		t.Fatalf("err = %v, want ErrSystemRoleImmutable", err)
 	}
 	assertNoGenerationBump(t, mr, rec)
@@ -1455,7 +1455,7 @@ func TestDeleteRole_CacheUnavailableStillDeletes(t *testing.T) {
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-c")
 	mr.Close()
 
-	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c"); err != nil {
+	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c", granterSystem); err != nil {
 		t.Fatalf("a revocation must not be refused over a cache, got %v", err)
 	}
 	if _, ok := repo.roles["role-c"]; ok {
@@ -1597,3 +1597,37 @@ func TestRemoveBindingsByUserAndTenant_NoMatch_DoesNotFlush(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A revocation the backward cascade refuses writes nothing, so it must
+// retire nothing either — otherwise anyone holding authz.binding.delete
+// could flush every user's verdicts at request rate with refused calls.
+func TestDeleteBinding_NotRevocableBumpsNothing(t *testing.T) {
+	svc, repo, mr := newCacheTestService(t, staticRoleLookup(""))
+	repo.seedRole("role-X", "billing_reader", false, []string{"billing.invoice.read"}, "tenant-A")
+	repo.seedBinding("b-1", "u-target", "tenant-A", "role-X")
+	rec := recordCommands(t, mr)
+
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "actor-with-nothing"); !errors.Is(err, ErrBindingNotRevocable) {
+		t.Fatalf("err = %v, want ErrBindingNotRevocable", err)
+	}
+	assertNoGenerationBump(t, mr, rec)
+}
+
+// Changing or deleting a custom role the actor does not cover is refused
+// before anything is written, so nothing is retired either.
+func TestRoleNotChangeable_RefusalBumpsNothing(t *testing.T) {
+	svc, repo, mr := newCacheTestService(t, staticRoleLookup(""))
+	repo.seedRole("role-X", "billing_reader", false, []string{"billing.invoice.read"}, "tenant-A")
+	repo.seedBinding("b-1", "u-target", "tenant-A", "role-X")
+	rec := recordCommands(t, mr)
+
+	off := false
+	if _, err := svc.UpdateRole(context.Background(), "tenant-A", "role-X", "actor-with-nothing",
+		models.UpdateRoleInput{IsActive: &off}); !errors.Is(err, ErrRoleNotChangeable) {
+		t.Fatalf("UpdateRole err = %v, want ErrRoleNotChangeable", err)
+	}
+	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-X", "actor-with-nothing"); !errors.Is(err, ErrRoleNotChangeable) {
+		t.Fatalf("DeleteRole err = %v, want ErrRoleNotChangeable", err)
+	}
+	assertNoGenerationBump(t, mr, rec)
+}

@@ -199,10 +199,20 @@ func (m *Module) Init(deps *module.Dependencies) error {
 	}
 
 	m.svc = services.New(services.Config{
-		Repo:               repo,
-		Redis:              deps.RedisAdapter,
-		Logger:             deps.Logger,
-		LookupUser:         lookup,
+		Repo:       repo,
+		Redis:      deps.RedisAdapter,
+		Logger:     deps.Logger,
+		LookupUser: lookup,
+		// The guest rule inside a tenant is about people: a service
+		// account is a guest by construction and keeps its bindings. A
+		// synthetic dev-token user has no row and reads as a person.
+		LookupUserKind: func(ctx context.Context, userUUID string) (string, error) {
+			u, err := userSvc.GetUserByID(ctx, userUUID)
+			if err != nil {
+				return "", err
+			}
+			return u.Kind, nil
+		},
 		LookupCaps:         lookupCaps,
 		LookupTenantStatus: lookupTenantStatus,
 		StartMFAGrace:      startMFAGrace,
@@ -300,6 +310,10 @@ func (m *Module) Init(deps *module.Dependencies) error {
 		// which skips the cascade rule, so the tenant module asks here
 		// whether the inviter could have granted the role directly.
 		tenantConcrete.SetTenantRoleGrantCheck(svc.CanGrantTenantRole)
+		// Removal check: the member route refuses removing a member whose
+		// tenant role the actor could not grant (the cascade rule read
+		// backwards), so an org_admin cannot evict an org_owner.
+		tenantConcrete.SetTenantMemberRemoveCheck(svc.CanRemoveTenantMember)
 	}
 	return nil
 }
@@ -320,6 +334,11 @@ func (m *Module) RegisterRoutes(ri *module.RouteInfo) {
 		r.Use(ri.Operator.AuthMW.RequirePermission("authz.role.read"))
 		api := humachi.New(r, ri.APIConfig)
 		m.handler.RegisterScopedReadRoutes(api)
+	})
+	// The caller's own effective permissions: no permission gate, see
+	// handlers.RegisterSelfRoutes.
+	ri.Operator.ProtectedRouter.Group(func(r chi.Router) {
+		m.handler.RegisterSelfRoutes(humachi.New(r, ri.APIConfig))
 	})
 	// Per-org role/binding mutations are split per permission so the declared
 	// fine-grained permissions are actually enforced — previously every mutation

@@ -149,3 +149,71 @@ describe('MembersTab — remove action', () => {
     await waitFor(() => expect(removed).toEqual(['u-flagged']));
   });
 });
+
+// The members of an internal tenant are operators, and the members of an
+// external tenant are client users (the backend resolves their emails the
+// same way). The account actions used to call the client-user routes on every
+// row, so on an internal tenant they answered 404 "Client user not found".
+describe('MembersTab — account actions follow the tenant tier', () => {
+  it.each([
+    { kind: 'internal' as const, base: '/v1/admin/users/u-x' },
+    { kind: 'external' as const, base: '/v1/admin/client-users/u-x' }
+  ])('$kind tenant: actions call $base', async ({ kind, base }) => {
+    const calls: string[] = [];
+    const record = ({ request }: { request: Request }) => {
+      calls.push(`${request.method} ${new URL(request.url).pathname}`);
+      return HttpResponse.json({ success: true });
+    };
+    server.use(
+      http.get('*/v1/admin/tenants/tenant-1/members', () =>
+        HttpResponse.json({
+          members: [member({ userUUID: 'u-x', email: 'x@acme.test' })]
+        })
+      ),
+      http.post('*/v1/auth/operator/mfa/verify', () =>
+        HttpResponse.json({ verified: true })
+      ),
+      ...['users', 'client-users'].flatMap(coll => [
+        http.post(`*/v1/admin/${coll}/:id/send-password-reset`, record),
+        http.post(`*/v1/admin/${coll}/:id/resend-verification`, record),
+        http.post(`*/v1/admin/${coll}/:id/mfa/reset`, record),
+        http.get(`*/v1/admin/${coll}/:id/auth-methods/pin`, record)
+      ])
+    );
+
+    renderWithProviders(<MembersTab org={{ ...org, kind }} />);
+    const row = await rowOf('x@acme.test');
+
+    await openActions(row);
+    await userEvent.click(await within(row).findByText('Send password reset'));
+    await waitFor(() =>
+      expect(calls).toContain(`POST ${base}/send-password-reset`)
+    );
+
+    await openActions(row);
+    await userEvent.click(await within(row).findByText('Resend verification'));
+    await waitFor(() =>
+      expect(calls).toContain(`POST ${base}/resend-verification`)
+    );
+
+    await openActions(row);
+    await userEvent.click(await within(row).findByText('Reset MFA…'));
+    const mfa = await screen.findByRole('dialog');
+    await userEvent.type(within(mfa).getByRole('textbox'), '123456');
+    await userEvent.click(
+      within(mfa).getByRole('button', { name: 'Reset MFA' })
+    );
+    await waitFor(() => expect(calls).toContain(`POST ${base}/mfa/reset`));
+
+    await openActions(row);
+    await userEvent.click(await within(row).findByText('Manage PIN'));
+    await waitFor(() =>
+      expect(calls).toContain(`GET ${base}/auth-methods/pin`)
+    );
+
+    // Nothing reached the other tier's routes.
+    const other =
+      kind === 'internal' ? '/v1/admin/client-users/' : '/v1/admin/users/';
+    expect(calls.filter(c => c.includes(other))).toEqual([]);
+  });
+});

@@ -52,6 +52,33 @@ type Service struct {
 	// authz cascade rule). Wired by the authz module (CanGrantTenantRole);
 	// nil (authz disabled, unit tests) skips the check.
 	grantCheck TenantRoleGrantCheck
+	// removeCheck answers whether an actor may remove a member: the cascade
+	// rule read backwards. Wired by the authz module
+	// (CanRemoveTenantMember); nil (authz disabled, unit tests) skips the
+	// check, like grantCheck.
+	removeCheck TenantMemberRemoveCheck
+}
+
+// TenantMemberRemoveCheck reports whether actor may remove targetUUID from
+// tenantUUID: whether actor could grant every tenant role target holds
+// there.
+type TenantMemberRemoveCheck func(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
+
+// SetTenantMemberRemoveCheck wires the check CanRemoveMember asks.
+func (s *Service) SetTenantMemberRemoveCheck(fn TenantMemberRemoveCheck) { s.removeCheck = fn }
+
+// CanRemoveMember reports whether actor may remove targetUUID from
+// tenantUUID through the member surface (see TenantMemberRemoveCheck). Nil
+// check: yes.
+func (s *Service) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
+	if s.removeCheck == nil {
+		return true, nil
+	}
+	ok, err := s.removeCheck(ctx, actor, tenantUUID, targetUUID)
+	if err != nil {
+		return false, fmt.Errorf("tenant: check member removal: %w", err)
+	}
+	return ok, nil
 }
 
 // TenantRoleGrantCheck reports whether actor may grant roleName inside
@@ -1667,12 +1694,30 @@ func (s *Service) RemoveMember(ctx context.Context, tenantUUID, userUUID string)
 	// membership delete then fails, the member is left without a binding
 	// rather than with a dangling one. Nil unbinder (authz disabled / tests)
 	// keeps the legacy membership-only delete.
+	//
+	// The membership is read first only to describe it in the audit row; a
+	// user who is not a member is removed as before (nothing to delete)
+	// and writes no row, and neither does a removal whose read failed.
+	existing, getErr := s.repo.GetMembership(ctx, userUUID, tenantUUID)
 	if s.unbindMember != nil {
 		if err := s.unbindMember(ctx, userUUID, tenantUUID); err != nil {
 			return fmt.Errorf("tenant: unbind member on remove: %w", err)
 		}
 	}
-	return s.repo.DeleteMembership(ctx, userUUID, tenantUUID)
+	if err := s.repo.DeleteMembership(ctx, userUUID, tenantUUID); err != nil {
+		return err
+	}
+	// No row unless the read named a membership: a row must not claim a
+	// removal that may not have happened.
+	if getErr != nil || existing == nil {
+		return nil
+	}
+	s.emitMemberAudit(ctx, tenantUUID, auditActionMembershipRemoved, "", auditResourceMembership, existing.UUID, map[string]any{
+		"userUUID": userUUID,
+		"roles":    existing.Roles,
+		"isOwner":  existing.IsOwner,
+	})
+	return nil
 }
 
 // SetMemberRoles changes a member's tenant role(s) and re-points their authz
@@ -1696,7 +1741,8 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 			return err
 		}
 	}
-	if _, err := s.repo.GetMembership(ctx, userUUID, tenantUUID); err != nil {
+	previous, err := s.repo.GetMembership(ctx, userUUID, tenantUUID)
+	if err != nil {
 		return err
 	}
 	// The owner flag follows the role: a member who no longer holds
@@ -1706,17 +1752,23 @@ func (s *Service) SetMemberRoles(ctx context.Context, tenantUUID, userUUID strin
 	if err := s.repo.UpdateMembershipRoles(ctx, userUUID, tenantUUID, roles, clearOwner); err != nil {
 		return err
 	}
-	if s.unbindMember == nil || s.bindOwner == nil {
-		return nil
-	}
-	if err := s.unbindMember(ctx, userUUID, tenantUUID); err != nil {
-		return fmt.Errorf("tenant: unbind member on role change: %w", err)
-	}
-	if len(roles) > 0 && strings.TrimSpace(roles[0]) != "" {
-		if err := s.bindOwner(ctx, userUUID, tenantUUID, roles[0]); err != nil {
-			return fmt.Errorf("tenant: bind new role on role change: %w", err)
+	if s.unbindMember != nil && s.bindOwner != nil {
+		if err := s.unbindMember(ctx, userUUID, tenantUUID); err != nil {
+			return fmt.Errorf("tenant: unbind member on role change: %w", err)
+		}
+		if len(roles) > 0 && strings.TrimSpace(roles[0]) != "" {
+			if err := s.bindOwner(ctx, userUUID, tenantUUID, roles[0]); err != nil {
+				return fmt.Errorf("tenant: bind new role on role change: %w", err)
+			}
 		}
 	}
+	s.emitMemberAudit(ctx, tenantUUID, auditActionMemberRoleChanged, "", auditResourceMembership, previous.UUID, map[string]any{
+		"userUUID":        userUUID,
+		"previousRoles":   previous.Roles,
+		"roles":           roles,
+		"previousIsOwner": previous.IsOwner,
+		"isOwner":         previous.IsOwner && !clearOwner,
+	})
 	return nil
 }
 
@@ -1786,17 +1838,19 @@ func (s *Service) AttachMember(ctx context.Context, tenantUUID, userUUID, roleNa
 	if actor == "" {
 		actor = "system"
 	}
+	attachedMD := map[string]any{
+		"userUUID": userUUID,
+		"role":     roleName,
+		"isOwner":  isOwner,
+	}
+	markImpersonation(ctx, attachedMD)
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     tenantUUID,
 		ActorUserID:  actor,
 		Action:       "tenant.member.attached",
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
-		Metadata: map[string]any{
-			"userUUID": userUUID,
-			"role":     roleName,
-			"isOwner":  isOwner,
-		},
+		Metadata:     attachedMD,
 	})
 	return membership, nil
 }
@@ -1846,6 +1900,11 @@ func (s *Service) CreateInvite(ctx context.Context, tenantUUID, invitedBy string
 	if err := s.repo.CreateInvite(ctx, inv); err != nil {
 		return nil, err
 	}
+	// The invitee's e-mail stays on the invite, not in the audit row.
+	s.emitMemberAudit(ctx, tenantUUID, auditActionMembershipInvited, "", auditResourceInvite, inv.UUID, map[string]any{
+		"role":      role,
+		"invitedBy": invitedBy,
+	})
 	return inv, nil
 }
 
@@ -1866,7 +1925,11 @@ func (s *Service) ListInvites(ctx context.Context, tenantUUID string, onlyPendin
 // RevokeInvite deletes a pending invite by UUID. The tenantUUID is required
 // to prevent cross-tenant spoofing via a guessed invite UUID.
 func (s *Service) RevokeInvite(ctx context.Context, tenantUUID, inviteUUID string) error {
-	return s.repo.DeleteInvite(ctx, tenantUUID, inviteUUID)
+	if err := s.repo.DeleteInvite(ctx, tenantUUID, inviteUUID); err != nil {
+		return err
+	}
+	s.emitMemberAudit(ctx, tenantUUID, auditActionInviteRevoked, "", auditResourceInvite, inviteUUID, map[string]any{})
+	return nil
 }
 
 // AcceptInvite redeems an invite token for the calling user. The caller must
@@ -1946,17 +2009,19 @@ func (s *Service) AcceptInvite(ctx context.Context, userUUID, userEmail, token s
 	if err := s.repo.MarkInviteAccepted(ctx, inv.UUID); err != nil {
 		return nil, err
 	}
+	acceptedMD := map[string]any{
+		"inviteUUID": inv.UUID,
+		"role":       role,
+		"invitedBy":  inv.InvitedBy,
+	}
+	markImpersonation(ctx, acceptedMD)
 	s.emitAudit(ctx, iface.AuditEvent{
 		TenantID:     inv.TenantUUID,
 		ActorUserID:  userUUID,
 		Action:       "tenant.member.invite_accepted",
 		ResourceType: "tenant_membership",
 		ResourceID:   membership.UUID,
-		Metadata: map[string]any{
-			"inviteUUID": inv.UUID,
-			"role":       role,
-			"invitedBy":  inv.InvitedBy,
-		},
+		Metadata:     acceptedMD,
 	})
 	return t, nil
 }
