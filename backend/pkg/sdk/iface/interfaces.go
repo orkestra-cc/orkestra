@@ -1536,6 +1536,10 @@ type LoginTokens struct {
 //
 // `amr` is the RFC 8176 authentication-methods reference list
 // describing how the user proved identity (e.g. `["oidc"]`).
+//
+// It cannot ask a second factor, so it refuses a user who holds one
+// (TOTP or passkey) with core/auth's ErrSecondFactorRequired and mints
+// nothing: such a user completes the sign-in through the MFA challenge.
 type LoginTokenIssuer interface {
 	IssueLoginTokensExternal(ctx context.Context, user *User, deviceID, platform, ip string, amr []string) (*LoginTokens, error)
 }

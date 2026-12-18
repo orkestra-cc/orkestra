@@ -22,7 +22,7 @@ type loginFactors struct {
 	WebAuthn bool
 	// PasskeyCeremony reports whether a passkey can actually be asked on
 	// this deployment (the WebAuthn checker is wired). A stored passkey
-	// counts as held either way; see PromptOrRefuse.
+	// counts as held either way; see Askable.
 	PasskeyCeremony bool
 }
 

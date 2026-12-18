@@ -1695,9 +1695,9 @@ func (s *authService) GenerateEnhancedTokenPair(ctx context.Context, user *iface
 	}
 
 	// MFA gating for OAuth-resolved users. Mirrors the password login path:
-	// privileged users with an enrolled factor receive a partial response
-	// and must call /v1/auth/mfa/login/verify; without a factor, the grace
-	// window applies.
+	// any user who holds a factor receives a partial response and must call
+	// /v1/auth/mfa/login/verify, whatever the MFA policy says; a user the
+	// policy obliges to hold one and who holds none gets the grace window.
 	if resp, handled, err := s.evaluateMFAForOAuth(ctx, user, deviceInfo, securityCtx); handled {
 		return resp, err
 	}
