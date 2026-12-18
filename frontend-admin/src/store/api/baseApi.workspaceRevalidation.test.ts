@@ -6,7 +6,8 @@ import { setupStore } from 'test/render';
 import {
   baseApi,
   PROACTIVE_REFRESH_SKEW_MS,
-  __resetWorkspaceCheckForTests
+  __resetWorkspaceCheckForTests,
+  __setWorkspaceCheckTimeoutForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
 import { logout, setAccessToken } from 'store/slices/authSlice';
@@ -35,6 +36,9 @@ const probeApi = baseApi.injectEndpoints({
       query: url => ({ url, method: 'GET' })
     }),
     workspaceWrite: builder.mutation<unknown, string>({
+      query: url => ({ url, method: 'POST', body: {} })
+    }),
+    agnosticWrite: builder.mutation<unknown, string>({
       query: url => ({ url, method: 'POST', body: {} })
     })
   }),
@@ -629,5 +633,83 @@ describe('a re-check that outlives its session is dropped', () => {
     expect(calls.tenants).toBe(0);
     expect(store.getState().tenant.memberships).toEqual(next);
     expect(sent).toEqual([]);
+  });
+});
+
+// GET /v1/tenants that never answers must not hold the console: the re-check
+// has its own deadline, and a request that carries no tenant (Logout among
+// them) never waits for it.
+describe('a re-check that does not answer', () => {
+  beforeEach(() => {
+    setupStore().dispatch(baseApi.util.resetApiState());
+    __resetWorkspaceCheckForTests();
+    vi.mocked(toast.warn).mockClear();
+    window.localStorage.clear();
+  });
+  afterEach(async () => {
+    __setWorkspaceCheckTimeoutForTests();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  const armStalled = () => {
+    const calls = { tenants: 0, logout: 0 };
+    const sent: Array<string | null> = [];
+    server.use(
+      // Never answers.
+      http.get('*/v1/tenants', async () => {
+        calls.tenants += 1;
+        await new Promise(() => {});
+        return HttpResponse.json({});
+      }),
+      http.post('*/refresh-cookie', () =>
+        HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
+      ),
+      http.post('*/v1/auth/operator/logout', () => {
+        calls.logout += 1;
+        return HttpResponse.json({ ok: true });
+      }),
+      http.all('*/v1/crm/:what', ({ request }) => {
+        sent.push(request.headers.get('X-Tenant-ID'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    return { calls, sent };
+  };
+
+  it('lets a request that carries no tenant through while the re-check is stuck', async () => {
+    const stalled = armStalled();
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    void store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(stalled.calls.tenants).toBe(1));
+
+    const out = await store.dispatch(
+      probeApi.endpoints.agnosticWrite.initiate('/v1/auth/operator/logout')
+    );
+    expect(stalled.calls.logout).toBe(1);
+    expect((out as { error?: unknown }).error).toBeUndefined();
+  });
+
+  it('gives up on the re-check at its deadline: the held request goes out with its tenant', async () => {
+    __setWorkspaceCheckTimeoutForTests(25);
+    const stalled = armStalled();
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = await store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+
+    // No answer says nothing about the membership: B is kept and sent.
+    expect((first as { error?: unknown }).error).toBeUndefined();
+    expect(stalled.sent).toEqual([B]);
+    expect(store.getState().tenant.currentOrgId).toBe(B);
   });
 });

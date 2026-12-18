@@ -468,6 +468,22 @@ export const __resetWorkspaceCheckForTests = (): void => {
   workspaceCheck = null;
 };
 
+// The re-check's own deadline. It is shared by every request of the burst
+// (its signal belongs to none of them), so without one a GET /v1/tenants
+// that never answered held every tenant-scoped request for good. Running
+// out is "no answer", like a failed GET: the workspace is kept and the
+// next 403 tries again.
+export const WORKSPACE_CHECK_TIMEOUT_MS = 10_000;
+let workspaceCheckTimeoutMs: number = WORKSPACE_CHECK_TIMEOUT_MS;
+
+// TEST-ONLY, like __setRefreshTimeoutForTests: no argument restores the
+// production value.
+export function __setWorkspaceCheckTimeoutForTests(
+  ms: number = WORKSPACE_CHECK_TIMEOUT_MS
+): void {
+  workspaceCheckTimeoutMs = ms;
+}
+
 // undefined = no answer (nothing to remember); null = still a member;
 // a string = the tenant id that was lost.
 async function revalidateWorkspace(
@@ -480,12 +496,26 @@ async function revalidateWorkspace(
   if (!before) return null;
   // /v1/tenants is tenant-agnostic: no X-Tenant-ID, by baseQuery directly.
   // Its own signal: the check is shared by every request of the burst, so
-  // the one that happened to start it must not be able to abort it.
-  const res = await baseQuery(
-    { url: '/v1/tenants', method: 'GET' },
-    { ...api, signal: new AbortController().signal },
-    {}
-  );
+  // the one that happened to start it must not be able to abort it. Its
+  // own deadline too (WORKSPACE_CHECK_TIMEOUT_MS), raced explicitly as in
+  // refreshOnce: a body that stalls after the headers must not outlive it.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), workspaceCheckTimeoutMs);
+  let res: Awaited<ReturnType<typeof baseQuery>>;
+  try {
+    res = await Promise.race([
+      baseQuery(
+        { url: '/v1/tenants', method: 'GET' },
+        { ...api, signal: ctrl.signal },
+        {}
+      ),
+      rejectOnAbort(ctrl.signal)
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
   // The session that asked has ended: the answer is about a user who left,
   // and nothing of it may reach the store.
   if (session !== workspaceSession) return undefined;
@@ -664,7 +694,13 @@ const baseQueryWithRetry: BaseQueryFn<
   const issued = api.getState() as RootState;
   const effectiveTenantId =
     issued.tenant?.impersonatedTenantId ?? issued.tenant?.currentOrgId;
-  await awaitPendingWorkspaceCheck(api);
+  // Only a request that carries a tenant waits: one that does not (Logout,
+  // the tenant list, platform admin routes) has nothing the re-check can
+  // change, and holding it let a stuck re-check block the Logout.
+  const issuedUrl = typeof args === 'string' ? args : args.url;
+  if (effectiveTenantId && !isTenantAgnostic(issuedUrl)) {
+    await awaitPendingWorkspaceCheck(api);
+  }
   if (session !== workspaceSession) return sessionEndedLocally();
   const state = api.getState() as RootState;
   // The tenant this request was issued for, if it carries one.
