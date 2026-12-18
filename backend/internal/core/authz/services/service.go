@@ -2039,7 +2039,7 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 	if actor == "" || actor == granterSystem || tenantID == "" {
 		return false, nil
 	}
-	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+	if s.granterIsPlatformTenantAdmin(ctx, actor) {
 		return true, nil
 	}
 	role, err := s.GetRoleByName(ctx, "", strings.TrimSpace(roleName))
@@ -2060,6 +2060,28 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 		return false, err
 	}
 	return tenantAdminGrantAllowed(role.Permissions, perms), nil
+}
+
+// granterIsPlatformTenantAdmin is the platform exemption of
+// CanGrantTenantRole. An invite is checked again when it is ACCEPTED, with
+// the inviter as actor in the request of the person accepting: asked of
+// Cedar, that check is about another user than the caller, so the engine
+// leaves the session attributes unset (no MFA) and, with
+// system.tenants.admin in CEDAR_ENFORCE_ACTIONS,
+// abac.require_mfa_for_admin_suffix refused a platform administrator's
+// invite at acceptance (tenant.role_not_grantable). Their session met Cedar
+// when they sent the invite; here their exemption is read from the role
+// table. A check about the caller (or with no caller) keeps Cedar's
+// verdict, as isPlatformTenantAdmin gives it.
+func (s *Service) granterIsPlatformTenantAdmin(ctx context.Context, actor string) bool {
+	if caller, _ := ctxauth.GetUserUUID(ctx); caller == "" || caller == actor {
+		return s.isPlatformTenantAdmin(ctx, actor)
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, "")
+	if err != nil {
+		return false
+	}
+	return slices.Contains(perms, permTenantsAdmin) || slices.Contains(perms, "*")
 }
 
 // CanRemoveTenantMember reports whether actor may take target out of
