@@ -207,11 +207,13 @@ type PasswordAuthService struct {
 // its doc comment for why it's there rather than here.
 
 // HasWebAuthnCredentials is the narrow contract login flows need from the
-// WebAuthn service: a fast yes/no on whether the user has any passkey
-// enrolled. Decoupled from WebAuthnService so password/OAuth services don't
-// transitively pull the entire ceremony surface into their dependency graph.
+// WebAuthn service: whether the user has any passkey enrolled. Decoupled
+// from WebAuthnService so password/OAuth services don't transitively pull
+// the entire ceremony surface into their dependency graph. A failed read is
+// an error, never "no passkey": a sign-in that took it for a no would skip
+// the factor (see readLoginFactors).
 type HasWebAuthnCredentials interface {
-	HasWebAuthnCredentials(ctx context.Context, userUUID string) bool
+	HasWebAuthnCredentials(ctx context.Context, userUUID string) (bool, error)
 }
 
 // SetWebAuthnAvailability wires the optional checker. Safe to call before
@@ -749,35 +751,34 @@ func (s *PasswordAuthService) EmitBreakGlassUsed(ctx context.Context, audience, 
 // completeLogin applies the MFA decision tree to a user who has already
 // satisfied primary credentials. `sourceAMR` is the list of factors used so
 // far (["pwd"] for password, ["oauth"] for OAuth). Returns one of:
-//   - full TokenResponse (no MFA required, or grace window still open)
-//   - partial TokenResponse with RequiresMFA=true (factor enrolled, client
-//     must call /v1/auth/mfa/login/verify)
-//   - ErrMFAEnrollmentRequired (privileged user, no factor, grace expired)
+//   - partial TokenResponse with RequiresMFA=true whenever the user holds a
+//     factor (TOTP or passkey), whatever their role and the mfaEnabled
+//     switch, unless a remembered device stands in for it (client must
+//     call /v1/auth/mfa/login/verify)
+//   - full TokenResponse (no factor held and none required, or the grace
+//     window still open)
+//   - ErrMFAEnrollmentRequired (obliged user, no factor, grace expired)
+//   - an error wrapping ErrAuthPolicyUnavailable when the factors cannot
+//     be read — never a full token on the password alone
 func (s *PasswordAuthService) completeLogin(ctx context.Context, user *iface.User, in LoginInput, sourceAMR []string, decision PasswordAuthDecision) (*authModels.TokenResponse, error) {
-	memberships := s.loadMembershipsAsAuthModel(ctx, user.UUID)
-	requires := s.policy.MFARequired(user, memberships)
-	if !requires {
-		return s.issueTokens(ctx, user, in, sourceAMR, 0)
-	}
-
-	// Privileged user: check enrollment. We treat "has TOTP" OR "has at
-	// least one passkey" as enrolled — either factor satisfies the partial
-	// response. WebAuthnAvailable on the response tells the UI whether to
-	// offer the passkey button alongside the code field.
-	hasTOTP := false
-	if s.mfaFactorRepo != nil {
-		factor, err := s.mfaFactorRepo.FindByUserAndType(ctx, user.UUID, authModels.MFAFactorTOTP)
-		if err == nil && factor != nil {
-			hasTOTP = true
-		} else if err != nil && !stderrors.Is(err, repository.ErrMFAFactorNotFound) {
-			return nil, err
+	// The factors first: a factor the user holds is asked whether or not
+	// the policy obliges them to hold one (see loginFactors).
+	factors, err := readLoginFactors(ctx, s.mfaFactorRepo, s.webauthnAvailability, user.UUID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("login: mfa factors unreadable, refusing the sign-in",
+				slog.String("user_uuid", user.UUID),
+				slog.String("error", err.Error()))
 		}
+		return nil, err
 	}
-	hasWebAuthn := false
-	if s.webauthnAvailability != nil {
-		hasWebAuthn = s.webauthnAvailability.HasWebAuthnCredentials(ctx, user.UUID)
-	}
-	if hasTOTP || hasWebAuthn {
+	if factors.Any() {
+		if !factors.Askable() {
+			return nil, errNoAskableFactor
+		}
+		// WebAuthnAvailable on the response tells the UI whether to offer
+		// the passkey button alongside the code field.
+		//
 		// Device trust (Section C item #3): if the user has a live
 		// "remember this device" grant for (deviceID, fingerprint),
 		// skip the MFA prompt entirely and mint a full token pair.
@@ -829,12 +830,17 @@ func (s *PasswordAuthService) completeLogin(ctx context.Context, user *iface.Use
 		return &authModels.TokenResponse{
 			RequiresMFA:       true,
 			MFAToken:          ch.ID,
-			WebAuthnAvailable: hasWebAuthn,
+			WebAuthnAvailable: factors.PasskeyOffered(),
 			User:              s.buildUserResponse(ctx, user),
 		}, nil
 	}
 
-	// Privileged, no factor → grace logic.
+	// No factor held: the policy decides whether one is owed.
+	if !s.policy.MFARequired(user, s.loadMembershipsAsAuthModel(ctx, user.UUID)) {
+		return s.issueTokens(ctx, user, in, sourceAMR, 0)
+	}
+
+	// Obliged, no factor → grace logic.
 	now := time.Now()
 	if s.policy.MFAGraceExpired(ctx, user, now) {
 		return nil, ErrMFAEnrollmentRequired
@@ -2149,7 +2155,21 @@ func (s *PasswordAuthService) IssueLoginTokensForSession(ctx context.Context, us
 // flows don't satisfy the OTP step — when an SP that adds an MFA
 // requirement on top of OIDC appears, the caller will mint via
 // IssueLoginTokens directly.
+//
+// It refuses (ErrSecondFactorRequired) a user who holds a second factor:
+// this seam cannot ask it, and a factor a user holds is asked at every
+// sign-in (see loginFactors). A failed factor read refuses too.
 func (s *PasswordAuthService) IssueLoginTokensExternal(ctx context.Context, user *iface.User, deviceID, platform, ip string, amr []string) (*iface.LoginTokens, error) {
+	if user == nil {
+		return nil, ErrInvalidCredentials
+	}
+	factors, err := readLoginFactors(ctx, s.mfaFactorRepo, s.webauthnAvailability, user.UUID)
+	if err != nil {
+		return nil, err
+	}
+	if factors.Any() {
+		return nil, ErrSecondFactorRequired
+	}
 	resp, err := s.IssueLoginTokens(ctx, user, deviceID, platform, ip, amr, 0)
 	if err != nil {
 		return nil, err

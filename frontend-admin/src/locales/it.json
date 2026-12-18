@@ -581,7 +581,7 @@
         "cardTitle": "App autenticatore",
         "enabledBadge": "Abilitato",
         "enabledStatus": "TOTP · {{count}} codici di backup rimanenti",
-        "enabledDescription": "Ad ogni accesso ti verrà richiesto un codice monouso dal tuo autenticatore.",
+        "enabledDescription": "A ogni accesso ti viene chiesto un codice monouso dal tuo autenticatore. Un accesso con password da un dispositivo che hai scelto di ricordare non lo chiede.",
         "pendingBadge": "Configurazione in corso",
         "pendingDescription": "Il tuo autenticatore è registrato ma mai confermato. Completa o riavvia la configurazione qui sotto.",
         "resumeButton": "Riprendi configurazione",
@@ -622,6 +622,7 @@
       },
       "modalTitle": "Configura l'autenticazione a due fattori",
       "qrIntro": "Scansiona questo codice con la tua app autenticatore (Google Authenticator, Authy, 1Password…).",
+      "qrEntryName": "Nell’app la voce si chiamerà «{{name}}». Se ci sono altre voci con questa email, controlla di saperle distinguere.",
       "qrManualHint": "Non riesci a scansionare? Inserisci questo segreto manualmente:",
       "qrContinue": "L'ho aggiunto — continua",
       "confirmIntro": "Inserisci il codice a 6 cifre che il tuo autenticatore mostra ora.",
@@ -4025,7 +4026,7 @@
         },
         "mfaEnabled": {
           "label": "Richiedi MFA per gli utenti privilegiati",
-          "desc": "Interruttore principale, disattivato per impostazione predefinita affinché il primo super_admin di un'installazione nuova possa configurare la piattaforma senza essere bloccato da una richiesta MFA per un fattore che non ha mai iscritto. Attivalo solo dopo aver iscritto un secondo fattore (TOTP/passkey) — altrimenti gli utenti privilegiati incontreranno la finestra di tolleranza per l'iscrizione al login successivo. Se disattivato, RoleRequiresMFA restituisce false; le iscrizioni esistenti non vengono eliminate e gli utenti possono comunque effettuare la verifica volontariamente."
+          "desc": "Obbliga gli utenti privilegiati (i ruoli elencati in «Ruoli che richiedono MFA», o per impostazione predefinita super_admin, administrator, org_owner e org_admin) ad avere un secondo fattore: chi non ne ha uno riceve al login il periodo di tolleranza per l'iscrizione, poi viene rifiutato. Disattivato per impostazione predefinita, così il primo super_admin di un'installazione nuova può completare la configurazione prima di iscriverne uno; attivalo quando i tuoi utenti privilegiati si sono iscritti. Qualunque cosa dica questo interruttore, a chi ha iscritto un secondo fattore (app di autenticazione o passkey) viene chiesto a ogni accesso (un accesso con password da un dispositivo che ha scelto di ricordare non lo chiede)."
         },
         "mfaEnrollmentGraceDays": {
           "label": "Periodo di tolleranza per l'iscrizione (giorni)",
@@ -4381,7 +4382,7 @@
       "auth_pin_too_weak": "Scegli un PIN che non sia una cifra ripetuta o una sequenza.",
       "auth_pin_username_required": "L'utente deve prima avere uno username: è l'identificativo dell'accesso con PIN.",
       "auth_pin_username_not_unique": "Un altro utente ha lo stesso username. Assegna prima a questo utente uno username univoco.",
-      "auth_pin_not_allowed": "Questo utente non può avere un PIN: ruoli privilegiati, account di servizio e utenti senza il permesso di accesso con PIN usano metodi più forti.",
+      "auth_pin_not_allowed": "Questo utente non può avere un PIN: ruoli privilegiati, utenti che hanno iscritto un secondo fattore, account di servizio e utenti senza il permesso di accesso con PIN usano metodi più forti.",
       "auth_pin_not_set": "Non c'è ancora un PIN.",
       "auth_pin_session_forbidden": "Hai effettuato l'accesso con il PIN. Accedi con la password o un altro metodo forte per gestire il PIN.",
       "auth_pin_device_not_found": "Il dispositivo non è più attivato.",

@@ -60,7 +60,9 @@ export const mfaApi = baseApi.injectEndpoints({
         method: 'POST',
         body
       }),
-      invalidatesTags: ['MFA', 'User'],
+      // SelfAuthMethods feeds the "Two-factor" tile of /user/security: every
+      // factor change refreshes it, or it keeps the old state until a reload.
+      invalidatesTags: ['MFA', 'User', 'SelfAuthMethods'],
       transformResponse: (res: unknown) => unwrap<MfaEnrollConfirmResponse>(res)
     }),
 
@@ -114,7 +116,7 @@ export const mfaApi = baseApi.injectEndpoints({
         method: 'POST',
         body: {}
       }),
-      invalidatesTags: ['MFA', 'User'],
+      invalidatesTags: ['MFA', 'User', 'SelfAuthMethods'],
       transformResponse: (res: unknown) => unwrap<{ success: boolean }>(res)
     }),
 
@@ -225,7 +227,7 @@ export const mfaApi = baseApi.injectEndpoints({
         method: 'POST',
         body
       }),
-      invalidatesTags: ['MFA'],
+      invalidatesTags: ['MFA', 'SelfAuthMethods'],
       transformResponse: (res: unknown) =>
         unwrap<WebAuthnRegisterFinishResponse>(res)
     }),
@@ -247,7 +249,7 @@ export const mfaApi = baseApi.injectEndpoints({
         url: `v1/auth/operator/me/mfa/webauthn/credentials/${encodeURIComponent(credentialId)}`,
         method: 'DELETE'
       }),
-      invalidatesTags: ['MFA'],
+      invalidatesTags: ['MFA', 'SelfAuthMethods'],
       transformResponse: (res: unknown) => unwrap<{ success: boolean }>(res)
     }),
 

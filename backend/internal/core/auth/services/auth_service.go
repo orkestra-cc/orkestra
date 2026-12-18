@@ -1223,15 +1223,17 @@ func (s *authService) GetUserAuthMethods(ctx context.Context, targetUUID string)
 		OAuthProviders:         []models.OAuthProviderView{},
 	}
 
-	// MFARequired starts from the role-only check — covers the system
-	// roles (super_admin / administrator) without needing a tenant
-	// lookup. If the role alone doesn't trigger it and a tenant
-	// provider is wired, fold in the user's tenant memberships so an
-	// org_owner / org_admin in any tenant flips the requirement on.
-	view.MFARequired = RoleRequiresMFA(user, nil)
+	// MFARequired is the obligation the live policy puts on the user
+	// (the mfaEnabled switch and mfaRequiredForRoles included), the same
+	// rule sign-in applies: it starts from the system role alone, without
+	// a tenant lookup. If that doesn't trigger it and a tenant provider
+	// is wired, fold in the user's tenant memberships so a privileged
+	// membership in any tenant flips the requirement on. A factor the
+	// user holds is asked at sign-in whatever this says (loginFactors).
+	view.MFARequired = s.policy.MFARequired(user, nil)
 	if !view.MFARequired && s.tenantProvider != nil {
 		if mems, mErr := s.tenantProvider.ListUserMemberships(ctx, targetUUID); mErr == nil {
-			view.MFARequired = RoleRequiresMFA(user, ifaceMembershipsToAuth(mems))
+			view.MFARequired = s.policy.MFARequired(user, ifaceMembershipsToAuth(mems))
 		}
 	}
 	if s.policy != nil {
@@ -1693,9 +1695,9 @@ func (s *authService) GenerateEnhancedTokenPair(ctx context.Context, user *iface
 	}
 
 	// MFA gating for OAuth-resolved users. Mirrors the password login path:
-	// privileged users with an enrolled factor receive a partial response
-	// and must call /v1/auth/mfa/login/verify; without a factor, the grace
-	// window applies.
+	// any user who holds a factor receives a partial response and must call
+	// /v1/auth/mfa/login/verify, whatever the MFA policy says; a user the
+	// policy obliges to hold one and who holds none gets the grace window.
 	if resp, handled, err := s.evaluateMFAForOAuth(ctx, user, deviceInfo, securityCtx); handled {
 		return resp, err
 	}
@@ -3275,29 +3277,29 @@ func convertUserResponseToAuthModel(userResponse *iface.UserManagementResponse) 
 // user before any token is minted. Returns (response, handled, error):
 //   - handled=true means evaluateMFAForOAuth produced the final result and
 //     GenerateEnhancedTokenPair should return immediately
-//   - handled=false means MFA is not required or not wired; caller proceeds
-//     with the normal full-token issuance path
+//   - handled=false means no factor is held and none is owed (or the grace
+//     window is open); caller proceeds with the normal full-token issuance
+//
+// A factor the user holds is asked whatever their role and the mfaEnabled
+// switch (see loginFactors); a failed factor read is handled with an error
+// wrapping ErrAuthPolicyUnavailable, never with a full token.
 func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User, deviceInfo *models.DeviceInfo, securityCtx *models.SecurityContext) (*models.TokenResponse, bool, error) {
-	if user == nil || s.mfaFactorRepo == nil || s.mfaChallengeService == nil {
+	if user == nil {
 		return nil, false, nil
 	}
-	memberships := s.loadMembershipsAsAuthModel(ctx, user.UUID)
-	if !s.policy.MFARequired(user, memberships) {
-		return nil, false, nil
-	}
-
-	hasTOTP := false
-	factor, err := s.mfaFactorRepo.FindByUserAndType(ctx, user.UUID, models.MFAFactorTOTP)
-	if err == nil && factor != nil {
-		hasTOTP = true
-	} else if err != nil && !errors.Is(err, repository.ErrMFAFactorNotFound) {
+	factors, err := readLoginFactors(ctx, s.mfaFactorRepo, s.webauthnAvailability, user.UUID)
+	if err != nil {
 		return nil, true, err
 	}
-	hasWebAuthn := false
-	if s.webauthnAvailability != nil {
-		hasWebAuthn = s.webauthnAvailability.HasWebAuthnCredentials(ctx, user.UUID)
-	}
-	if hasTOTP || hasWebAuthn {
+	if factors.Any() {
+		if !factors.Askable() {
+			return nil, true, errNoAskableFactor
+		}
+		if s.mfaChallengeService == nil {
+			// A held factor with nothing to ask it is a wiring fault, not
+			// a reason to hand out a full token.
+			return nil, true, fmt.Errorf("mfa challenge service not wired")
+		}
 		in := LoginChallengeInput{
 			UserUUID:    user.UUID,
 			SessionID:   uuid.NewString(),
@@ -3331,12 +3333,22 @@ func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User,
 		return &models.TokenResponse{
 			RequiresMFA:       true,
 			MFAToken:          ch.ID,
-			WebAuthnAvailable: hasWebAuthn,
+			WebAuthnAvailable: factors.PasskeyOffered(),
 			User:              s.buildUserResponse(ctx, user),
 		}, true, nil
 	}
 
-	// Privileged user without a factor → grace window.
+	// No factor held: the policy decides whether one is owed. Without the
+	// MFA seams wired there is no enrolment to grant a grace window for,
+	// as before this function read the factors first.
+	if s.mfaFactorRepo == nil || s.mfaChallengeService == nil {
+		return nil, false, nil
+	}
+	if !s.policy.MFARequired(user, s.loadMembershipsAsAuthModel(ctx, user.UUID)) {
+		return nil, false, nil
+	}
+
+	// Obliged user without a factor → grace window.
 	now := time.Now()
 	if s.policy.MFAGraceExpired(ctx, user, now) {
 		return nil, true, ErrMFAEnrollmentRequired

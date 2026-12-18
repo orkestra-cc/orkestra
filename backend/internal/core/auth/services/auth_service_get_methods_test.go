@@ -259,3 +259,30 @@ func TestGetUserAuthMethods_PolicyOutageIs503Shaped(t *testing.T) {
 		t.Fatalf("want ErrAuthPolicyUnavailable, got %v", err)
 	}
 }
+
+// The view reports the obligation the live policy imposes, the one sign-in
+// applies: with the mfaEnabled switch off an administrator owes no factor,
+// and a configured role list replaces the built-in one.
+func TestGetUserAuthMethods_MFARequiredFollowsThePolicy(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		role   string
+		policy map[string]string
+		want   bool
+	}{
+		"switch off":            {"administrator", map[string]string{"mfaEnabled": "false"}, false},
+		"switch on":             {"administrator", map[string]string{"mfaEnabled": "true"}, true},
+		"configured role list":  {"operator", map[string]string{"mfaEnabled": "true", "mfaRequiredForRoles": "operator"}, true},
+		"role outside the list": {"administrator", map[string]string{"mfaEnabled": "true", "mfaRequiredForRoles": "operator"}, false},
+	} {
+		fake := newAdminUnlinkUserFake()
+		fake.seed(&iface.User{UUID: "u-policy", Role: tc.role, PasswordHash: "x"})
+		view, err := newGetMethodsSvc(fake, newFakeFactorRepo(), tc.policy).GetUserAuthMethods(context.Background(), "u-policy")
+		if err != nil {
+			t.Fatalf("%s: GetUserAuthMethods: %v", name, err)
+		}
+		if view.MFARequired != tc.want {
+			t.Errorf("%s: MFARequired = %v, want %v", name, view.MFARequired, tc.want)
+		}
+	}
+}
