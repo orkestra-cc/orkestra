@@ -621,10 +621,24 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 		}
 	}()
 	start := time.Now()
+	// As in GetEffectivePermissions: no row is no system role, a failed
+	// read is not. Read as "no system role", Cedar lost the guest forbid
+	// (platform.guest.tenant_read_only) and, in enforce mode, could override
+	// the role table's deny. It fails closed: a deny, not ok=false, whose
+	// role-table fallback would let an administrator past the MFA forbid of
+	// a .admin action for that request. Shadow mode only logs it.
 	systemRole := ""
 	if s.userRoles != nil {
-		if r, err := s.userRoles(ctx, userUUID); err == nil {
+		r, err := s.userRoles(ctx, userUUID)
+		switch {
+		case err == nil:
 			systemRole = r
+		case errors.Is(err, iface.ErrUserNotFound):
+		default:
+			s.logger.Warn("cedar: system role unavailable; denying",
+				slog.String("permission", permission),
+				slog.String("error", err.Error()))
+			return cedar.Decision{Allowed: false, MatchedPolicy: "authz.system_role_unavailable"}, true
 		}
 	}
 	// Tenant roles belong to a TENANT-scoped decision. A global check
@@ -921,11 +935,21 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		}
 	}
 
+	// A user with no row in the operator directory (a Tier-2 client user)
+	// has no system role: that is an answer. A lookup that FAILED is not:
+	// read as "no system role" it skipped the guest filter below, so a
+	// guest bound to org_owner held every write key for that answer, which
+	// was then cached for the TTL. There is no answer then, and nothing is
+	// cached: the callers refuse on the error.
 	systemRole := ""
 	if s.userRoles != nil {
 		r, err := s.userRoles(ctx, userUUID)
-		if err == nil {
+		switch {
+		case err == nil:
 			systemRole = r
+		case errors.Is(err, iface.ErrUserNotFound):
+		default:
+			return nil, fmt.Errorf("authz: read the system role: %w", err)
 		}
 	}
 
@@ -2029,7 +2053,7 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 	if actor == "" || actor == granterSystem || tenantID == "" {
 		return false, nil
 	}
-	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+	if s.granterIsPlatformTenantAdmin(ctx, actor) {
 		return true, nil
 	}
 	role, err := s.GetRoleByName(ctx, "", strings.TrimSpace(roleName))
@@ -2050,6 +2074,28 @@ func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleN
 		return false, err
 	}
 	return tenantAdminGrantAllowed(role.Permissions, perms), nil
+}
+
+// granterIsPlatformTenantAdmin is the platform exemption of
+// CanGrantTenantRole. An invite is checked again when it is ACCEPTED, with
+// the inviter as actor in the request of the person accepting: asked of
+// Cedar, that check is about another user than the caller, so the engine
+// leaves the session attributes unset (no MFA) and, with
+// system.tenants.admin in CEDAR_ENFORCE_ACTIONS,
+// abac.require_mfa_for_admin_suffix refused a platform administrator's
+// invite at acceptance (tenant.role_not_grantable). Their session met Cedar
+// when they sent the invite; here their exemption is read from the role
+// table. A check about the caller (or with no caller) keeps Cedar's
+// verdict, as isPlatformTenantAdmin gives it.
+func (s *Service) granterIsPlatformTenantAdmin(ctx context.Context, actor string) bool {
+	if caller, _ := ctxauth.GetUserUUID(ctx); caller == "" || caller == actor {
+		return s.isPlatformTenantAdmin(ctx, actor)
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, "")
+	if err != nil {
+		return false
+	}
+	return slices.Contains(perms, permTenantsAdmin) || slices.Contains(perms, "*")
 }
 
 // CanRemoveTenantMember reports whether actor may take target out of

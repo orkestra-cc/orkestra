@@ -354,7 +354,12 @@ const TENANT_AGNOSTIC_PATHS = [
   '/v1/setup' // first-install wizard endpoints
 ];
 
-function isTenantAgnostic(url: string): boolean {
+function isTenantAgnostic(rawUrl: string): boolean {
+  // The endpoints spell their URL with or without the leading slash
+  // (authApi, mfaApi, pinApi and deviceTrustApi write 'v1/auth/…'), and
+  // the prefixes below carry it: unnormalised, every auth call was stamped
+  // with X-Tenant-ID and held by the workspace re-check — Logout included.
+  const url = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
   // Exact-match /v1/tenants (listing/creation) but pass through for
   // /v1/tenants/{tenantId}/...
   if (url === '/v1/tenants' || url.startsWith('/v1/tenants?')) return true;
@@ -449,27 +454,76 @@ let workspaceCheck: {
   settled: boolean;
 } | null = null;
 
+// The session the console is in, counted from the sign-outs: a re-check and
+// a request belong to the session that started them. A re-check whose
+// answer lands after a sign-out would otherwise put back the memberships of
+// the user who left, or overwrite those of the user who signed in since;
+// and a request held across the sign-out would go out with the new user's
+// bearer and the previous user's X-Tenant-ID. endWorkspaceSession is
+// called by the sign-out cleanup (store/signOutCleanup.ts), the one place
+// every sign-out goes through.
+let workspaceSession = 0;
+
+export const endWorkspaceSession = (): void => {
+  workspaceSession += 1;
+  workspaceCheck = null;
+};
+
 export const __resetWorkspaceCheckForTests = (): void => {
   workspaceCheck = null;
 };
+
+// The re-check's own deadline. It is shared by every request of the burst
+// (its signal belongs to none of them), so without one a GET /v1/tenants
+// that never answered held every tenant-scoped request for good. Running
+// out is "no answer", like a failed GET: the workspace is kept and the
+// next 403 tries again.
+export const WORKSPACE_CHECK_TIMEOUT_MS = 10_000;
+let workspaceCheckTimeoutMs: number = WORKSPACE_CHECK_TIMEOUT_MS;
+
+// TEST-ONLY, like __setRefreshTimeoutForTests: no argument restores the
+// production value.
+export function __setWorkspaceCheckTimeoutForTests(
+  ms: number = WORKSPACE_CHECK_TIMEOUT_MS
+): void {
+  workspaceCheckTimeoutMs = ms;
+}
 
 // undefined = no answer (nothing to remember); null = still a member;
 // a string = the tenant id that was lost.
 async function revalidateWorkspace(
   api: Parameters<BaseQueryFn>[1]
 ): Promise<string | null | undefined> {
+  const session = workspaceSession;
   const tenant = (api.getState() as RootState).tenant;
   const before = tenant?.currentOrgId;
   if (!tenant?.membershipsLoaded) return undefined;
   if (!before) return null;
   // /v1/tenants is tenant-agnostic: no X-Tenant-ID, by baseQuery directly.
   // Its own signal: the check is shared by every request of the burst, so
-  // the one that happened to start it must not be able to abort it.
-  const res = await baseQuery(
-    { url: '/v1/tenants', method: 'GET' },
-    { ...api, signal: new AbortController().signal },
-    {}
-  );
+  // the one that happened to start it must not be able to abort it. Its
+  // own deadline too (WORKSPACE_CHECK_TIMEOUT_MS), raced explicitly as in
+  // refreshOnce: a body that stalls after the headers must not outlive it.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), workspaceCheckTimeoutMs);
+  let res: Awaited<ReturnType<typeof baseQuery>>;
+  try {
+    res = await Promise.race([
+      baseQuery(
+        { url: '/v1/tenants', method: 'GET' },
+        { ...api, signal: ctrl.signal },
+        {}
+      ),
+      rejectOnAbort(ctrl.signal)
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+  // The session that asked has ended: the answer is about a user who left,
+  // and nothing of it may reach the store.
+  if (session !== workspaceSession) return undefined;
   // No answer says nothing about the membership: keep what we have.
   if (res.error) return undefined;
   const list =
@@ -595,6 +649,13 @@ function localizeGateRefusal(error: FetchBaseQueryError): FetchBaseQueryError {
     }
   };
 }
+// The session that issued the request ended while it waited (a sign-out,
+// and maybe a sign-in since): it is dropped without a round trip. Not an
+// HTTP status, so no toast — the user who asked for it is gone.
+const sessionEndedLocally = (): { error: FetchBaseQueryError } => ({
+  error: { status: 'CUSTOM_ERROR', error: 'session ended' }
+});
+
 const notMemberLocally = (): { error: FetchBaseQueryError } => ({
   error: {
     status: 'CUSTOM_ERROR',
@@ -625,24 +686,49 @@ const baseQueryWithRetry: BaseQueryFn<
   // takes precedence over the user's own currentOrgId and adds the
   // X-Impersonate-Tenant-ID opt-in — the backend impersonates only with it,
   // only for admin callers, and 403s (tenant.not_member) everything else.
-  await awaitPendingWorkspaceCheck(api);
-  const state = api.getState() as RootState;
+  //
+  // The tenant is the one the request was ISSUED for, read before the wait
+  // for a re-check in flight. Read after it, a request issued for B
+  // went out with whatever workspace the re-check fell back to — a write
+  // meant for B landed in A. So it is fixed first, and after the wait the
+  // request goes out with it or not at all: refused here when that tenant
+  // is no longer the user's (lostWorkspace), and sent to it even when the
+  // user picked another workspace meanwhile. The session is fixed the same
+  // way: a request held across a sign-out does not go out.
+  const session = workspaceSession;
+  const issued = api.getState() as RootState;
   const effectiveTenantId =
-    state.tenant?.impersonatedTenantId ?? state.tenant?.currentOrgId;
+    issued.tenant?.impersonatedTenantId ?? issued.tenant?.currentOrgId;
+  // Only a request that carries a tenant waits: one that does not (the
+  // auth routes, Logout among them, the tenant list, platform admin
+  // routes) has nothing the re-check can change, and holding it let a
+  // stuck re-check block the Logout. (A request that rotates the token
+  // itself still waits for the re-check its rotation starts, below, within
+  // WORKSPACE_CHECK_TIMEOUT_MS.)
+  const issuedUrl = typeof args === 'string' ? args : args.url;
+  if (effectiveTenantId && !isTenantAgnostic(issuedUrl)) {
+    await awaitPendingWorkspaceCheck(api);
+  }
+  if (session !== workspaceSession) return sessionEndedLocally();
+  const state = api.getState() as RootState;
   // The tenant this request was issued for, if it carries one.
   let stampedTenant: string | null = null;
   if (effectiveTenantId) {
     const url = typeof args === 'string' ? args : args.url;
     if (!isTenantAgnostic(url)) {
       stampedTenant = effectiveTenantId;
+      if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
       // The backend impersonates a tenant the user is not a member of only
       // on this explicit opt-in, naming the same tenant. It goes out exactly
-      // while an impersonation is chosen — while the banner shows — so the
+      // while that impersonation is chosen — while the banner shows — so the
       // user's own workspace, stale or not, is never impersonated.
       const tenantHeaders: Record<string, string> = {
         'X-Tenant-ID': effectiveTenantId
       };
-      if (state.tenant?.impersonatedTenantId) {
+      if (
+        state.tenant?.impersonatedTenantId &&
+        state.tenant.impersonatedTenantId === effectiveTenantId
+      ) {
         tenantHeaders['X-Impersonate-Tenant-ID'] = effectiveTenantId;
       }
       const merged: FetchArgs =
@@ -676,6 +762,11 @@ const baseQueryWithRetry: BaseQueryFn<
     tokenNeedsRefresh(api.getState() as RootState)
   ) {
     const refreshed = await performRefresh(runtimeConfig.apiUrl);
+    // Signed out while the rotation ran: its token belongs to the user who
+    // left. Stored, it would replace the next user's bearer, and the
+    // re-check it starts would read the new session's counter and pass the
+    // guard in revalidateWorkspace. So it is dropped before anything.
+    if (session !== workspaceSession) return sessionEndedLocally();
     if (refreshed.ok) {
       api.dispatch(
         setAccessToken({
@@ -697,6 +788,10 @@ const baseQueryWithRetry: BaseQueryFn<
   // way the answer would no longer describe the request the server saw.
   // This is the same state prepareHeaders reads (no await between here and
   // the fetch), so the two cannot disagree.
+  //
+  // The proactive rotation above awaited: a sign-out in between ends the
+  // request here, as after the wait for the re-check.
+  if (session !== workspaceSession) return sessionEndedLocally();
   const sentBearer = liveBearer(api.getState() as RootState);
 
   let result = await baseQuery(args, api, extraOptions);
@@ -774,6 +869,10 @@ const baseQueryWithRetry: BaseQueryFn<
     ) {
       const verified = await requestStepUp();
       if (verified) {
+        // The modal waited on the user: the session or the tenant the
+        // request was issued for may be gone by now.
+        if (session !== workspaceSession) return sessionEndedLocally();
+        if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         return await baseQuery(args, api, extraOptions);
       }
       return result;
@@ -793,6 +892,10 @@ const baseQueryWithRetry: BaseQueryFn<
     ) {
       const verified = await requestPasswordConfirm();
       if (verified) {
+        // The modal waited on the user: the session or the tenant the
+        // request was issued for may be gone by now.
+        if (session !== workspaceSession) return sessionEndedLocally();
+        if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         return await baseQuery(args, api, extraOptions);
       }
       return result;
@@ -938,6 +1041,9 @@ const baseQueryWithRetry: BaseQueryFn<
         return result;
       }
       const refreshResult = await performRefresh(runtimeConfig.apiUrl);
+      // As after the proactive rotation: a token minted for a session that
+      // ended meanwhile is dropped, never stored or re-checked.
+      if (session !== workspaceSession) return sessionEndedLocally();
       if (refreshResult.ok) {
         api.dispatch(
           setAccessToken({
@@ -955,6 +1061,7 @@ const baseQueryWithRetry: BaseQueryFn<
         // Same re-check as after the proactive rotation, before the replay
         // can carry a workspace the new token no longer lists.
         await revalidateWorkspaceOnce(api, refreshResult.accessToken);
+        if (session !== workspaceSession) return sessionEndedLocally();
         if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         result = await baseQuery(args, api, extraOptions);
         if (!result.error || result.error.status !== 401) {

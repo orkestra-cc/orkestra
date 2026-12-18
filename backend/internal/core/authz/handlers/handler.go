@@ -247,7 +247,8 @@ func (h *Handler) listRoles(ctx context.Context, in *listRolesInput) (*rolesOutp
 	// The two lists only shape what the console offers: failing to compute
 	// them must not fail the role list itself.
 	if grantable, revocable, err := h.svc.RoleGrantAbility(ctx, roleActor(ctx), in.TenantID, roles); err == nil {
-		out.GrantableRoleIDs, out.RevocableRoleIDs = grantable, revocable
+		// Never nil (RoleGrantAbility): an empty list goes out as [].
+		out.GrantableRoleIDs, out.RevocableRoleIDs = &grantable, &revocable
 	} else {
 		slog.WarnContext(ctx, "authz: grantable roles unavailable", slog.String("error", err.Error()))
 	}
