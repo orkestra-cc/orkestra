@@ -1108,7 +1108,10 @@ func (m *AuthModule) Init(deps *module.Dependencies) error {
 			slog.String("error", securityEventErr.Error()))
 	}
 
-	mfaIssuer := getEnvOrDefault("APP_NAME", "Orkestra")
+	// Distinct per environment and product (mfa_issuer.go): with one fixed
+	// name a person enrolled in several installations cannot tell the
+	// entries in the authenticator app apart.
+	mfaIssuer := resolveMFAIssuer(os.Getenv("APP_NAME"), cfg.Server.Environment, cfg.Server.FrontendURL)
 	geoResolver := geoip.FromEnv(logger)
 	velocityKmh := parseFloatEnv("AUTH_GEOIP_VELOCITY_THRESHOLD_KMH", services.DefaultImpossibleTravelVelocityKmh)
 

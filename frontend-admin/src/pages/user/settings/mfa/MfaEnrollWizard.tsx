@@ -6,6 +6,7 @@ import {
   useEnrollMfaBeginMutation,
   useEnrollMfaConfirmMutation
 } from 'store/api/mfaApi';
+import { otpauthIssuer } from './otpauth';
 
 type Step = 'qr' | 'confirm' | 'backup';
 
@@ -157,6 +158,13 @@ const MfaEnrollWizard = ({ show, onHide }: Props) => {
                     <QRCodeSVG value={provisioningUri} size={192} level="M" />
                   </div>
                 </div>
+                {otpauthIssuer(provisioningUri) && (
+                  <p className="fs-10 text-muted mb-2">
+                    {t('userMfa.enrollWizard.qrEntryName', {
+                      name: otpauthIssuer(provisioningUri)
+                    })}
+                  </p>
+                )}
                 <p className="fs-10 text-muted mb-1">
                   {t('userMfa.enrollWizard.qrManualHint')}
                 </p>

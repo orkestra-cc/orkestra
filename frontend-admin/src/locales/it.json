@@ -622,6 +622,7 @@
       },
       "modalTitle": "Configura l'autenticazione a due fattori",
       "qrIntro": "Scansiona questo codice con la tua app autenticatore (Google Authenticator, Authy, 1Password…).",
+      "qrEntryName": "Nell’app la voce si chiamerà «{{name}}». Se ci sono altre voci con questa email, controlla di saperle distinguere.",
       "qrManualHint": "Non riesci a scansionare? Inserisci questo segreto manualmente:",
       "qrContinue": "L'ho aggiunto — continua",
       "confirmIntro": "Inserisci il codice a 6 cifre che il tuo autenticatore mostra ora.",

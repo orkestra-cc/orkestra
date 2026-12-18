@@ -622,6 +622,7 @@
       },
       "modalTitle": "Set up two-factor authentication",
       "qrIntro": "Scan this code with your authenticator app (Google Authenticator, Authy, 1Password…).",
+      "qrEntryName": "Your authenticator app will list it as “{{name}}”. If it already has other entries with this email, check that you can tell them apart.",
       "qrManualHint": "Can't scan? Enter this secret manually:",
       "qrContinue": "I've added it — continue",
       "confirmIntro": "Enter the 6-digit code your authenticator is showing right now.",
