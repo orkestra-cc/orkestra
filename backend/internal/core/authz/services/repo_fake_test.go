@@ -28,6 +28,13 @@ type fakeRepo struct {
 	createBindingErr error
 	listBindingsErr  error
 	getRoleErr       error
+	addPermErr       error
+	// roleReads counts GetRoleByUUID calls, so a test can pin that two
+	// refusals do the same work.
+	roleReads int
+	// roleReadErrAfter, when > 0, makes every GetRoleByUUID after that
+	// many reads answer not found, as after a concurrent delete.
+	roleReadErrAfter int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -139,6 +146,33 @@ func (r *fakeRepo) UpdateRoleFields(_ context.Context, uuid string, fields bson.
 	return nil
 }
 
+func (r *fakeRepo) AddPermissionToCustomRoles(_ context.Context, from, key string) ([]models.Role, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.addPermErr != nil {
+		return nil, r.addPermErr
+	}
+	var before []models.Role
+	for id, role := range r.roles {
+		if role.IsSystem || !slicesContains(role.Permissions, from) || slicesContains(role.Permissions, key) {
+			continue
+		}
+		before = append(before, role)
+		role.Permissions = append(append([]string(nil), role.Permissions...), key)
+		r.roles[id] = role
+	}
+	return before, nil
+}
+
+func slicesContains(list []string, k string) bool {
+	for _, v := range list {
+		if v == k {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *fakeRepo) GetRoleByName(_ context.Context, tenantID, name string) (*models.Role, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -148,12 +182,16 @@ func (r *fakeRepo) GetRoleByName(_ context.Context, tenantID, name string) (*mod
 			return &out, nil
 		}
 	}
-	return nil, errors.New("fakeRepo: role not found by name")
+	return nil, fmt.Errorf("fakeRepo: role %q not found by name: %w", name, repository.ErrNotFound)
 }
 
 func (r *fakeRepo) GetRoleByUUID(_ context.Context, uuid string) (*models.Role, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.roleReads++
+	if r.roleReadErrAfter > 0 && r.roleReads > r.roleReadErrAfter {
+		return nil, fmt.Errorf("fakeRepo: role %q deleted meanwhile: %w", uuid, repository.ErrNotFound)
+	}
 	if r.getRoleErr != nil {
 		return nil, r.getRoleErr
 	}
@@ -355,11 +393,13 @@ func (r *fakeRepo) seedRole(uuid, name string, isSystem bool, perms []string, te
 func (r *fakeRepo) seedBinding(uuid, userUUID, tenantID, roleUUID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// RoleName is denormalized on the binding by the real repository.
 	r.bindings[uuid] = models.Binding{
 		UUID:     uuid,
 		UserUUID: userUUID,
 		TenantID: tenantID,
 		RoleUUID: roleUUID,
+		RoleName: r.roles[roleUUID].Name,
 	}
 }
 

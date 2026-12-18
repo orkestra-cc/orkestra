@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/orkestra/backend/internal/core/retrieval/models"
 	"github.com/orkestra/backend/pkg/sdk/iface"
+	"github.com/orkestra/backend/pkg/sdk/module"
 )
 
 const (
@@ -32,9 +34,12 @@ type ErasureService struct {
 	fin     *Finalizer
 	isOwner func(owner string) bool
 	purged  iface.PurgedTenantIDLister // nil: no reconciliation
-	audit   *AuditRelay
-	now     func() time.Time
-	logger  *slog.Logger
+	// holdCheck, when set, refuses a tenant's erasure while the rows it
+	// would delete name a user under legal hold.
+	holdCheck func(ctx context.Context, tenantID string) error
+	audit     *AuditRelay
+	now       func() time.Time
+	logger    *slog.Logger
 }
 
 // NewErasureService builds the service. purged may be nil.
@@ -50,6 +55,13 @@ func NewErasureService(store ErasureStore, fin *Finalizer, isOwner func(owner st
 		logger = slog.Default()
 	}
 	return &ErasureService{store: store, fin: fin, isOwner: isOwner, purged: purged, audit: audit, now: now, logger: logger}
+}
+
+// SetTenantHoldCheck wires the legal-hold check of a tenant's erasure: fn
+// returns an error while the tenant's rows this module erases name a user
+// under legal hold, or when that cannot be known. nil turns it off.
+func (e *ErasureService) SetTenantHoldCheck(fn func(ctx context.Context, tenantID string) error) {
+	e.holdCheck = fn
 }
 
 // ValidateOwnerSubject splits "<owner>:<id>" and returns the owner. The owner
@@ -136,13 +148,22 @@ func (e *ErasureService) DeleteBySubject(ctx context.Context, tenantID, subject 
 // PurgeTenant is the tenant purge hook: it records the tenant tombstone
 // (three tries on a context detached from the request), then runs the first
 // finalization pass inline. The returned error is the tombstone write's; the
-// reconcile loop recovers a tenant whose hook failed.
+// reconcile loop recovers a tenant whose hook failed. While the tenant's
+// search log names a user under legal hold (or the holds cannot be read) it
+// records nothing, deletes nothing and returns the hold check's error, which
+// names no user; purging the tenant again after the release finishes it, and
+// so does the reconcile loop.
 func (e *ErasureService) PurgeTenant(ctx context.Context, tenantUUID string) error {
 	if tenantUUID == "" {
 		return fmt.Errorf("%w: tenant id is required", iface.ErrRetrievalInvalidRequest)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
 	defer cancel()
+	if e.holdCheck != nil {
+		if err := e.holdCheck(ctx, tenantUUID); err != nil {
+			return err
+		}
+	}
 
 	row, created, err := e.ensureTenantWithRetry(ctx, tenantUUID)
 	if err != nil {
@@ -179,6 +200,10 @@ func (e *ErasureService) ensureTenantWithRetry(ctx context.Context, tenantID str
 // none (a hook that never ran or failed, or a tenant purged before PR 6). It
 // makes no inline pass: the rows are due at once and the sweep takes them. It
 // returns the number of tombstones created; the first store error stops it.
+// A tenant the legal-hold check refuses is skipped until a later run finds it
+// released: one INFO line counts the tenants kept for a hold, one WARN line
+// those whose check failed (holds or search log unreadable); neither names a
+// tenant.
 func (e *ErasureService) ReconcilePurgedTenants(ctx context.Context) (int, error) {
 	if e.purged == nil {
 		return 0, nil
@@ -194,10 +219,30 @@ func (e *ErasureService) ReconcilePurgedTenants(ctx context.Context) (int, error
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	n, kept, unchecked := 0, 0, 0
+	defer func() {
+		if kept > 0 {
+			e.logger.InfoContext(ctx, "retrieval: purged tenants kept while a user their search log names is under legal hold",
+				slog.Int("kept", kept))
+		}
+		if unchecked > 0 {
+			e.logger.WarnContext(ctx, "retrieval: purged tenants kept because their legal-hold check failed; retrying at the next run",
+				slog.Int("kept", unchecked))
+		}
+	}()
 	for _, id := range ids {
 		if have[id] {
 			continue
+		}
+		if e.holdCheck != nil {
+			if err := e.holdCheck(ctx, id); err != nil {
+				if errors.Is(err, module.ErrLegalHoldActive) {
+					kept++
+				} else {
+					unchecked++
+				}
+				continue
+			}
 		}
 		row, created, err := e.store.EnsureTenant(ctx, id, e.now())
 		if err != nil {

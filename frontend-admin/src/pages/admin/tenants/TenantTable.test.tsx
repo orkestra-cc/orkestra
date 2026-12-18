@@ -184,3 +184,174 @@ describe('TenantTable — guarded lifecycle on the default row', () => {
     expect(onDeleteClick).not.toHaveBeenCalled();
   });
 });
+
+// The purge and its repeat were reachable only from TenantDetailModal, which
+// the two list pages never open (they navigate to the detail page, which
+// 404s for an archived or purged tenant). The row of an archived tenant
+// offers "Purge", the row of a purged one "Repeat purge" — only when the
+// page passes onPurgeClick (the caller holds system.tenants.admin), never on
+// an active row or on the platform default.
+describe('TenantTable — purge from the row', () => {
+  const rows = () => [
+    baseOrg({ id: 't-active', name: 'Active Tenant' }),
+    baseOrg({
+      id: 't-archived',
+      name: 'Archived Tenant',
+      status: 'archived',
+      deletedAt: '2026-01-02T00:00:00Z'
+    }),
+    baseOrg({
+      id: 't-purged',
+      name: 'Purged Tenant',
+      status: 'purged',
+      purgedAt: '2026-01-03T00:00:00Z'
+    }),
+    baseOrg({
+      id: 't-purged-archived',
+      name: 'Purged Then Archived',
+      status: 'archived',
+      deletedAt: '2026-01-04T00:00:00Z',
+      purgedAt: '2026-01-03T00:00:00Z'
+    }),
+    baseOrg({
+      id: 't-purged-suspended',
+      name: 'Purged Then Suspended',
+      status: 'suspended',
+      purgedAt: '2026-01-03T00:00:00Z'
+    })
+  ];
+
+  it('offers Purge on an archived row and Repeat purge on a purged one', () => {
+    renderTable(rows(), { onPurgeClick: vi.fn() });
+
+    expect(
+      within(rowFor('Active Tenant')).queryByRole('button', { name: /purge/i })
+    ).not.toBeInTheDocument();
+    expect(
+      within(rowFor('Archived Tenant')).getByRole('button', {
+        name: 'Purge'
+      })
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor('Purged Tenant')).getByRole('button', {
+        name: 'Repeat purge'
+      })
+    ).toBeInTheDocument();
+    // A purged tenant later archived keeps purgedAt: the backend repeats it.
+    expect(
+      within(rowFor('Purged Then Archived')).getByRole('button', {
+        name: 'Repeat purge'
+      })
+    ).toBeInTheDocument();
+    // So does a later suspend: purgedAt is never cleared.
+    expect(
+      within(rowFor('Purged Then Suspended')).getByRole('button', {
+        name: 'Repeat purge'
+      })
+    ).toBeInTheDocument();
+  });
+
+  it('hands the row to onPurgeClick and does not open the row', async () => {
+    const onPurgeClick = vi.fn();
+    const onRowClick = vi.fn();
+    const user = userEvent.setup();
+    renderTable(rows(), { onPurgeClick, onRowClick });
+
+    await user.click(
+      within(rowFor('Purged Tenant')).getByRole('button', {
+        name: 'Repeat purge'
+      })
+    );
+
+    expect(onPurgeClick).toHaveBeenCalledTimes(1);
+    expect(onPurgeClick.mock.calls[0][0].id).toBe('t-purged');
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('offers nothing without onPurgeClick (caller lacks the permission)', () => {
+    renderTable(rows());
+    expect(
+      screen.queryByRole('button', { name: /purge/i })
+    ).not.toBeInTheDocument();
+  });
+
+  it('never offers it on the platform default', () => {
+    renderTable(
+      [
+        baseOrg({
+          id: 't-default',
+          name: 'Default Tenant',
+          isDefault: true,
+          status: 'archived',
+          deletedAt: '2026-01-02T00:00:00Z'
+        })
+      ],
+      { onPurgeClick: vi.fn() }
+    );
+    expect(
+      within(rowFor('Default Tenant')).queryByRole('button', {
+        name: /purge/i
+      })
+    ).not.toBeInTheDocument();
+  });
+});
+
+// The plan change was reachable only from TenantDetailModal, which the list
+// pages (detailPathPrefix) never open, while the detail page shows the plan
+// read-only and points at "the row menu". The row now offers it.
+describe('TenantTable — change the plan from the row', () => {
+  const rows = () => [
+    baseOrg({ id: 't-active', name: 'Active Tenant' }),
+    baseOrg({ id: 't-default', name: 'Default Tenant', isDefault: true }),
+    baseOrg({
+      id: 't-archived',
+      name: 'Archived Tenant',
+      status: 'archived',
+      deletedAt: '2026-01-02T00:00:00Z'
+    }),
+    baseOrg({
+      id: 't-purged',
+      name: 'Purged Tenant',
+      status: 'purged',
+      purgedAt: '2026-01-03T00:00:00Z'
+    })
+  ];
+
+  it('offers it on live rows, the default included, and not on archived or purged ones', () => {
+    renderTable(rows(), { onPlanClick: vi.fn() });
+
+    for (const name of ['Active Tenant', 'Default Tenant']) {
+      expect(
+        within(rowFor(name)).getByRole('button', { name: 'Change plan' })
+      ).toBeInTheDocument();
+    }
+    for (const name of ['Archived Tenant', 'Purged Tenant']) {
+      expect(
+        within(rowFor(name)).queryByRole('button', { name: 'Change plan' })
+      ).not.toBeInTheDocument();
+    }
+  });
+
+  it('hands the row to onPlanClick and does not open the row', async () => {
+    const onPlanClick = vi.fn();
+    const onRowClick = vi.fn();
+    renderTable(rows(), { onPlanClick, onRowClick });
+
+    await userEvent.setup().click(
+      within(rowFor('Active Tenant')).getByRole('button', {
+        name: 'Change plan'
+      })
+    );
+
+    expect(onPlanClick).toHaveBeenCalledTimes(1);
+    expect(onPlanClick.mock.calls[0][0].id).toBe('t-active');
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('offers nothing without onPlanClick (caller lacks the permission)', () => {
+    renderTable(rows());
+    expect(
+      screen.queryByRole('button', { name: 'Change plan' })
+    ).not.toBeInTheDocument();
+  });
+});

@@ -25,21 +25,23 @@
 //   auth.service_accounts.read     gated by RequireSystemPermission
 //   auth.service_accounts.manage   gated by RequireSystemPermission
 //   notification.log.read          gated by RequireSystemPermission
-//   notification.template.manage   declared, gates no route
-//   notification.test              declared, gates no route
+//   notification.template.manage   gated by RequireSystemPermission
+//   notification.test              gated by RequireSystemPermission
 //
-// The first three are platform-reserved and live, and this forbid does
-// not reach them. What closes them is D24, not this rule:
+// All five are platform-reserved and live, and this forbid does not
+// reach them. What closes them is D24, not this rule:
 // RequireSystemPermission checks with an empty tenantID, and
 // shadowEvaluate no longer stamps the caller's tenant_roles on a check
 // with no tenant — so no tenant-role permit can fire on them in the
-// first place. The last two are a pre-existing catalog artefact,
-// unrelated to PR C.
+// first place. (The last two gated no route until the notification
+// template writes and the test email stopped riding on
+// notification.log.read alone.)
 //
 // Keying this rule on the System: true flag instead of the module prefix
-// would require the flag on the request context (a context.action_is_system
-// stamped by shadowEvaluate). That is a change to D23 itself and is
-// recorded as a follow-up for the spec owner — do not reach for it here.
+// would read the flag from the request context: shadowEvaluate stamps it as
+// context.platform_reserved, read so far by the operator and guest permits
+// of platform.cedar only. Changing this rule is a change to D23 itself and
+// stays a follow-up for the spec owner — do not reach for it here.
 //
 // Landing this rule does NOT flip CEDAR_ENFORCE_ACTIONS: on an unenforced
 // action the deny is observable as shadow-mode divergence telemetry and

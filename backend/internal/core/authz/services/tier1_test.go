@@ -33,6 +33,7 @@ func newTier1Service(t *testing.T, lookup UserSystemRoleLookup) (*Service, *fake
 		logger:              testLogger(t),
 		userRoles:           lookup,
 		systemPermissionSet: make(map[string]struct{}),
+		platformRoleGrants:  make(map[string]struct{}),
 		allPermissionSet:    make(map[string]struct{}),
 	}
 	return svc, repo
@@ -610,5 +611,161 @@ func TestGetEffectivePermissions_Rule2b_InactiveOrMissingSeededRoleConveysNothin
 	}
 	if ok, _ := svc.HasPermission(context.Background(), "u-o", "", "anything.else"); ok {
 		t.Errorf("a wildcard in a seeded row must not be conveyed by rule 2b")
+	}
+}
+
+// ===== Platform user directory: operator and guest do not read it =====
+
+// userDirectoryCatalog is the slice of the catalog the user-directory
+// decision touches: the user module's keys (user.read gates every GET of
+// /v1/users and /v1/admin/client-users), a self-service key and another
+// module's read key that operator and guest must keep.
+func userDirectoryCatalog() []iface.PermissionSpec {
+	return []iface.PermissionSpec{
+		{Key: "user.read", Module: "user"},
+		{Key: "user.create", Module: "user"},
+		{Key: "user.update", Module: "user"},
+		{Key: "user.self", Module: "user"},
+		{Key: "crm.contact.read", Module: "crm"},
+	}
+}
+
+func TestSeedSystemRoles_OperatorAndGuestDoNotReadTheUserDirectory(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup(""))
+	if err := svc.RegisterPermissions(context.Background(), userDirectoryCatalog()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"operator", "guest"} {
+		perms := repo.roleByName(name).Permissions
+		if permKeysContain(perms, "user.read") {
+			t.Errorf("%s must not hold user.read (the platform user directory), got %v", name, perms)
+		}
+		if !permKeysContain(perms, "crm.contact.read") {
+			t.Errorf("%s must keep the other read keys, got %v", name, perms)
+		}
+	}
+	if !permKeysContain(repo.roleByName("operator").Permissions, "user.self") {
+		t.Errorf("operator must keep user.self")
+	}
+	// Unchanged: the platform roles that run users and the tenant read
+	// roles (manager lost it, pinned below).
+	for _, name := range []string{"administrator", "developer", "org_owner", "org_admin", "org_member", "org_viewer"} {
+		if !permKeysContain(repo.roleByName(name).Permissions, "user.read") {
+			t.Errorf("%s must keep user.read", name)
+		}
+	}
+}
+
+// A database seeded before the decision carries user.read on the
+// operator and guest rows. The seed runs at every boot and rewrites the
+// rows, so after a restart rule 2b no longer conveys the key.
+func TestGetEffectivePermissions_OperatorAndGuestLoseUserReadAfterReseed(t *testing.T) {
+	for _, role := range []string{"operator", "guest"} {
+		t.Run(role, func(t *testing.T) {
+			svc, repo := newTier1Service(t, staticRoleLookup(role))
+			if err := svc.RegisterPermissions(context.Background(), userDirectoryCatalog()); err != nil {
+				t.Fatal(err)
+			}
+			seedPlatformRole(repo, role, []string{"user.read", "crm.contact.read"})
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "user.read"); !ok {
+				t.Fatalf("precondition: the old seeded row conveys user.read")
+			}
+			if err := svc.SeedSystemRoles(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "user.read"); ok {
+				t.Errorf("%s must not hold user.read at global scope after the reseed", role)
+			}
+			if ok, _ := svc.HasPermission(context.Background(), "u-"+role, "", "crm.contact.read"); !ok {
+				t.Errorf("%s must keep crm.contact.read at global scope", role)
+			}
+		})
+	}
+}
+
+// ===== Platform user management: the manager does not run users =====
+
+// managerUserCatalog adds to userDirectoryCatalog the keys the manager
+// keeps: its own avatar, and create/update on another module.
+func managerUserCatalog() []iface.PermissionSpec {
+	return append(userDirectoryCatalog(),
+		iface.PermissionSpec{Key: "user.delete", Module: "user"},
+		iface.PermissionSpec{Key: "user.avatar.self", Module: "user"},
+		iface.PermissionSpec{Key: "crm.contact.create", Module: "crm"},
+		iface.PermissionSpec{Key: "crm.contact.update", Module: "crm"},
+	)
+}
+
+// The platform manager neither reads, creates nor updates platform
+// users, as operator and guest; user management stays with
+// administrator and super_admin (and developer, which mirrors
+// administrator outside production).
+func TestSeedSystemRoles_ManagerDoesNotManagePlatformUsers(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup(""))
+	if err := svc.RegisterPermissions(context.Background(), managerUserCatalog()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	manager := repo.roleByName("manager").Permissions
+	for _, k := range []string{"user.read", "user.create", "user.update", "user.delete"} {
+		if permKeysContain(manager, k) {
+			t.Errorf("manager must not hold %s, got %v", k, manager)
+		}
+	}
+	for _, k := range []string{"user.self", "user.avatar.self", "crm.contact.read", "crm.contact.create", "crm.contact.update"} {
+		if !permKeysContain(manager, k) {
+			t.Errorf("manager must keep %s, got %v", k, manager)
+		}
+	}
+	// The roles that run users keep the three keys.
+	for _, name := range []string{"administrator", "developer"} {
+		for _, k := range []string{"user.read", "user.create", "user.update"} {
+			if !permKeysContain(repo.roleByName(name).Permissions, k) {
+				t.Errorf("%s must keep %s", name, k)
+			}
+		}
+	}
+	// The tenant roles are not touched (the keys are inert at tenant scope).
+	if !permKeysContain(repo.roleByName("org_owner").Permissions, "user.update") {
+		t.Errorf("org_owner row must be unchanged")
+	}
+}
+
+// A database seeded before this change carries user.read/create/update on
+// the manager row. The seed runs at every boot and rewrites it, so after a
+// restart the manager loses them at global scope, the scope the user
+// routes check (RequireSystemPermission) — and a tenant binding, whatever
+// org role it names, does not give them back there.
+func TestGetEffectivePermissions_ManagerLosesUserKeysAfterReseed(t *testing.T) {
+	svc, repo := newTier1Service(t, staticRoleLookup("manager"))
+	if err := svc.RegisterPermissions(context.Background(), managerUserCatalog()); err != nil {
+		t.Fatal(err)
+	}
+	seedPlatformRole(repo, "manager", []string{"user.read", "user.create", "user.update", "user.self", "crm.contact.update"})
+	for _, k := range []string{"user.read", "user.create", "user.update"} {
+		if ok, _ := svc.HasPermission(context.Background(), "u-m", "", k); !ok {
+			t.Fatalf("precondition: the old seeded row conveys %s", k)
+		}
+	}
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Manager + org_owner and manager + org_member of a tenant.
+	repo.seedBinding("b-owner", "u-m", "t-A", repo.roleByName("org_owner").UUID)
+	repo.seedBinding("b-member", "u-m", "t-B", repo.roleByName("org_member").UUID)
+	for _, k := range []string{"user.read", "user.create", "user.update", "user.delete"} {
+		if ok, _ := svc.HasPermission(context.Background(), "u-m", "", k); ok {
+			t.Errorf("manager must not hold %s at global scope after the reseed", k)
+		}
+	}
+	for _, k := range []string{"user.self", "user.avatar.self", "crm.contact.update"} {
+		if ok, _ := svc.HasPermission(context.Background(), "u-m", "", k); !ok {
+			t.Errorf("manager must keep %s at global scope", k)
+		}
 	}
 }

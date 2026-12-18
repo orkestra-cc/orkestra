@@ -84,3 +84,49 @@ describe('TenantDetailModal — default tenant', () => {
     expect(screen.getByRole('button', { name: /purge/i })).toBeInTheDocument();
   });
 });
+
+describe('TenantDetailModal — purged tenant', () => {
+  it('offers to repeat the purge, and no archive', async () => {
+    stubTabQueries();
+    const purged: AdminOrgListItem[] = [];
+    renderWithProviders(
+      <TenantDetailModal
+        org={baseOrg({
+          status: 'purged',
+          purgedAt: '2026-12-11T05:00:00Z'
+        })}
+        show
+        onHide={() => {}}
+        onDelete={() => {}}
+        onPurge={o => purged.push(o)}
+      />
+    );
+
+    expect(
+      screen.queryByRole('button', { name: /delete tenant/i })
+    ).not.toBeInTheDocument();
+    const repeat = screen.getByRole('button', { name: /repeat purge/i });
+    repeat.click();
+    expect(purged.map(o => o.id)).toEqual(['tenant-1']);
+  });
+
+  it('a tenant purged and then archived still offers the repeat', () => {
+    stubTabQueries();
+    renderWithProviders(
+      <TenantDetailModal
+        org={baseOrg({
+          status: 'archived',
+          purgedAt: '2026-12-11T05:00:00Z',
+          deletedAt: '2026-12-11T06:00:00Z'
+        })}
+        show
+        onHide={() => {}}
+        onDelete={() => {}}
+        onPurge={() => {}}
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: /repeat purge/i })
+    ).toBeInTheDocument();
+  });
+});

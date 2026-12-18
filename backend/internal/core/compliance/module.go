@@ -133,7 +133,7 @@ func (m *Module) Dependencies() []string {
 // ProvidedServices publishes the sink under a stable key so every consumer
 // can resolve it with module.GetTyped.
 func (m *Module) ProvidedServices() []module.ServiceKey {
-	return []module.ServiceKey{module.ServiceAuditSink, module.ServiceCompliancePolicy}
+	return []module.ServiceKey{module.ServiceAuditSink, module.ServiceCompliancePolicy, module.ServiceLegalHoldChecker}
 }
 
 // NavItems surfaces the admin-only compliance pages in the sidebar. Both
@@ -362,6 +362,7 @@ func (m *Module) Init(deps *module.Dependencies) error {
 	legalHoldSvc := services.NewLegalHoldService(repository.NewLegalHoldRepo(deps.DB))
 	legalHoldSvc.SetAuditSink(sink)
 	m.legalHoldSvc = legalHoldSvc
+	publishLegalHoldChecker(deps.Services, legalHoldSvc)
 	m.legalHold = handlers.NewLegalHoldHandler(legalHoldSvc)
 
 	// DSR pipeline — drives every registered PII producer. The registry is
@@ -458,6 +459,12 @@ func publishKMSProvider(registry *module.ServiceRegistry, kms iface.KMSProvider)
 	}
 }
 
+// publishLegalHoldChecker exposes the legal-hold query to other modules (a
+// tenant purge, a scheduled deletion) so they can skip held subjects.
+func publishLegalHoldChecker(registry *module.ServiceRegistry, checker iface.LegalHoldChecker) {
+	registry.Register(module.ServiceLegalHoldChecker, checker)
+}
+
 // publishAuditSink makes the sink visible only after every fallible Init step
 // has succeeded, then pushes the same instance into known core consumers.
 // Missing consumers are ignored because module dependencies can vary by fork.
@@ -471,6 +478,10 @@ func publishAuditSink(registry *module.ServiceRegistry, sink iface.AuditSink) {
 	}
 	if ts, ok := module.GetTyped[*tenantServices.Service](registry, module.ServiceTenantService); ok {
 		ts.SetAuditSink(sink)
+	}
+	// Role and binding writes (authz.role.*, authz.binding.*).
+	if as, ok := module.GetTyped[iface.AuditSinkSetter](registry, module.ServiceAuthzService); ok {
+		as.SetAuditSink(sink)
 	}
 	if gw, ok := module.GetTyped[iface.AuditSinkSetter](registry, module.ServiceLLMGateway); ok {
 		gw.SetAuditSink(sink)

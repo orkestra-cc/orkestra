@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 // methods panic so a regression that wanders past the intended call site
 // fails loud rather than silently returning zero values.
 type fakeTenantSvc struct {
+	deniedRemovals           [][3]string
+	deniedLifecycle          [][3]string
 	getTenantFn              func(ctx context.Context, tenantUUID string) (*iface.Tenant, error)
 	getTenantModelFn         func(ctx context.Context, tenantUUID string) (*models.Tenant, error)
 	listUserMembershipsFn    func(ctx context.Context, userUUID string) ([]iface.TenantMembership, error)
@@ -37,7 +40,7 @@ type fakeTenantSvc struct {
 	createInviteFn           func(ctx context.Context, tenantUUID, invitedBy string, input models.InviteInput) (*models.TenantInvite, error)
 	listInvitesFn            func(ctx context.Context, tenantUUID string, onlyPending bool) ([]models.TenantInvite, error)
 	revokeInviteFn           func(ctx context.Context, tenantUUID, inviteUUID string) error
-	acceptInviteFn           func(ctx context.Context, userUUID, token string) (*models.Tenant, error)
+	acceptInviteFn           func(ctx context.Context, userUUID, userEmail, token string) (*models.Tenant, error)
 	listAllTenantsFilteredFn func(ctx context.Context, filter repository.TenantListFilter) ([]services.TenantAdminView, error)
 	listDivisionsFn          func(ctx context.Context, parentUUID string) ([]models.Tenant, error)
 	createDivisionFn         func(ctx context.Context, parentUUID, ownerUUID, name, slug string) (*models.Tenant, error)
@@ -48,6 +51,8 @@ type fakeTenantSvc struct {
 	countProvisioningSlotsFn func(ctx context.Context, kind models.TenantKind) (int64, error)
 	defaultTenantUUIDFn      func(ctx context.Context) (string, error)
 	transferDefaultTenantFn  func(ctx context.Context, tenantUUID, actorUUID string) error
+	primaryOwnerUUIDFn       func(ctx context.Context, tenantUUID string) (string, error)
+	canRemoveMemberFn        func(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error)
 }
 
 func (f *fakeTenantSvc) GetTenant(ctx context.Context, t string) (*iface.Tenant, error) {
@@ -140,9 +145,9 @@ func (f *fakeTenantSvc) RevokeInvite(ctx context.Context, t, inv string) error {
 	}
 	panic("unused: RevokeInvite")
 }
-func (f *fakeTenantSvc) AcceptInvite(ctx context.Context, u, tok string) (*models.Tenant, error) {
+func (f *fakeTenantSvc) AcceptInvite(ctx context.Context, u, email, tok string) (*models.Tenant, error) {
 	if f.acceptInviteFn != nil {
-		return f.acceptInviteFn(ctx, u, tok)
+		return f.acceptInviteFn(ctx, u, email, tok)
 	}
 	panic("unused: AcceptInvite")
 }
@@ -214,6 +219,31 @@ func (f *fakeTenantSvc) DefaultTenantUUID(ctx context.Context) (string, error) {
 		return f.defaultTenantUUIDFn(ctx)
 	}
 	return "", nil
+}
+func (f *fakeTenantSvc) PrimaryOwnerUUID(ctx context.Context, tenantUUID string) (string, error) {
+	if f.primaryOwnerUUIDFn != nil {
+		return f.primaryOwnerUUIDFn(ctx, tenantUUID)
+	}
+	panic("unused: PrimaryOwnerUUID")
+}
+
+// CanRemoveMember defaults to yes: only the tests of the cascade rule on the
+// member route set it.
+// AuditMemberRemovalDenied records the refusals the member route reports
+// through the service, as [tenant, target, code].
+func (f *fakeTenantSvc) AuditLifecycleDenied(_ context.Context, tenantUUID, action, code string) {
+	f.deniedLifecycle = append(f.deniedLifecycle, [3]string{tenantUUID, action, code})
+}
+
+func (f *fakeTenantSvc) AuditMemberRemovalDenied(_ context.Context, tenantUUID, userUUID, code string) {
+	f.deniedRemovals = append(f.deniedRemovals, [3]string{tenantUUID, userUUID, code})
+}
+
+func (f *fakeTenantSvc) CanRemoveMember(ctx context.Context, actor, tenantUUID, targetUUID string) (bool, error) {
+	if f.canRemoveMemberFn != nil {
+		return f.canRemoveMemberFn(ctx, actor, tenantUUID, targetUUID)
+	}
+	return true, nil
 }
 func (f *fakeTenantSvc) TransferDefaultTenant(ctx context.Context, tenantUUID, actorUUID string) error {
 	if f.transferDefaultTenantFn != nil {
@@ -785,6 +815,16 @@ func TestPurgeTenant(t *testing.T) {
 		assertStatus(t, err, 409)
 		assertErrorCode(t, err, errcode.TenantDefaultReassignmentRequired)
 	})
+	t.Run("purge incomplete → 409 tenant.purge_incomplete", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeTenantSvc{purgeTenantFn: func(context.Context, string) error {
+			return fmt.Errorf("%w (1 module(s))", services.ErrPurgeIncomplete)
+		}}
+		h := New(svc, nil)
+		_, err := h.purgeTenant(context.Background(), &tenantIDPath{TenantID: "t-1"})
+		assertStatus(t, err, 409)
+		assertErrorCode(t, err, errcode.TenantPurgeIncomplete)
+	})
 }
 
 func TestSetDefaultTenant(t *testing.T) {
@@ -1241,14 +1281,14 @@ func TestAcceptInvite(t *testing.T) {
 	t.Run("happy", func(t *testing.T) {
 		t.Parallel()
 		svc := &fakeTenantSvc{
-			acceptInviteFn: func(_ context.Context, u, tok string) (*models.Tenant, error) {
+			acceptInviteFn: func(_ context.Context, u, _ string, tok string) (*models.Tenant, error) {
 				if u != "u1" || tok != "raw-token" {
 					t.Errorf("got (%q, %q)", u, tok)
 				}
 				return &models.Tenant{UUID: "t-1"}, nil
 			},
 		}
-		h := New(svc, nil)
+		h := New(svc, operatorRegistry(map[string]*iface.User{"u1": {UUID: "u1", Email: "u1@x.test"}}))
 		out, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "raw-token"}})
 		if err != nil {
 			t.Fatalf("err = %v", err)
@@ -1260,11 +1300,11 @@ func TestAcceptInvite(t *testing.T) {
 	t.Run("svc error → 500", func(t *testing.T) {
 		t.Parallel()
 		svc := &fakeTenantSvc{
-			acceptInviteFn: func(context.Context, string, string) (*models.Tenant, error) {
+			acceptInviteFn: func(context.Context, string, string, string) (*models.Tenant, error) {
 				return nil, errors.New("invite expired")
 			},
 		}
-		h := New(svc, nil)
+		h := New(svc, operatorRegistry(map[string]*iface.User{"u1": {UUID: "u1", Email: "u1@x.test"}}))
 		_, err := h.acceptInvite(authedCtx("u1"), &acceptInviteInput{Body: models.AcceptInviteInput{Token: "t"}})
 		assertStatus(t, err, 500)
 	})

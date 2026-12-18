@@ -3,9 +3,11 @@ import { useAppDispatch, useAppSelector } from 'store/hooks';
 import {
   setMemberships,
   setEffectivePermissions,
+  markPermissionsUnavailable,
+  markMembershipsUnavailable,
   setFeatures,
   resetTenantState,
-  selectCurrentOrgId
+  selectEffectiveOrgId
 } from 'store/slices/tenantSlice';
 import { selectIsAuthenticated, selectIsLoading } from 'store/slices/authSlice';
 import {
@@ -24,8 +26,14 @@ import {
  *   1. User logs in → authSlice.isAuthenticated goes true
  *   2. GET /v1/tenants → dispatch setMemberships
  *      (the slice auto-picks a default current tenant if none is stored)
- *   3. GET /v1/tenants/{currentOrgId}/authz/me → dispatch setEffectivePermissions
- *   4. GET /v1/tenants/{currentOrgId} → dispatch setFeatures
+ *   3. GET /v1/tenants/{orgId}/authz/me → dispatch setEffectivePermissions
+ *   4. GET /v1/tenants/{orgId} → dispatch setFeatures
+ *
+ * orgId is the EFFECTIVE org (selectEffectiveOrgId): the impersonated tenant
+ * while an impersonation is on, else currentOrgId. It is the tenant baseApi
+ * names in X-Tenant-ID, so path and header always agree — asking the home
+ * org during an impersonation 404s and left the home tenant's permissions
+ * and menu on screen.
  *
  * Steps 3 and 4 wait for step 2 on purpose — see the comment on the two
  * queries below.
@@ -34,7 +42,7 @@ export function useTenantBootstrap() {
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const isAuthLoading = useAppSelector(selectIsLoading);
-  const currentOrgId = useAppSelector(selectCurrentOrgId);
+  const orgId = useAppSelector(selectEffectiveOrgId);
   // Gate on the access token being in Redux, not just isAuthenticated. These
   // queries are tenant-scoped and racing them against the /v1/auth/session
   // cookie rotation trips the backend's family-replay guard. See
@@ -42,9 +50,10 @@ export function useTenantBootstrap() {
   const hasAccessToken = useAppSelector(s => !!s.auth.accessToken);
   const gate = isAuthenticated && hasAccessToken;
 
-  const { data: membershipsData } = useListMyOrgsQuery(undefined, {
-    skip: !gate
-  });
+  const { data: membershipsData, isError: membershipsFailed } =
+    useListMyOrgsQuery(undefined, {
+      skip: !gate
+    });
 
   // fulfilledTimeStamp is part of both mirror effects' deps below: a
   // tag-invalidated refetch that returns a payload deep-equal to the cached
@@ -76,15 +85,18 @@ export function useTenantBootstrap() {
   // change when currentOrgId later settles on the very value localStorage
   // already held, so no refetch ever fires and tenant.permissions/features
   // stay empty for the whole session.
-  const { data: effective, fulfilledTimeStamp: effectiveFulfilledAt } =
-    useGetEffectivePermissionsQuery(currentOrgId as string, {
-      skip: !gate || !currentOrgId
-    });
+  const {
+    data: effective,
+    fulfilledTimeStamp: effectiveFulfilledAt,
+    isError: effectiveFailed
+  } = useGetEffectivePermissionsQuery(orgId as string, {
+    skip: !gate || !orgId
+  });
 
   const { data: org, fulfilledTimeStamp: orgFulfilledAt } = useGetOrgQuery(
-    currentOrgId as string,
+    orgId as string,
     {
-      skip: !gate || !currentOrgId
+      skip: !gate || !orgId
     }
   );
 
@@ -100,14 +112,31 @@ export function useTenantBootstrap() {
       }
       return;
     }
-    if (membershipsData?.memberships) {
-      dispatch(setMemberships(membershipsData.memberships));
+    // The backend sends {"memberships": null} for a user who belongs to no
+    // org: an answer, not a missing one — it must mark the memberships known.
+    if (membershipsData) {
+      dispatch(setMemberships(membershipsData.memberships ?? []));
     }
   }, [isAuthenticated, isAuthLoading, membershipsData, dispatch]);
 
   useEffect(() => {
     if (effective) dispatch(setEffectivePermissions(effective));
   }, [effective, effectiveFulfilledAt, dispatch]);
+
+  // A failed request still ends the wait of the route guards
+  // (selectTenantPermissionsResolved): they then decide on what is known —
+  // no org, or no permission in it — instead of spinning forever. isError
+  // belongs to the current argument, so a failure of a previous org's
+  // request cannot mark this one.
+  useEffect(() => {
+    if (gate && membershipsFailed) dispatch(markMembershipsUnavailable());
+  }, [gate, membershipsFailed, dispatch]);
+
+  useEffect(() => {
+    if (gate && orgId && effectiveFailed) {
+      dispatch(markPermissionsUnavailable(orgId));
+    }
+  }, [gate, orgId, effectiveFailed, dispatch]);
 
   useEffect(() => {
     if (org?.features) dispatch(setFeatures(org.features));

@@ -118,13 +118,17 @@ func (m *Module) Collections() []module.CollectionSpec {
 
 func (m *Module) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "authz.role.read", Module: "authz", Description: "List roles"},
-		{Key: "authz.role.create", Module: "authz", Description: "Create custom roles"},
-		{Key: "authz.role.update", Module: "authz", Description: "Update custom roles and toggle any role's active state"},
-		{Key: "authz.role.delete", Module: "authz", Description: "Delete custom roles"},
-		{Key: "authz.binding.read", Module: "authz", Description: "List role bindings"},
-		{Key: "authz.binding.create", Module: "authz", Description: "Grant roles to users"},
-		{Key: "authz.binding.delete", Module: "authz", Description: "Revoke role bindings"},
+		{Key: "authz.role.read", Module: "authz", Description: "List roles", TenantAccess: iface.TenantAccessRead},
+		{Key: "authz.role.create", Module: "authz", Description: "Create custom roles", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.role.update", Module: "authz", Description: "Update custom roles and toggle any role's active state", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.role.delete", Module: "authz", Description: "Delete custom roles", TenantAccess: iface.TenantAccessDelete},
+		{Key: "authz.binding.read", Module: "authz", Description: "List role bindings", TenantAccess: iface.TenantAccessRead},
+		{Key: "authz.binding.create", Module: "authz", Description: "Grant roles to users", TenantAccess: iface.TenantAccessManage},
+		{Key: "authz.binding.delete", Module: "authz", Description: "Revoke role bindings", TenantAccess: iface.TenantAccessDelete},
+		// Checked by the authz service, not by a route: who holds it hands
+		// out, changes and takes away the roles that run members and roles
+		// (org_admin, org_owner). Owner-only.
+		{Key: "authz.binding.admin", Module: "authz", Description: "Name or remove an org_admin or org_owner: grant, change and revoke the roles that manage members and roles", TenantAccess: iface.TenantAccessOwner},
 
 		// Platform-level system permissions granted by the user's system role.
 		{Key: "system.modules.admin", Module: "system", Description: "Manage module catalog and runtime state", System: true},
@@ -199,10 +203,20 @@ func (m *Module) Init(deps *module.Dependencies) error {
 	}
 
 	m.svc = services.New(services.Config{
-		Repo:               repo,
-		Redis:              deps.RedisAdapter,
-		Logger:             deps.Logger,
-		LookupUser:         lookup,
+		Repo:       repo,
+		Redis:      deps.RedisAdapter,
+		Logger:     deps.Logger,
+		LookupUser: lookup,
+		// The guest rule inside a tenant is about people: a service
+		// account is a guest by construction and keeps its bindings. A
+		// synthetic dev-token user has no row and reads as a person.
+		LookupUserKind: func(ctx context.Context, userUUID string) (string, error) {
+			u, err := userSvc.GetUserByID(ctx, userUUID)
+			if err != nil {
+				return "", err
+			}
+			return u.Kind, nil
+		},
 		LookupCaps:         lookupCaps,
 		LookupTenantStatus: lookupTenantStatus,
 		StartMFAGrace:      startMFAGrace,
@@ -288,6 +302,22 @@ func (m *Module) Init(deps *module.Dependencies) error {
 			}
 			return nil
 		})
+		// Primary-owner lookup: DeleteBinding refuses revoking the org_owner
+		// binding of tenant.OwnerUserUUID unless the actor administers every
+		// tenant (system.tenants.admin).
+		svc.SetTenantOwnerLookup(tenantConcrete.PrimaryOwnerUUID)
+		// Role-name validator: an invite, an attach or a member role change
+		// may only name an active, non-platform role of the global catalog —
+		// the roles the OwnerRoleBinder above can actually bind.
+		tenantConcrete.SetTenantRoleValidator(svc.IsAssignableTenantRole)
+		// Inviter check: accepting an invite binds its role as "system",
+		// which skips the cascade rule, so the tenant module asks here
+		// whether the inviter could have granted the role directly.
+		tenantConcrete.SetTenantRoleGrantCheck(svc.CanGrantTenantRole)
+		// Removal check: the member route refuses removing a member whose
+		// tenant role the actor could not grant (the cascade rule read
+		// backwards), so an org_admin cannot evict an org_owner.
+		tenantConcrete.SetTenantMemberRemoveCheck(svc.CanRemoveTenantMember)
 	}
 	return nil
 }
@@ -308,6 +338,11 @@ func (m *Module) RegisterRoutes(ri *module.RouteInfo) {
 		r.Use(ri.Operator.AuthMW.RequirePermission("authz.role.read"))
 		api := humachi.New(r, ri.APIConfig)
 		m.handler.RegisterScopedReadRoutes(api)
+	})
+	// The caller's own effective permissions: no permission gate, see
+	// handlers.RegisterSelfRoutes.
+	ri.Operator.ProtectedRouter.Group(func(r chi.Router) {
+		m.handler.RegisterSelfRoutes(humachi.New(r, ri.APIConfig))
 	})
 	// Per-org role/binding mutations are split per permission so the declared
 	// fine-grained permissions are actually enforced — previously every mutation

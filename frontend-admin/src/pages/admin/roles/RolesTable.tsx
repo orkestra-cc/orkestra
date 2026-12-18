@@ -13,11 +13,14 @@ import SubtleBadge from 'components/common/SubtleBadge';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
+import { resolveErrorMessage } from 'helpers/errorMessage';
 import {
   useListRolesQuery,
   useUpdateRoleMutation,
   type Role
 } from 'store/api/tenantApi';
+import { useAuth } from 'hooks/auth/useAuthRTK';
+import { useAppSelector } from 'store/hooks';
 import CreateRoleModal from './CreateRoleModal';
 import EditRoleModal from './EditRoleModal';
 import DeleteRoleModal from './DeleteRoleModal';
@@ -70,6 +73,22 @@ const RolesTable: React.FC<Props> = ({ tenantId }) => {
   const [query, setQuery] = useState('');
 
   const roles: Role[] = data?.roles ?? [];
+
+  // Each control follows the key of its route and, for a custom role, the
+  // backend's revocableRoleIds — the roles the caller covers, the same rule
+  // that lets them change, disable or delete one (an org_admin does not
+  // change a role that runs members and roles). A system row's only editable
+  // field, its active flag, is a platform administrator's. An older backend
+  // sends no list: every custom role keeps its controls, as before.
+  const { hasPermission } = useAuth();
+  const systemRole = useAppSelector(s => s.auth.user?.role);
+  const platformAdmin =
+    systemRole === 'super_admin' || systemRole === 'administrator';
+  const canCreate = hasPermission('authz.role.create');
+  const canUpdate = hasPermission('authz.role.update');
+  const canDeleteRole = hasPermission('authz.role.delete');
+  const changeable = data?.revocableRoleIds;
+  const covers = (r: Role) => !changeable || changeable.includes(r.id);
 
   const q = query.trim().toLowerCase();
   const matches = (r: Role) => {
@@ -177,14 +196,16 @@ const RolesTable: React.FC<Props> = ({ tenantId }) => {
               </Button>
             )}
           </InputGroup>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => setShowCreate(true)}
-          >
-            <FontAwesomeIcon icon="plus" className="me-1" />
-            {t('adminRoles.rolesTable.newCustomRole')}
-          </Button>
+          {canCreate && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setShowCreate(true)}
+            >
+              <FontAwesomeIcon icon="plus" className="me-1" />
+              {t('adminRoles.rolesTable.newCustomRole')}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -212,9 +233,9 @@ const RolesTable: React.FC<Props> = ({ tenantId }) => {
             onToggleExpand={() =>
               setExpanded(expanded === role.id ? null : role.id)
             }
-            onEdit={() => setEditing(role)}
+            onEdit={platformAdmin ? () => setEditing(role) : null}
             onDelete={null}
-            onToggleActive={() => onToggleActive(role)}
+            onToggleActive={platformAdmin ? () => onToggleActive(role) : null}
           />
         ))}
       </RoleSection>
@@ -230,7 +251,9 @@ const RolesTable: React.FC<Props> = ({ tenantId }) => {
             q ? (
               <EmptyResult query={q} />
             ) : (
-              <NoCustomRoles onCreate={() => setShowCreate(true)} />
+              <NoCustomRoles
+                onCreate={canCreate ? () => setShowCreate(true) : null}
+              />
             )
           }
         >
@@ -242,9 +265,13 @@ const RolesTable: React.FC<Props> = ({ tenantId }) => {
               onToggleExpand={() =>
                 setExpanded(expanded === role.id ? null : role.id)
               }
-              onEdit={() => setEditing(role)}
-              onDelete={() => setDeleting(role)}
-              onToggleActive={() => onToggleActive(role)}
+              onEdit={canUpdate && covers(role) ? () => setEditing(role) : null}
+              onDelete={
+                canDeleteRole && covers(role) ? () => setDeleting(role) : null
+              }
+              onToggleActive={
+                canUpdate && covers(role) ? () => onToggleActive(role) : null
+              }
             />
           ))}
         </RoleSection>
@@ -324,9 +351,9 @@ interface RoleRowProps {
   role: Role;
   expanded: boolean;
   onToggleExpand: () => void;
-  onEdit: () => void;
+  onEdit: (() => void) | null;
   onDelete: (() => void) | null;
-  onToggleActive: () => void;
+  onToggleActive: (() => void) | null;
 }
 
 const RoleRow: React.FC<RoleRowProps> = ({
@@ -426,7 +453,8 @@ const RoleRow: React.FC<RoleRowProps> = ({
             id={`role-active-${role.id}`}
             className="m-0"
             checked={role.isActive}
-            onChange={onToggleActive}
+            disabled={!onToggleActive}
+            onChange={onToggleActive ?? undefined}
             aria-label={
               role.isActive
                 ? t('adminRoles.rolesTable.ariaDisableRole')
@@ -436,27 +464,29 @@ const RoleRow: React.FC<RoleRowProps> = ({
         </OverlayTrigger>
 
         {/* Edit */}
-        <OverlayTrigger
-          placement="top"
-          overlay={
-            <Tooltip>
-              {role.isSystem
-                ? t('adminRoles.rolesTable.tooltipEditSystem')
-                : t('adminRoles.rolesTable.tooltipEditCustom')}
-            </Tooltip>
-          }
-        >
-          <Button
-            variant="outline-primary"
-            size="sm"
-            onClick={onEdit}
-            aria-label={t('adminRoles.rolesTable.ariaEditRole', {
-              name: role.name
-            })}
+        {onEdit && (
+          <OverlayTrigger
+            placement="top"
+            overlay={
+              <Tooltip>
+                {role.isSystem
+                  ? t('adminRoles.rolesTable.tooltipEditSystem')
+                  : t('adminRoles.rolesTable.tooltipEditCustom')}
+              </Tooltip>
+            }
           >
-            <FontAwesomeIcon icon="pencil-alt" />
-          </Button>
-        </OverlayTrigger>
+            <Button
+              variant="outline-primary"
+              size="sm"
+              onClick={onEdit}
+              aria-label={t('adminRoles.rolesTable.ariaEditRole', {
+                name: role.name
+              })}
+            >
+              <FontAwesomeIcon icon="pencil-alt" />
+            </Button>
+          </OverlayTrigger>
+        )}
 
         {/* Delete (custom only) */}
         {onDelete ? (
@@ -545,7 +575,9 @@ const PermissionChips: React.FC<{ permissions: string[] }> = ({
 // -------------------------------------------------------------------------
 // Empty states
 // -------------------------------------------------------------------------
-const NoCustomRoles: React.FC<{ onCreate: () => void }> = ({ onCreate }) => {
+const NoCustomRoles: React.FC<{ onCreate: (() => void) | null }> = ({
+  onCreate
+}) => {
   const { t } = useTranslation();
   return (
     <div className="text-center py-5 text-muted">
@@ -558,10 +590,12 @@ const NoCustomRoles: React.FC<{ onCreate: () => void }> = ({ onCreate }) => {
       <div className="fs-10 mb-3">
         {t('adminRoles.rolesTable.noCustomRolesBody')}
       </div>
-      <Button size="sm" variant="primary" onClick={onCreate}>
-        <FontAwesomeIcon icon="plus" className="me-1" />{' '}
-        {t('adminRoles.rolesTable.createFirstCustom')}
-      </Button>
+      {onCreate && (
+        <Button size="sm" variant="primary" onClick={onCreate}>
+          <FontAwesomeIcon icon="plus" className="me-1" />{' '}
+          {t('adminRoles.rolesTable.createFirstCustom')}
+        </Button>
+      )}
     </div>
   );
 };
@@ -577,10 +611,14 @@ const EmptyResult: React.FC<{ query: string }> = ({ query }) => (
   </div>
 );
 
+// A code the console translates (errors.<code>, e.g.
+// authz.role_not_changeable) wins over the backend's English detail.
 function extractError(err: unknown, unknownLabel: string): string {
   if (err && typeof err === 'object' && 'data' in err) {
-    const data = (err as { data?: { detail?: string; title?: string } }).data;
-    return data?.detail || data?.title || unknownLabel;
+    const data = (
+      err as { data?: { code?: string; detail?: string; title?: string } }
+    ).data;
+    return resolveErrorMessage(data, data?.title || unknownLabel);
   }
   return String(err);
 }

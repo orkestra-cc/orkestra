@@ -6,6 +6,7 @@ import NavbarVertical from 'components/navbar/vertical/NavbarVertical';
 import Footer from 'components/footer/Footer';
 import ModalAuth from 'components/authentication/modal/ModalAuth';
 import ImpersonationBanner from 'components/tenant/ImpersonationBanner';
+import NoWorkspaceNotice from 'components/tenant/NoWorkspaceNotice';
 import MfaEnrollmentBanner from 'components/authentication/MfaEnrollmentBanner';
 import StepUpModal from 'components/authentication/StepUpModal';
 import PasswordConfirmModal from 'components/authentication/PasswordConfirmModal';
@@ -52,6 +53,7 @@ const MainLayout: React.FC = () => {
       <div className={classNames('content', { 'pb-0': isKanban })}>
         <NavbarTop />
         <ImpersonationBanner />
+        <NoWorkspaceNotice />
         <MfaEnrollmentBanner />
         {/*------ Main Routes ------*/}
         <Outlet />

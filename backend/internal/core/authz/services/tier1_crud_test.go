@@ -312,7 +312,7 @@ func TestDeleteRole_CustomRoleCascadesBindings(t *testing.T) {
 	repo.seedRole("role-other", "other", false, []string{"other.perm"}, "tenant-A")
 	repo.seedBinding("bind-3", "u-3", "tenant-A", "role-other")
 
-	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c"); err != nil {
+	if err := svc.DeleteRole(context.Background(), "tenant-A", "role-c", granterSystem); err != nil {
 		t.Fatalf("DeleteRole: %v", err)
 	}
 	if _, ok := repo.roles["role-c"]; ok {
@@ -334,7 +334,7 @@ func TestDeleteRole_SystemRoleRefused(t *testing.T) {
 	repo.seedRole("role-sys", "administrator", true, []string{"*"}, "")
 	repo.seedBinding("bind-keep", "u-1", "", "role-sys")
 
-	err := svc.DeleteRole(context.Background(), "tenant-A", "role-sys")
+	err := svc.DeleteRole(context.Background(), "tenant-A", "role-sys", granterSystem)
 	if !errors.Is(err, ErrSystemRoleImmutable) {
 		t.Fatalf("expected ErrSystemRoleImmutable, got %v", err)
 	}
@@ -369,7 +369,7 @@ func TestDeleteRole_CrossTenantRefused(t *testing.T) {
 	repo.seedRole("role-c", "billing_reader", false, []string{"billing.invoice.read"}, "tenant-A")
 	repo.seedBinding("bind-1", "u-1", "tenant-A", "role-c")
 
-	err := svc.DeleteRole(context.Background(), "tenant-B", "role-c")
+	err := svc.DeleteRole(context.Background(), "tenant-B", "role-c", granterSystem)
 	if !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for cross-tenant delete, got %v", err)
 	}
@@ -385,7 +385,7 @@ func TestDeleteBinding_CrossTenantRefused(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup(""))
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-c")
 
-	err := svc.DeleteBinding(context.Background(), "tenant-B", "b-1")
+	err := svc.DeleteBinding(context.Background(), "tenant-B", "b-1", "u-actor")
 	if !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for cross-tenant binding delete, got %v", err)
 	}
@@ -435,7 +435,7 @@ func TestDeleteBinding_RemovesRow(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup(""))
 	repo.seedBinding("b-1", "u-1", "tenant-A", "role-X")
 
-	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1"); err != nil {
+	if err := svc.DeleteBinding(context.Background(), "tenant-A", "b-1", "u-actor"); err != nil {
 		t.Fatalf("DeleteBinding: %v", err)
 	}
 	if _, ok := repo.bindings["b-1"]; ok {
@@ -569,9 +569,15 @@ func TestH4Probe_CannotEscalateACustomRoleAfterBinding(t *testing.T) {
 // validator runs only when a permission list is actually supplied, so a
 // role that already carries a key no module declares any more can still
 // be disabled. Without this, a stale key would make the role
-// un-deactivatable — the opposite of what an operator needs.
+// un-deactivatable — the opposite of what an operator needs. The same
+// holds for the cascade check on the role as it stands: a key no module
+// registers confers nothing, so it cannot make the role untouchable (the
+// catalog is loaded, as it always is once the modules have booted).
 func TestUpdateRole_IsActiveOnlyPatchSkipsValidation(t *testing.T) {
 	svc, repo := newTier1Service(t, staticRoleLookup(""))
+	_ = svc.RegisterPermissions(context.Background(), []iface.PermissionSpec{
+		{Key: "tenant.read", Module: "tenant"},
+	})
 	// Deliberately NOT registered: the residue of a removed module.
 	repo.seedRole("role-stale", "legacy", false, []string{"tenant.obliterate"}, "tenant-1")
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -7,6 +7,18 @@ import { server } from 'test/server';
 import { url } from 'test/handlers';
 import type { Binding } from 'store/api/tenantApi';
 import BindingsTable from './BindingsTable';
+
+// Controls follow their route's key. Tests grant every key unless they say
+// otherwise.
+const granted = vi.hoisted(() => ({ keys: ['*'] as string[] }));
+vi.mock('hooks/auth/useAuthRTK', () => ({
+  useAuth: () => ({
+    hasPermission: (p: string) =>
+      granted.keys.includes('*') || granted.keys.includes(p),
+    hasAnyPermission: (ps: string[]) =>
+      granted.keys.includes('*') || ps.some(p => granted.keys.includes(p))
+  })
+}));
 
 const TENANT = 'org-1';
 
@@ -150,5 +162,45 @@ describe('BindingsTable date columns', () => {
       const neverFirst = seen[0] === 'never-user';
       expect(sep < jan).toBe(neverFirst ? false : true);
     }
+  });
+});
+
+// Revoking follows granting — a member takes away only the roles the
+// backend lists as revocable to them (an org_admin does not revoke an
+// org_admin), and may always give up their own.
+describe('BindingsTable revoke follows the revocable roles', () => {
+  it('shows Revoke only on bindings whose role the caller may revoke', async () => {
+    stubBindings([
+      binding({
+        id: 'b-adm',
+        userUUID: 'other-admin',
+        roleId: 'r-admin',
+        roleName: 'org_admin'
+      }),
+      binding({
+        id: 'b-mem',
+        userUUID: 'some-member',
+        roleId: 'r-member',
+        roleName: 'org_member'
+      })
+    ]);
+    server.use(
+      http.get(url(`/v1/tenants/${TENANT}/authz/roles`), () =>
+        HttpResponse.json({
+          roles: [],
+          grantableRoleIds: [],
+          revocableRoleIds: ['r-member']
+        })
+      )
+    );
+    renderWithProviders(<BindingsTable tenantId={TENANT} />);
+
+    const memberRow = (await screen.findByText(/some-member|some-m/)).closest(
+      'tr'
+    )!;
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: /revoke/i }).length).toBe(1)
+    );
+    expect(memberRow.querySelector('button')).not.toBeNull();
   });
 });

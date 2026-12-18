@@ -305,9 +305,12 @@ func TestFinalizeIntegration_ExpiredLeaseResumesSameStageSameRevision(t *testing
 	crashedRevision := before.Revision
 	crashedStage := before.Stage
 
-	// The doomed executor claims stage 1 with a deliberately short lease
-	// and then "crashes" — nothing advances the stage.
-	claimed, err := store.ClaimStage(ctx, hash, crashedStage, crashedRevision, "crashed-executor", time.Now().UTC().Add(250*time.Millisecond))
+	// The doomed executor claims stage 1 and then "crashes" — nothing
+	// advances the stage. The lease is long on purpose: the live-lease
+	// checks below must not depend on how fast the host reaches them (a
+	// 250ms lease expired before the first Finalize on a loaded host).
+	// Expiry is then simulated explicitly instead of slept out.
+	claimed, err := store.ClaimStage(ctx, hash, crashedStage, crashedRevision, "crashed-executor", time.Now().UTC().Add(time.Minute))
 	if err != nil || !claimed {
 		t.Fatalf("ClaimStage ok=%v err=%v", claimed, err)
 	}
@@ -327,8 +330,12 @@ func TestFinalizeIntegration_ExpiredLeaseResumesSameStageSameRevision(t *testing
 		t.Fatalf("record moved while the foreign lease was live: stage=%d revision=%d", mid.Stage, mid.Revision)
 	}
 
-	// Wait the lease out, then resume.
-	time.Sleep(400 * time.Millisecond)
+	// Let the lease run out: the dead owner's leaseUntil moves into the
+	// past, which is what the passing of time does to it. RenewLease is
+	// the store's only lease write that keeps owner, stage and revision.
+	if renewed, err := store.RenewLease(ctx, "crashed-executor", time.Now().UTC().Add(-time.Second)); err != nil || !renewed {
+		t.Fatalf("expire the crashed lease: ok=%v err=%v", renewed, err)
+	}
 
 	res, err := fx.svc.Finalize(ctx, "admin-1", payload)
 	if err != nil {

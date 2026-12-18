@@ -48,6 +48,18 @@ type AttemptCounter interface {
 	RecordFailure(ctx context.Context, key string, limit Limit) (Verdict, error)
 	// Reset deletes the key. A successful login clears the email scope.
 	Reset(ctx context.Context, key string) error
+	// Reserve is RecordFailure for a route that counts the attempt BEFORE
+	// verifying it: the same increment and verdict, without the lockout
+	// metric — a reservation is not yet a failure. The caller records the
+	// lockout (RecordLockout) once the guess has failed.
+	Reserve(ctx context.Context, key string, limit Limit) (Verdict, error)
+	// Release takes back one event recorded by RecordFailure before the
+	// caller knew whether it was a failure: a route that reserves its
+	// attempt BEFORE verifying (so a parallel burst cannot all read the
+	// same count) releases it when the refusal turns out not to be a
+	// guess. It decrements an existing key without touching its window,
+	// never below zero; a key that is gone (reset, expired) stays gone.
+	Release(ctx context.Context, key string) error
 }
 
 // ScriptRedisClient is the narrow RedisClient extension the counter
@@ -306,6 +318,17 @@ func (c *redisAttemptCounter) RecordFailure(ctx context.Context, key string, lim
 	return v, err
 }
 
+func (c *redisAttemptCounter) Reserve(ctx context.Context, key string, limit Limit) (Verdict, error) {
+	return c.eval(ctx, "record", key, limit, true)
+}
+
+// RecordLockout counts, on orkestra_auth_lockouts_total, a failure whose
+// reservation (AttemptCounter.Reserve) reached the threshold: what
+// RecordFailure counts by itself.
+func RecordLockout(key string) {
+	metrics.Default().RecordAuthLockout(ScopeOfKey(key))
+}
+
 func (c *redisAttemptCounter) Reset(ctx context.Context, key string) error {
 	if key == "" {
 		return nil
@@ -313,6 +336,33 @@ func (c *redisAttemptCounter) Reset(ctx context.Context, key string) error {
 	if err := c.client.Del(ctx, key); err != nil {
 		c.report(ctx, "reset", err)
 		return fmt.Errorf("attempt counter reset: %w", err)
+	}
+	return nil
+}
+
+// releaseScript decrements an existing counter and leaves its TTL alone;
+// the key is deleted when the release would bring it to zero, so the next
+// real failure opens its own window instead of inheriting the one a
+// released reservation opened. KEYS[1] counter key.
+const releaseScript = `
+local n = tonumber(redis.call('GET', KEYS[1]) or '0')
+if n > 1 then
+  redis.call('DECR', KEYS[1])
+elseif n == 1 then
+  redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
+func (c *redisAttemptCounter) Release(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	if _, err := c.client.Eval(ctx, releaseScript, []string{key}); err != nil {
+		// Reported as "record": the metric's operation labels are a
+		// frozen set (ADR-0002), and a release is the undo of a record.
+		c.report(ctx, "record", err)
+		return fmt.Errorf("attempt counter release: %w", err)
 	}
 	return nil
 }
@@ -446,6 +496,33 @@ func (m *MemoryAttemptCounter) Reset(_ context.Context, key string) error {
 	delete(m.counts, key)
 	delete(m.expires, key)
 	return nil
+}
+
+func (m *MemoryAttemptCounter) Release(_ context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failErr != nil {
+		return m.failErr
+	}
+	if exp, ok := m.expires[key]; ok && !m.now().Before(exp) {
+		delete(m.counts, key)
+		delete(m.expires, key)
+	}
+	switch {
+	case m.counts[key] > 1:
+		m.counts[key]--
+	case m.counts[key] == 1:
+		delete(m.counts, key)
+		delete(m.expires, key)
+	}
+	return nil
+}
+
+func (m *MemoryAttemptCounter) Reserve(_ context.Context, key string, limit Limit) (Verdict, error) {
+	return m.touch(key, limit, true)
 }
 
 func (m *MemoryAttemptCounter) touch(key string, limit Limit, incr bool) (Verdict, error) {

@@ -76,7 +76,12 @@ const (
 	ActionAuthMFAPasskeyRegistered = "auth.mfa.passkey_registered"
 	ActionAuthMFAPasskeyRemoved    = "auth.mfa.passkey_removed"
 
-	// tenant.*
+	// tenant.* — tenant.deleted and tenant.plan.changed also have a denied
+	// row, written by the tenant service when the member route refuses an
+	// internal tenant's archive or plan change to a caller who is neither
+	// its primary owner nor a platform tenant administrator (metadata.code
+	// tenant.primary_owner_required). A plan change that succeeds, by any
+	// route, writes tenant.plan.changed with previousPlan and plan.
 	ActionTenantProvisioned = "tenant.lifecycle.provisioned"
 	ActionTenantActivated   = "tenant.lifecycle.activated"
 	ActionTenantSuspended   = "tenant.lifecycle.suspended"
@@ -86,10 +91,40 @@ const (
 	ActionTenantDeleted     = "tenant.deleted"
 	ActionTenantPlanChanged = "tenant.plan.changed"
 
-	// membership.*
-	ActionMembershipInvited = "tenant.membership.invited"
-	ActionMembershipJoined  = "tenant.membership.joined"
-	ActionMembershipRemoved = "tenant.membership.removed"
+	// membership.* — emitted by the tenant service (member_audit.go), which
+	// writes the literals: it cannot import this package. Every write on a
+	// membership or an invite leaves one row; the removal also has a denied
+	// row (metadata.code tenant.primary_owner_protected or
+	// tenant.member_not_removable), an invite whose role the inviter could
+	// not grant has one (tenant.role_not_grantable), and so do an attach,
+	// a role change or an invite naming a role a membership may not carry
+	// (tenant.role_invalid, tenant.owner_flag_requires_owner_role). A
+	// write made while impersonating the
+	// tenant carries metadata.impersonated = true and
+	// metadata.impersonatedTenantId.
+	ActionMembershipInvited       = "tenant.membership.invited"
+	ActionMembershipJoined        = "tenant.membership.joined"
+	ActionMembershipRemoved       = "tenant.membership.removed"
+	ActionMembershipInviteRevoked = "tenant.membership.invite_revoked"
+	ActionMemberAttached          = "tenant.member.attached"
+	ActionMemberRoleChanged       = "tenant.member.role_changed"
+	ActionMemberInviteAccepted    = "tenant.member.invite_accepted"
+
+	// authz.* — emitted by the authz service (services/audit.go), same
+	// literals rule. Every refusal of a role or binding write has a denied
+	// row with the code of the refusal in metadata.code (the table in the
+	// authz AGENTS.md, «Audit trail»), e.g. authz.role_not_changeable,
+	// authz.binding_not_revocable, authz.permissions_not_held,
+	// authz.platform_role_not_grantable_in_tenant, authz.role_not_found
+	// and authz.role_not_in_tenant (a custom role of another tenant,
+	// answered to the client as a role that does not exist).
+	// Bindings the tenant module creates or drops for a membership write
+	// (attach, role change, removal) add no row of their own.
+	ActionAuthzRoleCreated    = "authz.role.created"
+	ActionAuthzRoleUpdated    = "authz.role.updated"
+	ActionAuthzRoleDeleted    = "authz.role.deleted"
+	ActionAuthzBindingGranted = "authz.binding.granted"
+	ActionAuthzBindingRevoked = "authz.binding.revoked"
 
 	// identity.*
 	ActionIdentityIdPCreated  = "identity.idp.created"

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,14 @@ var ErrSystemRoleImmutable = errors.New("authz: system role name/description/per
 // tenant. See assertPlatformAdmin.
 var ErrPlatformAdminRequired = errors.New("authz: only a platform administrator may enable or disable a system role")
 
+// errRoleNotInTenant is how a write refuses a custom role of another
+// tenant (a grant that names it, an update or a delete through this
+// tenant's path). It wraps repository.ErrNotFound, so every caller and the
+// handler answer it exactly like a role that does not exist; only
+// the denied row of the audit trail tells the two apart
+// (authz.role_not_in_tenant, see deniedAuditCode).
+var errRoleNotInTenant = fmt.Errorf("authz: role of another tenant: %w", repository.ErrNotFound)
+
 // ErrRoleInactive is returned when CreateBinding is called with a role that
 // has been disabled. Operators should re-enable the role before granting.
 var ErrRoleInactive = errors.New("authz: role is disabled")
@@ -67,6 +76,15 @@ var ErrTenantRoleNotGrantableGlobally = errors.New("authz: tenant-scope roles mu
 // granter "system" (used by the OwnerRoleBinder hook for platform-issued
 // auto-grants) skips this check.
 var ErrInsufficientPermissionsToGrant = errors.New("authz: caller cannot grant a role with permissions they do not themselves hold")
+
+// ErrTenantAdminGrantReserved is returned when, inside a tenant, a caller
+// without tenantAdminGrantKey grants, or creates a custom role carrying, a
+// key that runs the tenant's members and roles (tenantAccessGoverningKeys):
+// only org_owner names an org_admin. It wraps
+// ErrInsufficientPermissionsToGrant, so every caller that maps the cascade
+// refusal keeps answering 403. Handlers answer
+// errcode.AuthzTenantAdminGrantReserved.
+var ErrTenantAdminGrantReserved = fmt.Errorf("%w: only the tenant owner (authz.binding.admin) hands out a role that runs members and roles", ErrInsufficientPermissionsToGrant)
 
 // ErrGranterRequired is returned when CreateBinding is called without a
 // granter UUID and without the literal "system" sentinel. Without a known
@@ -115,6 +133,38 @@ var ErrBindingExists = errors.New("authz: role already bound")
 // verdicts to retire, so the invalidation is a no-op success. "No cache
 // configured" is not "cache unavailable".
 var ErrAuthzCacheUnavailable = errors.New("authz: permission cache unavailable")
+
+// ErrPrimaryOwnerProtected is returned when DeleteBinding is asked to revoke
+// the org_owner binding of the tenant's primary owner by an actor who is not
+// a platform tenant administrator (system.tenants.admin). Handlers answer
+// 403 errcode.TenantPrimaryOwnerProtected.
+var ErrPrimaryOwnerProtected = errors.New("authz: the primary owner's org_owner binding can only be revoked by a platform administrator")
+
+// ErrBindingNotRevocable is returned when DeleteBinding is asked to revoke
+// another member's binding to a role the actor could not grant: the cascade
+// rule read backwards, as CanRemoveTenantMember reads it for a removal.
+// Handlers answer 403 errcode.AuthzBindingNotRevocable.
+var ErrBindingNotRevocable = errors.New("authz: the binding's role carries permissions the actor does not hold")
+
+// ErrRoleNotChangeable is returned when UpdateRole is asked to change what a
+// custom role confers (its permissions or its active state), or DeleteRole
+// to delete it, by an actor whose effective permissions in the tenant do not
+// cover the role as it stands: whoever could not grant the role cannot lower
+// it for its holders, nor hand it back by re-enabling it. Handlers answer 403
+// errcode.AuthzRoleNotChangeable.
+var ErrRoleNotChangeable = errors.New("authz: the role carries permissions the actor does not hold")
+
+// TenantOwnerLookup returns the primary owner (tenant.OwnerUserUUID) of a
+// tenant, or "" when the tenant has none or does not exist. Kept as a
+// callback so authz stays free of a direct tenant-module import.
+type TenantOwnerLookup func(ctx context.Context, tenantUUID string) (string, error)
+
+// tenantOwnerRoleName is the seeded tenant role the primary owner holds;
+// permTenantsAdmin is the platform permission that administers every tenant.
+const (
+	tenantOwnerRoleName = "org_owner"
+	permTenantsAdmin    = "system.tenants.admin"
+)
 
 // granterSystem is the sentinel value handlers pass when a binding is
 // platform-issued rather than user-initiated (e.g. the OwnerRoleBinder
@@ -181,6 +231,7 @@ type repoBackend interface {
 	UpsertRole(ctx context.Context, role *models.Role) error
 	InsertRole(ctx context.Context, role *models.Role) error
 	UpdateRoleFields(ctx context.Context, uuid string, fields bson.M) error
+	AddPermissionToCustomRoles(ctx context.Context, from, key string) ([]models.Role, error)
 	GetRoleByName(ctx context.Context, tenantID, name string) (*models.Role, error)
 	GetRoleByUUID(ctx context.Context, uuid string) (*models.Role, error)
 	CountSystemRoles(ctx context.Context) (int64, error)
@@ -210,6 +261,10 @@ type repoBackend interface {
 //     how a platform manager holds user.update on the platform user
 //     routes without being an administrator. Inside an org the system
 //     role conveys nothing: membership is bindings only.
+//     2c. A System key declared PlatformRoleGrant is conveyed the same way,
+//     at EVERY scope, when the seeded row of the user's system role
+//     carries it (a manager holds a marked key this way). Unmarked System
+//     keys stay with rule 2.
 //  3. Otherwise, the user's permissions in the given org are the union of
 //     all permissions from non-expired role bindings for (userUUID, orgID),
 //     plus any bindings on the user with orgID="" (global grants).
@@ -222,17 +277,35 @@ type repoBackend interface {
 // generation-keyed (see the Cache section below), so an invalidation is
 // one atomic INCR rather than a scan-and-delete.
 type Service struct {
-	repo  repoBackend
-	redis module.RedisClient
+	repo repoBackend
+	// crossTenantBindingsLogged holds the UUIDs of the bindings to a custom
+	// role of another tenant that GetEffectivePermissions has already
+	// reported, so each is logged once per process however often it is
+	// read (see ignoreCrossTenantBinding).
+	crossTenantBindingsLogged sync.Map
+	redis                     module.RedisClient
 	// mget is redis narrowed to the optional MGET extension, resolved
 	// once by setRedis. Nil when the configured client does not provide
 	// MGET, which disables the cache entirely (see MultiGetRedisClient).
-	mget               MultiGetRedisClient
-	logger             *slog.Logger
-	userRoles          UserSystemRoleLookup
+	mget      MultiGetRedisClient
+	logger    *slog.Logger
+	userRoles UserSystemRoleLookup
+	// userKinds resolves a user's kind (iface.UserKindService for a service
+	// account, "" for a person). Read only for a guest inside a tenant
+	// (guestTenantKey). Nil, or an error, reads as a person.
+	userKinds          UserKindLookup
 	startMFAGrace      MFAGraceStarter
 	lookupCaps         TenantCapabilityLookup
 	lookupTenantStatus TenantStatusLookup
+	// lookupTenantOwner resolves a tenant's primary owner for the
+	// DeleteBinding guard. Wired by the authz module from the tenant
+	// service; nil (tenant module absent, unit tests) disables the guard.
+	lookupTenantOwner TenantOwnerLookup
+	// auditSink receives one compliance audit row per role or binding
+	// write (audit.go). Pushed by the compliance module through
+	// iface.AuditSinkSetter; nil (compliance not wired, unit tests) makes
+	// every emit a no-op.
+	auditSink iface.AuditSink
 	// lookupSessionRisk is wired post-InitAll via SetSessionRiskLookup
 	// because the auth module (which owns the auth_sessions repo) does
 	// not finish its own Init until after authz. Nil falls back to
@@ -263,9 +336,75 @@ type Service struct {
 	enforcedActions map[string]struct{}
 
 	mu                  sync.RWMutex
-	systemPermissionSet map[string]struct{}    // keys declared with System=true
-	allPermissionSet    map[string]struct{}    // every registered permission
-	cachedPermSpecs     []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
+	systemPermissionSet map[string]struct{} // keys declared with System=true
+	platformRoleGrants  map[string]struct{} // System keys also declared PlatformRoleGrant (rule 2c)
+	allPermissionSet    map[string]struct{} // every registered permission
+	// tenantAccess holds the declared class of each non-System key
+	// (PermissionSpec.TenantAccess) that declares one: what the seeded
+	// tenant roles carry, and what Cedar reads as context.tenant_access.
+	// Written lazily by RegisterPermissions, so a zero Service reads it nil.
+	tenantAccess    map[string]iface.TenantAccess
+	cachedPermSpecs []iface.PermissionSpec // full specs for lazy reseed after a DB wipe
+}
+
+// UserKindLookup resolves a user's kind from the user module:
+// iface.UserKindService for a service account, "" for a person.
+type UserKindLookup func(ctx context.Context, userUUID string) (string, error)
+
+// guestTenantKey reports whether a person whose system role is guest keeps
+// key inside a tenant. Whatever the tenant role grants, a guest keeps the
+// read keys (.read, .view, the org_viewer rule) and what is about
+// themselves (.self, .own), never a write, and never the member list
+// (tenantMemberDirectoryKey). platform.cedar's
+// platform.guest.tenant_read_only mirrors it.
+func guestTenantKey(key string) bool {
+	if key == tenantMemberDirectoryKey {
+		return false
+	}
+	return strings.HasSuffix(key, ".read") ||
+		strings.HasSuffix(key, ".view") ||
+		strings.HasSuffix(key, ".self") ||
+		strings.HasSuffix(key, ".own")
+}
+
+// CanReadTenantRoster reports whether actor may read who the members of
+// tenantID are — the member list (tenant module) and the binding list (GET
+// .../authz/bindings), which names every member with their role. Only who
+// manages the tenant: tenantMemberDirectoryKey in the tenant (org_owner,
+// org_admin) or system.tenants.admin (a platform tenant administrator). The
+// platform check runs first: for an administrator bound org_member the
+// tenant key is a role-table deny that Cedar's administrator permit would
+// allow, and asking it would log a divergence on every request.
+func (s *Service) CanReadTenantRoster(ctx context.Context, actor, tenantID string) (bool, error) {
+	if actor == "" || tenantID == "" {
+		return false, nil
+	}
+	admin, err := s.HasPermission(ctx, actor, "", "system.tenants.admin")
+	if err != nil {
+		return false, err
+	}
+	if admin {
+		return true, nil
+	}
+	return s.HasPermission(ctx, actor, tenantID, tenantMemberDirectoryKey)
+}
+
+// isServiceAccount reports whether the user is a service account, and
+// whether the answer is settled. Nil lookup answers (false, true): every
+// user reads as a person. A lookup error answers (false, false): a kind
+// that cannot be read is not a proven machine principal, so the guest rule
+// applies (fail closed), but the caller must not cache that verdict — a
+// service account caught by a brief outage would otherwise stay read-only
+// for the whole cache TTL.
+func (s *Service) isServiceAccount(ctx context.Context, userUUID string) (service, settled bool) {
+	if s.userKinds == nil {
+		return false, true
+	}
+	kind, err := s.userKinds(ctx, userUUID)
+	if err != nil {
+		return false, false
+	}
+	return kind == iface.UserKindService, true
 }
 
 // UserSystemRoleLookup resolves a user's system role (from the user module).
@@ -305,10 +444,13 @@ type TenantStatusLookup func(ctx context.Context, tenantUUID string) (string, er
 type SessionRiskLookup func(ctx context.Context, sessionID string) (float64, error)
 
 type Config struct {
-	Repo               *repository.Repository
-	Redis              module.RedisClient
-	Logger             *slog.Logger
-	LookupUser         UserSystemRoleLookup
+	Repo       *repository.Repository
+	Redis      module.RedisClient
+	Logger     *slog.Logger
+	LookupUser UserSystemRoleLookup
+	// LookupUserKind tells a service account from a person, for the guest
+	// rule inside a tenant. Nil reads every user as a person.
+	LookupUserKind     UserKindLookup
 	LookupCaps         TenantCapabilityLookup
 	LookupTenantStatus TenantStatusLookup
 	StartMFAGrace      MFAGraceStarter
@@ -341,12 +483,14 @@ func New(cfg Config) *Service {
 		repo:                cfg.Repo,
 		logger:              cfg.Logger,
 		userRoles:           cfg.LookupUser,
+		userKinds:           cfg.LookupUserKind,
 		startMFAGrace:       cfg.StartMFAGrace,
 		lookupCaps:          cfg.LookupCaps,
 		lookupTenantStatus:  cfg.LookupTenantStatus,
 		production:          cfg.Production,
 		enforcedActions:     enforced,
 		systemPermissionSet: make(map[string]struct{}),
+		platformRoleGrants:  make(map[string]struct{}),
 		allPermissionSet:    make(map[string]struct{}),
 	}
 	// Wired through setRedis rather than the struct literal so the
@@ -393,6 +537,9 @@ func roleElevatesPrivilege(roleName string) bool {
 	}
 	return false
 }
+
+// SetTenantOwnerLookup wires the primary-owner lookup used by DeleteBinding.
+func (s *Service) SetTenantOwnerLookup(fn TenantOwnerLookup) { s.lookupTenantOwner = fn }
 
 // SetSessionRiskLookup wires the sid → risk-score resolver. Called
 // post-InitAll from main.go after the auth module has constructed its
@@ -570,9 +717,19 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 			}
 		}
 	}
+	// The kind is read only for a guest: platform.guest.tenant_read_only
+	// leaves service accounts out, and no other policy reads it.
+	// Unreadable reads as a person, as in GetEffectivePermissions.
+	userKind := ""
+	if systemRole == "guest" {
+		if service, _ := s.isServiceAccount(ctx, userUUID); service {
+			userKind = iface.UserKindService
+		}
+	}
 	principal := cedar.Principal{
 		UserUUID:     userUUID,
 		SystemRole:   systemRole,
+		UserKind:     userKind,
 		TenantRoles:  tenantRoles,
 		Capabilities: capabilities,
 		MFAEnrolled:  mfaEnrolled,
@@ -585,15 +742,19 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 		TenantKind:   tenantKind,
 		TenantStatus: tenantStatus,
 	}
+	reserved, roleGrant := s.platformFlagsOf(permission)
 	// Evaluate (not IsAuthorized) so we can plumb ClientIP into the
 	// request — the engine classifies it into context.ip_bucket for
 	// ABAC policies. RequiredCapability stays empty here; callers that
 	// want capability enforcement still go through the dedicated path.
 	decision = s.cedarEngine.Evaluate(cedar.Request{
-		Principal: principal,
-		Action:    permission,
-		Resource:  resource,
-		ClientIP:  clientIP,
+		Principal:         principal,
+		Action:            permission,
+		Resource:          resource,
+		ClientIP:          clientIP,
+		TenantAccess:      string(s.TenantAccessOf(permission)),
+		PlatformReserved:  reserved,
+		PlatformRoleGrant: roleGrant,
 	})
 	attrs := []any{
 		slog.String("user_uuid", userUUID),
@@ -719,6 +880,19 @@ func (s *Service) systemPermissionSnapshot() map[string]struct{} {
 	return out
 }
 
+// platformRoleGrantSnapshot copies the System keys declared
+// PlatformRoleGrant (rule 2c) under one read lock, for the same reason as
+// systemPermissionSnapshot.
+func (s *Service) platformRoleGrantSnapshot() map[string]struct{} {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]struct{}, len(s.platformRoleGrants))
+	for k := range s.platformRoleGrants {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
 func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantID string) ([]string, error) {
 	if userUUID == "" {
 		return nil, errors.New("authz: userUUID required")
@@ -791,8 +965,11 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 
 	// Rule 2b: at GLOBAL scope (tenantID == ""), the seeded platform role
 	// named by the user's system role conveys its permission set — the
-	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin;
-	// operator: .read/.self; guest: .read; administrator: every key;
+	// matrix SeedSystemRoles writes (manager: everything but .delete/.admin,
+	// the user-management keys (platformUserAdminKeys), the tenant
+	// administration keys and the System keys without PlatformRoleGrant;
+	// operator: .read/.self; guest: .read — both without user.read, see
+	// platformUserDirectoryKey; administrator: every key;
 	// developer: every key, or read-only in production). Until this rule a
 	// platform manager/operator/guest held NOTHING from their role: the
 	// seeded rows existed but nobody was bound to them, and a global binding
@@ -804,14 +981,36 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	// implicit membership (a platform manager is not org_admin of every
 	// tenant). Platform-reserved (System:true) keys are skipped: those stay
 	// with rule 2 — administrator and developer through the shortcuts
-	// above, nobody else — so a seeded manager row that happens to carry a
-	// System key without a .delete/.admin suffix (auth.service_accounts.
-	// manage, system.users.password_reset, …) does not hand it out. No
+	// above, nobody else — so a seeded row that carries a System key (the
+	// manager row carried auth.service_accounts.manage,
+	// system.users.password_reset, …, the operator and guest rows their
+	// .read ones) does not hand it out. No
 	// verdict existing before this rule changes: every key checked at
 	// global scope was System:true, and those are exactly the ones this
 	// rule leaves alone. An inactive or missing seeded row conveys nothing
 	// (fail closed, like an inactive bound role).
-	if tenantID == "" && systemRole != "" && systemRole != "super_admin" {
+	//
+	// Rule 2c: a System key that its module declared PlatformRoleGrant is
+	// the exception to the skip above. The seeded row of the user's system
+	// role conveys it when the row carries it, at EVERY scope, like rule
+	// 2's shortcuts: it is a platform grant, not a membership, and the
+	// console reads it from the tenant-scoped /authz/me. The seeded matrix
+	// decides who gets it (manager: every marked key but .delete/.admin; operator
+	// .read/.self; guest .read; a production developer .read/.view/.self),
+	// so a key marked by its module reaches no role the matrix leaves out.
+	// A module marks, for example, the keys a platform manager needs to run
+	// one of its platform surfaces, and leaves the .delete one unmarked.
+	// Tenant bindings stay filtered below, so no
+	// org role and no custom role ever conveys a marked key.
+	// Rule 2c is for the roles rule 2 does not cover: administrator and
+	// developer take System keys from the shortcut alone, so a stale row
+	// (a failed boot seed leaves the old rows in force) cannot hand a
+	// production developer a marked key the shortcut withholds. Inside a
+	// tenant the row is therefore read only when rule 2c can add something.
+	grants := s.platformRoleGrantSnapshot()
+	shortcutRole := systemRole == "administrator" || systemRole == "developer"
+	readRow := tenantID == "" || (len(grants) > 0 && !shortcutRole)
+	if systemRole != "" && systemRole != "super_admin" && readRow {
 		if role, err := s.repo.GetRoleByName(ctx, "", systemRole); err == nil && role != nil && role.IsActive && role.IsSystem {
 			systemKeys := s.systemPermissionSnapshot()
 			for _, p := range role.Permissions {
@@ -819,9 +1018,14 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 					continue
 				}
 				if _, isSystem := systemKeys[p]; isSystem {
+					if _, granted := grants[p]; granted && !shortcutRole {
+						perms[p] = struct{}{} // rule 2c, every scope
+					}
 					continue
 				}
-				perms[p] = struct{}{}
+				if tenantID == "" {
+					perms[p] = struct{}{} // rule 2b, global scope only
+				}
 			}
 		}
 	}
@@ -834,6 +1038,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 	for _, b := range globals {
 		role, err := s.repo.GetRoleByUUID(ctx, b.RoleUUID)
 		if err != nil || !role.IsActive {
+			continue
+		}
+		if s.ignoreCrossTenantBinding(b, role) {
 			continue
 		}
 		for _, p := range role.Permissions {
@@ -887,6 +1094,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 			if err != nil || !role.IsActive {
 				continue
 			}
+			if s.ignoreCrossTenantBinding(b, role) {
+				continue
+			}
 			for _, p := range role.Permissions {
 				if p == "*" {
 					continue
@@ -899,14 +1109,58 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		}
 	}
 
+	// A guest inside a tenant only reads, whatever tenant role they hold.
+	// Applied to the whole tenant-scoped set, so it holds for every route
+	// and for /authz/me alike, and the console's menu and pages follow it.
+	// Global scope is untouched (rule 2b already gives a guest the read
+	// keys only), and so is a service account: it is a guest by
+	// construction (ADR-0014) and writes through its bindings — the rule
+	// is about people. Tier-2 client users are not concerned either:
+	// userRoles reads the operator directory only, so they carry no system
+	// role here.
+	cacheable := genOK
+	if tenantID != "" && systemRole == "guest" {
+		service, settled := s.isServiceAccount(ctx, userUUID)
+		if !settled {
+			cacheable = false
+		}
+		if !service {
+			for k := range perms {
+				if !guestTenantKey(k) {
+					delete(perms, k)
+				}
+			}
+		}
+	}
+
 	out := make([]string, 0, len(perms))
 	for k := range perms {
 		out = append(out, k)
 	}
-	if genOK {
+	if cacheable {
 		s.cacheSetAt(ctx, g, u, userUUID, tenantID, out)
 	}
 	return out, nil
+}
+
+// ignoreCrossTenantBinding reports whether binding b points at a custom
+// role of another tenant (roleInBindingTenant), in which case it conveys
+// nothing. The write path refuses that shape; this is the defense for rows
+// written before it did. Each such binding is logged once per process,
+// with the binding, its tenant and the role's ids only — no holder
+// identifier: the binding id is enough to find the row.
+func (s *Service) ignoreCrossTenantBinding(b models.Binding, role *models.Role) bool {
+	if roleInBindingTenant(role, b.TenantID) {
+		return false
+	}
+	if _, seen := s.crossTenantBindingsLogged.LoadOrStore(b.UUID, struct{}{}); !seen && s.logger != nil {
+		s.logger.Warn("authz: ignoring a binding to a custom role of another tenant",
+			slog.String("binding", b.UUID),
+			slog.String("bindingTenant", b.TenantID),
+			slog.String("role", role.UUID),
+			slog.String("roleTenant", role.TenantID))
+	}
+	return true
 }
 
 func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.PermissionSpec) error {
@@ -918,6 +1172,14 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 		s.allPermissionSet[spec.Key] = struct{}{}
 		if spec.System {
 			s.systemPermissionSet[spec.Key] = struct{}{}
+			if spec.PlatformRoleGrant {
+				s.platformRoleGrants[spec.Key] = struct{}{}
+			}
+		} else if spec.TenantAccess.Valid() {
+			if s.tenantAccess == nil {
+				s.tenantAccess = make(map[string]iface.TenantAccess)
+			}
+			s.tenantAccess[spec.Key] = spec.TenantAccess
 		}
 	}
 	// Remember the full specs so ensureSeeded can re-upsert the catalog
@@ -925,7 +1187,40 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 	s.cachedPermSpecs = append(s.cachedPermSpecs[:0], specs...)
 	s.mu.Unlock()
 
+	// Split keys (GrantedWith) are copied onto the custom roles holding the
+	// key they come from, before their permission row is written: the row
+	// is the marker that the copy ran. A copy that fails leaves the key
+	// unregistered, so the next boot tries again rather than losing it.
+	var registered, failed map[string]struct{}
+	var copyErrs []error
 	for _, spec := range specs {
+		if spec.System || spec.GrantedWith == "" {
+			continue
+		}
+		if registered == nil {
+			keys, err := s.repo.ListAllPermissionKeys(ctx)
+			if err != nil {
+				return fmt.Errorf("list registered permissions: %w", err)
+			}
+			registered = make(map[string]struct{}, len(keys))
+			for _, k := range keys {
+				registered[k] = struct{}{}
+			}
+			failed = map[string]struct{}{}
+		}
+		if _, done := registered[spec.Key]; done {
+			continue
+		}
+		if err := s.copyGrantOntoCustomRoles(ctx, spec.GrantedWith, spec.Key); err != nil {
+			copyErrs = append(copyErrs, err)
+			failed[spec.Key] = struct{}{}
+		}
+	}
+
+	for _, spec := range specs {
+		if _, retry := failed[spec.Key]; retry {
+			continue
+		}
 		p := &models.Permission{
 			Key:         spec.Key,
 			Module:      spec.Module,
@@ -936,10 +1231,221 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 			return fmt.Errorf("upsert permission %s: %w", spec.Key, err)
 		}
 	}
+	return errors.Join(copyErrs...)
+}
+
+// copyGrantOntoCustomRoles gives key to every custom role holding from, the
+// first time key is registered (iface.PermissionSpec.GrantedWith), and
+// records each change as an authz.role.updated row by the system. A
+// platform-issued grant: written first, then the cache is retired, and a
+// cache wobble never refuses it.
+func (s *Service) copyGrantOntoCustomRoles(ctx context.Context, from, key string) error {
+	var changed []models.Role
+	err := s.writeThenInvalidate(ctx, globalScope(), func() error {
+		var err error
+		changed, err = s.repo.AddPermissionToCustomRoles(ctx, from, key)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("copy %q onto the custom roles holding %q: %w", key, from, err)
+	}
+	for _, role := range changed {
+		s.emitAudit(ctx, role.TenantID, granterSystem, auditActionRoleUpdated, "", auditResourceRole, role.UUID, map[string]any{
+			"name":             role.Name,
+			"permissionsAdded": []string{key},
+			"grantedWith":      from,
+		})
+	}
+	if len(changed) > 0 && s.logger != nil {
+		s.logger.Info("authz: split permission copied onto custom roles",
+			slog.String("permission", key),
+			slog.String("granted_with", from),
+			slog.Int("roles", len(changed)))
+	}
 	return nil
 }
 
 // --- System role seeding ---
+
+// platformUserDirectoryKey gates every read of the platform user
+// directory: GET /v1/users*, /v1/admin/client-users*, another user's
+// profile sections and PIN state — operators and Tier-2 users alike, with
+// their email addresses. It is not a System key: administrator and
+// developer reach it through rule 2b, and the org_* rows keep it, inert
+// at tenant scope. But operator and guest do not get it from the ".read"
+// suffix rule, nor the manager (platformUserAdminKeys): the directory is
+// personal data, not part of the read-only view of the platform. The
+// seeded rows are rewritten at every boot, so a database seeded before
+// the decision loses the key on the next restart. platform.cedar and
+// user.cedar mirror it.
+const platformUserDirectoryKey = "user.read"
+
+// platformUserAdminKeys are the keys that run platform users: the user
+// directory (platformUserDirectoryKey) and creating, inviting and updating
+// operators and Tier-2 users, their roles, status, PIN and password reset
+// included. The manager does not get them from its "no .delete, no .admin"
+// rule: user management stays with administrator and super_admin (and
+// developer, which mirrors administrator outside production). user.delete
+// was never the manager's (suffix rule); user.self and user.avatar.self
+// stay, as for everyone. The seeded rows are rewritten at every boot, so a
+// database seeded before the decision loses the keys on the next restart.
+// platform.cedar and user.cedar mirror it.
+var platformUserAdminKeys = map[string]struct{}{
+	platformUserDirectoryKey: {},
+	"user.create":            {},
+	"user.update":            {},
+}
+
+// managerOmitsTenantAdministration reports whether key administers a
+// tenant — its roles and bindings (authz.*) or its settings, plan and
+// members (tenant.*). They stay off the manager row: inside a tenant they
+// come from the tenant role (org_owner, org_admin), and every route that
+// checks them does so inside a tenant (RequirePermission), so at global
+// scope, the only scope where the row counts for them (rule 2b), they
+// gated nothing.
+func managerOmitsTenantAdministration(key string) bool {
+	return strings.HasPrefix(key, "authz.") || strings.HasPrefix(key, "tenant.")
+}
+
+// tenantMemberDirectoryKey gates GET /v1/tenants/{id}/members: every
+// member of the tenant with their e-mail. Only who manages the tenant
+// reads it: org_owner and org_admin keep it, org_member and org_viewer
+// do not get it from the ".read" suffix rule, and a platform guest never
+// holds it inside a tenant (guestTenantKey). Platform tenant
+// administrators read members through
+// /v1/admin/tenants (system.tenants.admin). The seeded rows are rewritten
+// at every boot, so a database seeded before the decision loses the key
+// on the next restart. tenant_roles.cedar mirrors it.
+const tenantMemberDirectoryKey = "tenant.member.read"
+
+// The four ordered tenant roles of the seeded catalog.
+const (
+	roleOrgViewer = "org_viewer"
+	roleOrgMember = "org_member"
+	roleOrgAdmin  = "org_admin"
+	roleOrgOwner  = "org_owner"
+)
+
+// tenantRoleCarries reports whether the seeded tenant role carries the
+// non-System key of the given class (PermissionSpec.TenantAccess):
+// org_viewer reads; org_member also acts on its own things and works on
+// the tenant's data; org_admin also deletes and administers; org_owner
+// holds everything, the owner-only keys included.
+//
+// A key with no class keeps the suffix rule the roles had before the
+// classes, under which org_member never writes, so a key a module adds
+// without classifying it reaches org_member only if it reads (cmd/server's
+// guard fails on it in this tree). In both cases the member list
+// (tenantMemberDirectoryKey) stays with org_admin and org_owner.
+// tenant_roles.cedar mirrors this through context.tenant_access.
+func tenantRoleCarries(role, key string, class iface.TenantAccess) bool {
+	if class.Valid() {
+		switch role {
+		case roleOrgOwner:
+			return true
+		case roleOrgAdmin:
+			return class != iface.TenantAccessOwner
+		case roleOrgMember:
+			return class == iface.TenantAccessRead || class == iface.TenantAccessSelf || class == iface.TenantAccessWork
+		case roleOrgViewer:
+			return class == iface.TenantAccessRead
+		}
+		return false
+	}
+	reads := strings.HasSuffix(key, ".read") || strings.HasSuffix(key, ".view")
+	switch role {
+	case roleOrgOwner:
+		return true
+	case roleOrgAdmin:
+		return !strings.HasSuffix(key, ".delete")
+	case roleOrgMember:
+		return key != tenantMemberDirectoryKey && (reads ||
+			strings.HasSuffix(key, ".self") || strings.HasSuffix(key, ".own"))
+	case roleOrgViewer:
+		return key != tenantMemberDirectoryKey && reads
+	}
+	return false
+}
+
+// tenantAccessSnapshot copies the declared classes under one read lock.
+func (s *Service) tenantAccessSnapshot() map[string]iface.TenantAccess {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]iface.TenantAccess, len(s.tenantAccess))
+	for k, v := range s.tenantAccess {
+		out[k] = v
+	}
+	return out
+}
+
+// TenantAccessOf returns the declared class of key, or "" when it declares
+// none (a System key, an unknown one, or one left unclassified). Read by
+// the Cedar evaluation as context.tenant_access.
+func (s *Service) TenantAccessOf(key string) iface.TenantAccess {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tenantAccess[key]
+}
+
+// platformFlagsOf reports whether key is platform-reserved (System) and
+// whether its module marks it PlatformRoleGrant, for the Cedar context.
+func (s *Service) platformFlagsOf(key string) (reserved, roleGrant bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, reserved = s.systemPermissionSet[key]
+	_, roleGrant = s.platformRoleGrants[key]
+	return reserved, reserved && roleGrant
+}
+
+// tenantAdminGrantKey is the owner-only key (TenantAccessOwner) that lets a
+// tenant member hand out, change or take away a role that runs the tenant's
+// members and roles — org_admin, org_owner, or a custom role carrying any
+// of tenantAccessGoverningKeys ("org_owner can also set other members as
+// org_admin, which org_admin cannot"). The cascade rule alone no longer
+// tells the two apart once org_admin deletes: the roles differ only by the
+// owner-only keys. The rule reads the role's keys, not its name, so a
+// custom role with org_admin's powers is reserved the same way.
+const tenantAdminGrantKey = "authz.binding.admin"
+
+// tenantAccessGoverningKeys are the keys that decide who is in a tenant and
+// what they may do there: creating, changing and deleting roles, granting
+// and revoking them, inviting and removing members. A role carrying any of
+// them is handed out, changed or taken away only by a holder of
+// tenantAdminGrantKey (tenantAdminGrantAllowed).
+var tenantAccessGoverningKeys = map[string]struct{}{
+	"authz.role.create":    {},
+	"authz.role.update":    {},
+	"authz.role.delete":    {},
+	"authz.binding.create": {},
+	"authz.binding.delete": {},
+	tenantAdminGrantKey:    {},
+	"tenant.member.invite": {},
+	"tenant.member.remove": {},
+}
+
+// tenantAdminGrantAllowed reports whether an actor holding perms inside a
+// tenant may hand out, change or take away a role carrying keys: always
+// when none of keys runs members and roles, otherwise only with
+// tenantAdminGrantKey (or the wildcard). Pure; the cascade rule is checked
+// on its own.
+func tenantAdminGrantAllowed(keys, perms []string) bool {
+	governing := false
+	for _, k := range keys {
+		if _, ok := tenantAccessGoverningKeys[k]; ok {
+			governing = true
+			break
+		}
+	}
+	if !governing {
+		return true
+	}
+	for _, p := range perms {
+		if p == "*" || p == tenantAdminGrantKey {
+			return true
+		}
+	}
+	return false
+}
 
 // SeedSystemRoles creates the six default system roles on first boot. They
 // have tenantId="" and IsSystem=true. Permission lists are derived from the
@@ -952,16 +1458,22 @@ func (s *Service) RegisterPermissions(ctx context.Context, specs []iface.Permiss
 //	  super_admin   — wildcard, full power, can assign every other role
 //	  administrator — all permissions, cannot elevate peers to admin
 //	  developer     — all permissions in dev/staging; .read/.view/.self in prod
-//	  manager       — read/create/update, no delete, no admin
-//	  operator      — read + self-service
-//	  guest         — read-only
+//	  manager       — read/create/update, no delete, no admin, no user management,
+//	                  no platform-reserved key but the PlatformRoleGrant ones,
+//	                  no tenant administration (authz.*, tenant.*)
+//	  operator      — read + self-service at platform level, except the user
+//	                  directory and the platform-reserved keys but the
+//	                  PlatformRoleGrant ones; inside a tenant the tenant
+//	                  role decides
+//	  guest         — read-only, except the user directory and the
+//	                  platform-reserved keys but the PlatformRoleGrant ones
 //
 //	Tenant-level (org roles, granted via tenant-scoped bindings):
 //	  org_owner   — every non-system permission within the tenant
-//	  org_admin   — same as org_owner minus .delete suffixes
-//	  org_member  — .read/.view/.self/.own across the tenant
+//	  org_admin   — every class but owner (tenantRoleCarries)
+//	  org_member  — classes read, self and work, except the member list
 //	  org_billing — billing/payments/subscriptions surface only
-//	  org_viewer  — .read/.view across the tenant
+//	  org_viewer  — class read, except the member list
 //
 // Both groups are seeded as IsSystem=true rows in the global catalog —
 // the org-scoped semantics come from the binding's tenantId, not the
@@ -978,25 +1490,76 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 		return err
 	}
 
-	// Operator: read-only + self-service update permissions
+	// dormantSystemKey reports a System key no seeded platform row below
+	// administrator can convey: rule 2b skips System keys, rule 2c conveys
+	// only the ones a module marks PlatformRoleGrant, and no binding can
+	// point at a platform row inside a tenant (validateBindingScope). Left
+	// on a row such a key is dormant, yet the console's role page, the docs
+	// and Cedar read it as held, so the manager, operator and guest rows
+	// leave it out. The rule reads the flags, not a list, so a System key a
+	// module adds later stays off those rows too.
+	//
+	// One path is not covered by that reasoning: a GLOBAL binding to a
+	// platform row (tenantId "") conveys every key of the row, System keys
+	// included (the global-binding union below is unfiltered on purpose).
+	// Nothing creates one: the binding route always names a tenant, and
+	// EnsureBinding is only called with one. A global binding to the
+	// manager, operator or guest row left in old data would lose these
+	// keys at the next boot reseed — check authz_bindings for tenantId ""
+	// on those role UUIDs before deploying a change to these filters.
+	s.mu.RLock()
+	platformGrant := make(map[string]bool, len(s.systemPermissionSet))
+	for k := range s.systemPermissionSet {
+		_, granted := s.platformRoleGrants[k]
+		platformGrant[k] = granted
+	}
+	s.mu.RUnlock()
+	dormantSystemKey := func(p string) bool {
+		granted, isSystem := platformGrant[p]
+		return isSystem && !granted
+	}
+
+	// Operator: read-only + self-service at platform level. Inside a
+	// tenant the tenant role decides (rule 2b is global scope only):
+	// operator + org_owner writes across the tenant, operator + org_viewer
+	// reads, by design; who must only read gets org_viewer, or the guest
+	// system role.
 	// auth.pin_login has a neutral suffix, so it is
 	// granted by name: field staff on the operator role sign in with a PIN
 	// by default, and an administrator revokes it per user through roles.
+	// The platform user directory is withheld (platformUserDirectoryKey),
+	// and so are the dormant System keys.
 	operator := filter(allKeys, func(p string) bool {
+		if p == platformUserDirectoryKey || dormantSystemKey(p) {
+			return false
+		}
 		return p == "auth.pin_login" || strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".self")
 	})
 
-	// Manager: read + create + update (no admin, no delete)
+	// Manager: read + create + update (no admin, no delete), without
+	// platform user management (platformUserAdminKeys), and only what
+	// reaches it: no dormant System key and no tenant administration key
+	// (managerOmitsTenantAdministration).
 	manager := filter(allKeys, func(p string) bool {
+		if _, userAdmin := platformUserAdminKeys[p]; userAdmin {
+			return false
+		}
+		if dormantSystemKey(p) {
+			return false
+		}
+		if managerOmitsTenantAdministration(p) {
+			return false
+		}
 		if strings.HasSuffix(p, ".delete") || strings.HasSuffix(p, ".admin") {
 			return false
 		}
 		return true
 	})
 
-	// Guest: read-only
+	// Guest: read-only, without the platform user directory (as operator)
+	// and without the dormant System keys.
 	guest := filter(allKeys, func(p string) bool {
-		return strings.HasSuffix(p, ".read")
+		return p != platformUserDirectoryKey && !dormantSystemKey(p) && strings.HasSuffix(p, ".read")
 	})
 
 	// Developer role is environment-gated (D9 of the Org-scoped RBAC plan):
@@ -1034,16 +1597,17 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 	})
 	s.mu.RUnlock()
 
-	orgOwner := nonSystem
-	orgAdmin := filter(nonSystem, func(p string) bool {
-		return !strings.HasSuffix(p, ".delete")
-	})
-	orgMember := filter(nonSystem, func(p string) bool {
-		return strings.HasSuffix(p, ".read") ||
-			strings.HasSuffix(p, ".view") ||
-			strings.HasSuffix(p, ".self") ||
-			strings.HasSuffix(p, ".own")
-	})
+	// The four ordered tenant roles carry what the key's class gives them
+	// (tenantRoleCarries).
+	access := s.tenantAccessSnapshot()
+	tenantRole := func(name string) []string {
+		return filter(nonSystem, func(p string) bool {
+			return tenantRoleCarries(name, p, access[p])
+		})
+	}
+	orgOwner := tenantRole(roleOrgOwner)
+	orgAdmin := tenantRole(roleOrgAdmin)
+	orgMember := tenantRole(roleOrgMember)
 	// org_billing scopes to the three finance-surface modules. Module
 	// prefix matches the catalog naming convention (billing.invoice.read,
 	// payments.transaction.refund, subscriptions.subscription.manage, …).
@@ -1052,22 +1616,20 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 			strings.HasPrefix(p, "payments.") ||
 			strings.HasPrefix(p, "subscriptions.")
 	})
-	orgViewer := filter(nonSystem, func(p string) bool {
-		return strings.HasSuffix(p, ".read") || strings.HasSuffix(p, ".view")
-	})
+	orgViewer := tenantRole(roleOrgViewer)
 
 	roles := []models.Role{
 		{UUID: uuid.NewString(), Name: "super_admin", Description: "Full power — wildcard permission, can assign every role.", Permissions: []string{"*"}, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "administrator", Description: "Organization administrator — all permissions. Cannot elevate peers to administrator or super_admin.", Permissions: allKeys, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "developer", Description: developerDescription, Permissions: developerPermissions, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write, no admin, no delete.", Permissions: manager, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service.", Permissions: operator, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access.", Permissions: guest, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_owner", Description: "Tenant owner — every non-system permission within this tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_admin", Description: "Tenant admin — every non-system permission except deletes. Cannot remove tenant resources.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_member", Description: "Tenant member — read across the tenant plus self/own scopes for personal resources.", Permissions: orgMember, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "manager", Description: "Read/write at platform level, no admin, no delete, no platform user management; inside a tenant the tenant role decides.", Permissions: manager, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "operator", Description: "Read-only + self-service at platform level, without the platform user directory; inside a tenant the tenant role decides.", Permissions: operator, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: "guest", Description: "Read-only access, without the platform user directory.", Permissions: guest, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgOwner, Description: "Tenant owner — every non-system permission within this tenant; the only tenant role that names or removes an org_admin or org_owner, and archives the tenant. Cannot manage modules, other tenants, or platform users.", Permissions: orgOwner, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgAdmin, Description: "Tenant admin — what org_member does, plus deleting, sending campaigns, bulk import and export, settings, members and roles. Cannot name or remove an org_admin or org_owner, nor archive the tenant.", Permissions: orgAdmin, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgMember, Description: "Tenant member — reads and works on the tenant's data. No deletes but of its own things; no settings, members or roles, no sending, bulk import or export, and no member list.", Permissions: orgMember, IsSystem: true, IsActive: true},
 		{UUID: uuid.NewString(), Name: "org_billing", Description: "Tenant billing — billing, payments, and subscriptions surface only.", Permissions: orgBilling, IsSystem: true, IsActive: true},
-		{UUID: uuid.NewString(), Name: "org_viewer", Description: "Tenant viewer — read-only access to every read/view permission.", Permissions: orgViewer, IsSystem: true, IsActive: true},
+		{UUID: uuid.NewString(), Name: roleOrgViewer, Description: "Tenant viewer — read-only access across the tenant, without the member list.", Permissions: orgViewer, IsSystem: true, IsActive: true},
 	}
 
 	for i := range roles {
@@ -1105,7 +1667,21 @@ func (s *Service) SeedSystemRoles(ctx context.Context) error {
 // directly), and this package's own tests are its only users. The
 // catalog and platform-key checks bind every caller, "system" included —
 // see validateCustomRolePermissions.
+//
+// Every refusal leaves a denied authz.role.created row (deniedAuditCode).
 func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input models.CreateRoleInput) (*models.Role, error) {
+	role, err := s.createRole(ctx, tenantID, actor, input)
+	if err != nil {
+		md := map[string]any{}
+		if name := strings.TrimSpace(input.Name); name != "" {
+			md["name"] = name
+		}
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleCreated, auditResourceRole, "", err, md)
+	}
+	return role, err
+}
+
+func (s *Service) createRole(ctx context.Context, tenantID, actor string, input models.CreateRoleInput) (*models.Role, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, ErrRoleNameRequired
@@ -1126,6 +1702,10 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 	if err := s.repo.InsertRole(ctx, role); err != nil {
 		return nil, err
 	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleCreated, "", auditResourceRole, role.UUID, map[string]any{
+		"name":        role.Name,
+		"permissions": perms,
+	})
 	return role, nil
 }
 
@@ -1141,14 +1721,39 @@ func (s *Service) CreateRole(ctx context.Context, tenantID, actor string, input 
 //
 // actor is the UUID of the caller the edit is written on behalf of, and
 // bounds what the role may carry exactly as it does in CreateRole (D21).
-// A patch that does not supply Permissions is not validated against it,
-// so a role already holding a key no module declares any more can still
-// be renamed or disabled. The literal "system" waives the cascade for
-// platform-issued writes; no in-tree caller passes it today.
+// A patch that does not supply Permissions is not validated against the
+// D21 list checks, so a role already holding a key no module declares any
+// more can still be renamed or disabled. A patch that changes what a
+// custom role confers (Permissions or IsActive, either direction) is also
+// checked against the role as it stands (assertRoleChangeable): the actor
+// must cover it, a key no module registers counting for nothing. The
+// literal "system" waives both cascades for platform-issued writes; no
+// in-tree caller passes it today.
+//
+// Every refusal leaves a denied authz.role.updated row (deniedAuditCode).
 func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor string, input models.UpdateRoleInput) (*models.Role, error) {
+	existing, written, err := s.updateRole(ctx, tenantID, roleUUID, actor, input)
+	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleUpdated, auditResourceRole, roleUUID, err,
+			deniedRoleMetadata(existing, err))
+		return nil, err
+	}
+	if !written {
+		return existing, nil
+	}
+	// Read back outside updateRole: the write is done and has its row, so a
+	// failure here (a concurrent delete answering not found) is not a
+	// refusal and must not add a denied row.
+	return s.repo.GetRoleByUUID(ctx, roleUUID)
+}
+
+// updateRole is UpdateRole without the denied row and the read-back. It
+// returns the role as it stood (for the denied row, or as the answer to a
+// patch that changes nothing) and whether a write happened.
+func (s *Service) updateRole(ctx context.Context, tenantID, roleUUID, actor string, input models.UpdateRoleInput) (*models.Role, bool, error) {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// Tenant-scope guard: a custom role may only be edited from within its own
@@ -1157,12 +1762,12 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// B's custom role. System roles (TenantID=="") are global platform config and
 	// keep the immutable-except-IsActive behaviour enforced just below.
 	if !existing.IsSystem && existing.TenantID != tenantID {
-		return nil, repository.ErrNotFound
+		return existing, false, errRoleNotInTenant
 	}
 
 	touchesImmutable := input.Name != nil || input.Description != nil || input.Permissions != nil
 	if existing.IsSystem && touchesImmutable {
-		return nil, ErrSystemRoleImmutable
+		return existing, false, ErrSystemRoleImmutable
 	}
 
 	// IsActive is the one field a system row still exposes, and on a system
@@ -1178,7 +1783,22 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	// does not.
 	if existing.IsSystem && input.IsActive != nil {
 		if err := s.assertPlatformAdmin(ctx, actor); err != nil {
-			return nil, err
+			return existing, false, err
+		}
+	}
+
+	// A patch that changes what a custom role confers — its permissions
+	// or its active state — reaches every holder: dropping a key or
+	// disabling the role lowers them, re-enabling it grants again. The
+	// D21 validator below checks the actor against the NEW list only, so
+	// the role as it stands is checked here (the cascade rule read
+	// backwards). A pure addition was already covered by the validator: a
+	// superset of the old list that the actor covers covers the old list
+	// too. A rename or a new description changes no verdict and is not
+	// checked.
+	if !existing.IsSystem && (input.Permissions != nil || input.IsActive != nil) {
+		if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
+			return existing, false, err
 		}
 	}
 
@@ -1186,7 +1806,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
 		if name == "" {
-			return nil, ErrRoleNameRequired
+			return existing, false, ErrRoleNameRequired
 		}
 		fields["name"] = name
 	}
@@ -1200,7 +1820,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		// (edge case 13).
 		perms, err := s.validateCustomRolePermissions(ctx, tenantID, actor, input.Permissions)
 		if err != nil {
-			return nil, err
+			return existing, false, err
 		}
 		fields["permissions"] = perms
 		// The direction of this patch (P25), from the two lists already
@@ -1223,7 +1843,7 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	}
 
 	if len(fields) == 0 {
-		return existing, nil
+		return existing, false, nil
 	}
 
 	// The generation bump lands HERE, not at the top of the method: every
@@ -1251,6 +1871,8 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 	//     nothing in the evaluator reads a role's name, so retiring on
 	//     these was two platform-wide flushes for a patch that could not
 	//     move a single verdict.
+	// Described before the write, from the role as it stands.
+	auditMD := roleUpdateAuditMetadata(existing, fields, input)
 	touchesVerdicts := input.Permissions != nil || input.IsActive != nil
 	mutate := func() error { return s.repo.UpdateRoleFields(ctx, roleUUID, fields) }
 	var werr error
@@ -1263,10 +1885,45 @@ func (s *Service) UpdateRole(ctx context.Context, tenantID, roleUUID, actor stri
 		werr = s.withGeneration(ctx, globalScope(), mutate)
 	}
 	if werr != nil {
-		return nil, werr
+		return existing, false, werr
 	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleUpdated, "", auditResourceRole, roleUUID, auditMD)
 
-	return s.repo.GetRoleByUUID(ctx, roleUUID)
+	return existing, true, nil
+}
+
+// assertRoleChangeable refuses a change to what a custom role confers — a
+// permission patch, an isActive patch, a delete — by an actor whose
+// effective permissions in the tenant do not cover the role as it stands,
+// weighed as tenantRoleCoveredBy weighs a held role (platform-only keys and
+// "*" dropped; an inactive role still counts). Without it an org_admin, who
+// holds authz.role.update but not the owner-only keys, could strip
+// tenant.delete from a role it could never have granted, or disable it,
+// lowering every holder; and anyone with authz.role.delete could delete such a role,
+// taking its bindings with it. Returns ErrRoleNotChangeable (403
+// authz.role_not_changeable).
+//
+// Exempt: a platform tenant administrator (system.tenants.admin) and the
+// in-process "system" sentinel (no request can spell it: roleActor maps it
+// to ""). An empty actor is ErrGranterRequired, never a waiver. An actor
+// who holds the role covers it by construction, so a member can still
+// change a role of their own.
+func (s *Service) assertRoleChangeable(ctx context.Context, tenantID, actor string, role *models.Role) error {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return ErrGranterRequired
+	}
+	if actor == granterSystem || s.isPlatformTenantAdmin(ctx, actor) {
+		return nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	if !s.tenantRoleCoveredBy(role, perms) {
+		return ErrRoleNotChangeable
+	}
+	return nil
 }
 
 // assertPlatformAdmin refuses an actor who is not a platform
@@ -1334,6 +1991,212 @@ func (s *Service) GetRoleByName(ctx context.Context, tenantID, name string) (*mo
 	return s.repo.GetRoleByName(ctx, tenantID, name)
 }
 
+// IsAssignableTenantRole reports whether a membership may carry roleName:
+// an active role of the global catalog that is not one of the six platform
+// system roles — in practice the seeded org_* roles. Tenant custom roles are
+// not listed here: the tenant module binds by name against the global
+// catalog only (see the OwnerRoleBinder hook in module.go). Wired into the
+// tenant module as its role validator, so an invite, an attach or a role
+// change can no longer stamp a label like "super_admin" on a membership
+// that no binding backs. An unknown name is (false, nil); only a lookup
+// failure is an error.
+func (s *Service) IsAssignableTenantRole(ctx context.Context, roleName string) (bool, error) {
+	roleName = strings.TrimSpace(roleName)
+	if roleName == "" {
+		return false, nil
+	}
+	role, err := s.GetRoleByName(ctx, "", roleName)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return role.IsActive && !isPlatformSystemRole(role), nil
+}
+
+// CanGrantTenantRole reports whether actor may hand roleName (a role of the
+// global catalog) to somebody in tenantID: the same cascade rule
+// CreateBinding applies — the actor's effective permissions in that tenant
+// must cover every permission the role carries — with one exemption, a
+// platform tenant administrator (system.tenants.admin, the gate of the
+// /v1/admin/tenants surface), who may grant any tenant role. The tenant
+// module checks it on invites: accepting an invite binds the role as the
+// "system" granter, which skips the cascade, so the check has to happen
+// against the inviter. An empty actor or an unknown role is (false, nil).
+func (s *Service) CanGrantTenantRole(ctx context.Context, actor, tenantID, roleName string) (bool, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || actor == granterSystem || tenantID == "" {
+		return false, nil
+	}
+	if ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin); err == nil && ok {
+		return true, nil
+	}
+	role, err := s.GetRoleByName(ctx, "", strings.TrimSpace(roleName))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: resolve granter perms: %w", err)
+	}
+	if err := validateBindingCascade(role, perms); err != nil {
+		if errors.Is(err, ErrInsufficientPermissionsToGrant) {
+			return false, nil
+		}
+		return false, err
+	}
+	return tenantAdminGrantAllowed(role.Permissions, perms), nil
+}
+
+// CanRemoveTenantMember reports whether actor may take target out of
+// tenantID: the cascade rule read backwards. The actor's effective
+// permissions in the tenant must cover every role target holds there through
+// a tenant-scoped binding, so whoever could not grant a member's role cannot
+// remove that member either — without it an org_admin, who cannot grant
+// org_owner, could still evict an org_owner (and, through
+// tenantAdminGrantAllowed, another org_admin). Exemptions: a member may always
+// remove themselves, and a platform tenant administrator
+// (system.tenants.admin) may remove anyone. Inactive roles are checked too
+// (re-activating one would hand its permissions back); a binding whose role
+// no longer exists confers nothing and is skipped. Each role is weighed by
+// what it can confer in the tenant (tenantRoleCoveredBy): platform-only
+// keys and "*" are dropped first, as GetEffectivePermissions drops them
+// from a tenant-scoped binding, and so are keys no module registers any
+// more, so stale data cannot make a member unremovable. An empty actor or
+// the "system" sentinel is (false, nil).
+func (s *Service) CanRemoveTenantMember(ctx context.Context, actor, tenantID, target string) (bool, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" || actor == granterSystem || tenantID == "" {
+		return false, nil
+	}
+	if actor == strings.TrimSpace(target) {
+		return true, nil
+	}
+	if s.isPlatformTenantAdmin(ctx, actor) {
+		return true, nil
+	}
+	bindings, err := s.repo.ListActiveBindingsForUser(ctx, target, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: load member bindings: %w", err)
+	}
+	if len(bindings) == 0 {
+		return true, nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	for _, b := range bindings {
+		role, err := s.repo.GetRoleByUUID(ctx, b.RoleUUID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				continue
+			}
+			return false, err
+		}
+		// A custom role of another tenant conveys nothing here
+		// (ignoreCrossTenantBinding), so it weighs nothing either.
+		if !roleInBindingTenant(role, tenantID) {
+			continue
+		}
+		if !s.tenantRoleCoveredBy(role, perms) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// tenantRoleCoveredBy reports whether perms (an actor's effective
+// permissions in a tenant) cover what role can confer there: the cascade
+// rule's question, asked of a role somebody already holds. The role is
+// weighed by what it can open in the tenant, so stale data cannot make a
+// role, or the member holding it, untouchable:
+//
+//   - platform-only keys and "*" are dropped, as GetEffectivePermissions
+//     drops them from a tenant-scoped binding;
+//   - a key no module registers any more (the residue of a removed
+//     module) is dropped too: no route checks it. Only while the catalog
+//     is loaded — with an empty catalog nothing is dropped, so the check
+//     fails closed rather than open.
+//
+// Its active state is deliberately ignored: an inactive role hands its
+// permissions back the moment it is re-enabled.
+func (s *Service) tenantRoleCoveredBy(role *models.Role, perms []string) bool {
+	// Pure in-memory filtering, no I/O: safe to do under the read lock.
+	s.mu.RLock()
+	conferred := &models.Role{Permissions: filter(role.Permissions, func(p string) bool {
+		if p == "*" {
+			return false
+		}
+		if _, isSystem := s.systemPermissionSet[p]; isSystem {
+			return false
+		}
+		if len(s.allPermissionSet) > 0 {
+			if _, known := s.allPermissionSet[p]; !known {
+				return false
+			}
+		}
+		return true
+	})}
+	s.mu.RUnlock()
+	return validateBindingCascade(conferred, perms) == nil && tenantAdminGrantAllowed(conferred.Permissions, perms)
+}
+
+// GrantableRoleIDs returns the UUIDs of the roles actor may grant in
+// tenantID through a binding, with the checks validateBindingGrant runs:
+// an active role of this tenant or of the catalog, not a platform role,
+// covered by the actor's permissions there (the cascade rule) and, for a role
+// that runs members and roles, with tenantAdminGrantKey. Never nil, so the
+// list answers [] rather than null.
+func (s *Service) GrantableRoleIDs(ctx context.Context, actor, tenantID string, roles []models.Role) ([]string, error) {
+	grantable, _, err := s.RoleGrantAbility(ctx, actor, tenantID, roles)
+	return grantable, err
+}
+
+// RoleGrantAbility returns, among roles, the UUIDs actor may grant in
+// tenantID (GrantableRoleIDs) and those whose bindings actor may revoke from
+// another member there — the check assertBindingRevocable runs, which
+// ignores the role's active state. A platform tenant administrator revokes
+// any. Neither list is nil.
+func (s *Service) RoleGrantAbility(ctx context.Context, actor, tenantID string, roles []models.Role) (grantable, revocable []string, err error) {
+	grantable, revocable = []string{}, []string{}
+	actor = strings.TrimSpace(actor)
+	if actor == "" || tenantID == "" {
+		return grantable, revocable, nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("authz: resolve granter perms: %w", err)
+	}
+	platformAdmin := s.isPlatformTenantAdmin(ctx, actor)
+	for i := range roles {
+		role := &roles[i]
+		if !roleInBindingTenant(role, tenantID) || validateBindingScope(role, tenantID) != nil {
+			continue
+		}
+		if platformAdmin || s.tenantRoleCoveredBy(role, perms) {
+			revocable = append(revocable, role.UUID)
+		}
+		if !role.IsActive || validateBindingCascade(role, perms) != nil || !tenantAdminGrantAllowed(role.Permissions, perms) {
+			continue
+		}
+		grantable = append(grantable, role.UUID)
+	}
+	return grantable, revocable, nil
+}
+
+// isPlatformTenantAdmin reports whether actor holds system.tenants.admin,
+// the gate of the /v1/admin/tenants surface: the one exemption the backward
+// cascade checks share. A lookup error is a plain "no".
+func (s *Service) isPlatformTenantAdmin(ctx context.Context, actor string) bool {
+	ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin)
+	return err == nil && ok
+}
+
 func (s *Service) ListRoles(ctx context.Context, tenantID string) ([]models.Role, error) {
 	if err := s.ensureSeeded(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("authz ensureSeeded failed",
@@ -1383,19 +2246,37 @@ func (s *Service) ensureSeeded(ctx context.Context) error {
 // ends up refused (system role), the binding cleanup will have been a
 // no-op because nothing is bound to a system role via this UUID unless an
 // operator did it explicitly, and in that case we'd want them gone anyway.
-func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID string) error {
+//
+// Every refusal leaves a denied authz.role.deleted row (deniedAuditCode).
+func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID, actor string) error {
+	existing, err := s.deleteRole(ctx, tenantID, roleUUID, actor)
+	if err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionRoleDeleted, auditResourceRole, roleUUID, err,
+			deniedRoleMetadata(existing, err))
+	}
+	return err
+}
+
+// deleteRole is DeleteRole without the denied row. It returns the role as
+// it stood, for that row.
+func (s *Service) deleteRole(ctx context.Context, tenantID, roleUUID, actor string) (*models.Role, error) {
 	existing, err := s.repo.GetRoleByUUID(ctx, roleUUID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if existing.IsSystem {
-		return ErrSystemRoleImmutable
+		return existing, ErrSystemRoleImmutable
 	}
 	// Tenant-scope guard: only a custom role owned by the acting tenant may be
 	// deleted here — otherwise the {tenantId} path was decorative and a member of
 	// tenant A could delete tenant B's role (cascading B's bindings).
 	if existing.TenantID != tenantID {
-		return repository.ErrNotFound
+		return existing, errRoleNotInTenant
+	}
+	// Whoever could not grant the role cannot delete it from under its
+	// holders (the cascade rule read backwards).
+	if err := s.assertRoleChangeable(ctx, tenantID, actor, existing); err != nil {
+		return existing, err
 	}
 	// A role delete is a REVOCATION: every binding pointing at it goes
 	// with it. Write-then-report, never a refusal (D27 as amended by
@@ -1403,8 +2284,10 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID string) err
 	// indefinitely, where writing leaves a stale verdict for at most the
 	// 60s TTL. The cascade delete and the role delete are one mutation
 	// for invalidation purposes, so both sit inside the closure.
-	return s.writeThenInvalidate(ctx, globalScope(), func() error {
-		removed, err := s.repo.DeleteBindingsByRoleUUID(ctx, roleUUID)
+	var removed int64
+	if err := s.writeThenInvalidate(ctx, globalScope(), func() error {
+		var err error
+		removed, err = s.repo.DeleteBindingsByRoleUUID(ctx, roleUUID)
 		if err != nil {
 			return fmt.Errorf("cascade bindings: %w", err)
 		}
@@ -1414,7 +2297,15 @@ func (s *Service) DeleteRole(ctx context.Context, tenantID, roleUUID string) err
 				slog.Int64("bindings", removed))
 		}
 		return s.repo.DeleteRole(ctx, roleUUID)
+	}); err != nil {
+		return existing, err
+	}
+	s.emitAudit(ctx, tenantID, actor, auditActionRoleDeleted, "", auditResourceRole, roleUUID, map[string]any{
+		"name":            existing.Name,
+		"permissions":     slices.Clone(existing.Permissions),
+		"bindingsRemoved": removed,
 	})
+	return existing, nil
 }
 
 func (s *Service) ListPermissions(ctx context.Context) ([]models.Permission, error) {
@@ -1448,28 +2339,44 @@ func (s *Service) validateBindingGrant(ctx context.Context, tenantID, grantedBy 
 	if err != nil {
 		return nil, err
 	}
+	// Tenant rule: inside a tenant a binding takes a role of the global
+	// catalog or a custom role of that same tenant, never one of another
+	// tenant — whoever manages that tenant could widen it afterwards, past
+	// the cascade rule below, and reach this one. A global binding takes
+	// catalog roles only: the separation rule below tells platform roles
+	// apart by name, and a custom role may be named "manager". Answered as
+	// a role that does not exist, and before the active check, so the
+	// answer reveals nothing about roles elsewhere.
+	if !roleInBindingTenant(role, tenantID) {
+		return nil, errRoleNotInTenant
+	}
+	// From here on a refusal returns the role with the error, for the
+	// denied row (emitGrantDenied); a role of another tenant never does.
 	if !role.IsActive {
-		return nil, ErrRoleInactive
+		return role, ErrRoleInactive
 	}
 	// Separation rule: system roles only via global bindings, tenant-scope
 	// roles only via tenant-scoped bindings. Applies always, even to the
 	// "system" sentinel granter — a platform-issued auto-grant must still
 	// respect the tier discipline.
 	if err := validateBindingScope(role, tenantID); err != nil {
-		return nil, err
+		return role, err
 	}
 	// Cascade rule: caller cannot grant a role whose permissions exceed
 	// their own. Bypassed for the platform-issued "system" granter.
 	if grantedBy == "" {
-		return nil, ErrGranterRequired
+		return role, ErrGranterRequired
 	}
 	if grantedBy != granterSystem {
 		granterPerms, err := s.GetEffectivePermissions(ctx, grantedBy, tenantID)
 		if err != nil {
-			return nil, fmt.Errorf("authz: resolve granter perms: %w", err)
+			return role, fmt.Errorf("authz: resolve granter perms: %w", err)
 		}
 		if err := validateBindingCascade(role, granterPerms); err != nil {
-			return nil, err
+			return role, err
+		}
+		if tenantID != "" && !tenantAdminGrantAllowed(role.Permissions, granterPerms) {
+			return role, ErrTenantAdminGrantReserved
 		}
 	}
 	return role, nil
@@ -1497,10 +2404,23 @@ func (s *Service) afterBindingGrant(ctx context.Context, userUUID, roleName stri
 	}
 }
 
+// CreateBinding grants a role to a user in a tenant. Every refusal leaves a
+// denied authz.binding.granted row (emitGrantDenied).
 func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, error) {
+	b, role, err := s.createBinding(ctx, tenantID, grantedBy, input)
+	if err != nil {
+		s.emitGrantDenied(ctx, tenantID, grantedBy, input, role, err)
+		return nil, err
+	}
+	return b, nil
+}
+
+// createBinding is CreateBinding without the denied row. It also returns
+// the role validateBindingGrant resolved, for that row.
+func (s *Service) createBinding(ctx context.Context, tenantID, grantedBy string, input models.CreateBindingInput) (*models.Binding, *models.Role, error) {
 	role, err := s.validateBindingGrant(ctx, tenantID, grantedBy, input)
 	if err != nil {
-		return nil, err
+		return nil, role, err
 	}
 	b := &models.Binding{
 		UUID:      uuid.NewString(),
@@ -1541,10 +2461,15 @@ func (s *Service) CreateBinding(ctx context.Context, tenantID, grantedBy string,
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, role, err
 	}
 	s.afterBindingGrant(ctx, input.UserUUID, role.Name)
-	return b, nil
+	md := map[string]any{"userUUID": b.UserUUID, "roleUUID": b.RoleUUID, "roleName": b.RoleName}
+	if b.ExpiresAt != nil {
+		md["expiresAt"] = *b.ExpiresAt
+	}
+	s.emitAudit(ctx, tenantID, grantedBy, auditActionBindingGranted, "", auditResourceBinding, b.UUID, md)
+	return b, role, nil
 }
 
 // EnsureBinding grants the (tenantID, input.UserUUID, input.RoleUUID) tuple
@@ -1609,10 +2534,160 @@ func (s *Service) ListBindings(ctx context.Context, tenantID string) ([]models.B
 // keeps a miss free — the repo reports ErrNotFound, the closure returns
 // it, and nothing is retired, so a caller cannot flush every user's
 // verdicts by revoking UUIDs that do not exist.
-func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid string) error {
-	return s.writeThenInvalidate(ctx, globalScope(), func() error {
+//
+// The primary owner's org_owner binding is protected: only an actor holding
+// system.tenants.admin (the gate of the /v1/admin/tenants surface) may revoke
+// it — see assertPrimaryOwnerRevocable. Any other member's binding is
+// revocable only by an actor who could grant its role — see
+// assertBindingRevocable.
+func (s *Service) DeleteBinding(ctx context.Context, tenantID, uuid, actor string) error {
+	md := s.bindingAuditMetadata(ctx, tenantID, uuid)
+	if err := s.assertPrimaryOwnerRevocable(ctx, tenantID, uuid, actor); err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
+		return err
+	}
+	if err := s.assertBindingRevocable(ctx, tenantID, uuid, actor); err != nil {
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
+		return err
+	}
+	if err := s.writeThenInvalidate(ctx, globalScope(), func() error {
 		return s.repo.DeleteBinding(ctx, tenantID, uuid)
-	})
+	}); err != nil {
+		// A binding that is not in this tenant: authz.binding_not_found.
+		s.emitDenied(ctx, tenantID, actor, auditActionBindingRevoked, auditResourceBinding, uuid, err, md)
+		return err
+	}
+	s.emitAudit(ctx, tenantID, actor, auditActionBindingRevoked, "", auditResourceBinding, uuid, md)
+	return nil
+}
+
+// assertBindingRevocable is the cascade rule read backwards for a single
+// revocation, as CanRemoveTenantMember reads it for a removal: the actor's
+// effective permissions in the tenant must cover the role of the binding
+// being revoked, otherwise ErrBindingNotRevocable (403
+// authz.binding_not_revocable). Without it anyone holding
+// authz.binding.delete through a custom tenant role could strip an
+// org_owner of their role.
+//
+// Exempt: a member giving up a binding of their own, a platform tenant
+// administrator (system.tenants.admin), and the in-process "system"
+// sentinel (no request can spell it: the handler maps it to ""). A binding
+// that confers nothing — expired, or pointing at a deleted role — is
+// revocable by whoever passed the route gate; an inactive role still counts.
+// An empty actor is ErrGranterRequired, never a waiver. A binding that is
+// not in the tenant falls through, so the repository answers its usual
+// ErrNotFound.
+func (s *Service) assertBindingRevocable(ctx context.Context, tenantID, bindingUUID, actor string) error {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return ErrGranterRequired
+	}
+	if actor == granterSystem {
+		return nil
+	}
+	// No tenantID == "" shortcut: the repository deletes by (uuid,
+	// tenantId), so an empty tenant would reach a GLOBAL binding, and the
+	// check below weighs it at global scope like any other.
+	bindings, err := s.repo.ListBindingsByTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: load binding before revoke: %w", err)
+	}
+	var target *models.Binding
+	for i := range bindings {
+		if bindings[i].UUID == bindingUUID {
+			target = &bindings[i]
+			break
+		}
+	}
+	if target == nil || target.UserUUID == actor {
+		return nil
+	}
+	if target.ExpiresAt != nil && !target.ExpiresAt.After(time.Now()) {
+		return nil
+	}
+	if s.isPlatformTenantAdmin(ctx, actor) {
+		return nil
+	}
+	role, err := s.repo.GetRoleByUUID(ctx, target.RoleUUID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	// A binding to a custom role of another tenant confers nothing
+	// (ignoreCrossTenantBinding): revocable like one to a deleted role.
+	if !roleInBindingTenant(role, tenantID) {
+		return nil
+	}
+	perms, err := s.GetEffectivePermissions(ctx, actor, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve actor perms: %w", err)
+	}
+	if !s.tenantRoleCoveredBy(role, perms) {
+		return ErrBindingNotRevocable
+	}
+	return nil
+}
+
+// assertPrimaryOwnerRevocable refuses revoking the org_owner binding of the
+// tenant's primary owner (tenant.OwnerUserUUID) unless the actor is a
+// platform tenant administrator. Without it an org_owner — who holds
+// authz.binding.delete — could strip the primary owner of their role from
+// inside the tenant; the console only hid the button.
+//
+// Only the global catalog's org_owner row counts: a tenant custom role that
+// happens to be named org_owner is not the owner role, grants only what its
+// own permission list says, and is not protected.
+// A binding that is not found falls through, so the repo answers its usual
+// ErrNotFound. A lookup that cannot name the owner fails closed for an
+// org_owner binding only: every other revocation never consults it. A nil
+// lookup (tenant module not wired, unit tests) disables the guard.
+func (s *Service) assertPrimaryOwnerRevocable(ctx context.Context, tenantID, bindingUUID, actor string) error {
+	if s.lookupTenantOwner == nil || tenantID == "" {
+		return nil
+	}
+	bindings, err := s.repo.ListBindingsByTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: load binding before revoke: %w", err)
+	}
+	var target *models.Binding
+	for i := range bindings {
+		if bindings[i].UUID == bindingUUID {
+			target = &bindings[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	role, err := s.repo.GetRoleByUUID(ctx, target.RoleUUID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("authz: load role before revoke: %w", err)
+	}
+	if role.Name != tenantOwnerRoleName || role.TenantID != "" {
+		return nil
+	}
+	owner, err := s.lookupTenantOwner(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("authz: resolve the tenant's primary owner: %w", err)
+	}
+	if owner == "" || owner != target.UserUUID {
+		return nil
+	}
+	if actor == granterSystem {
+		return nil
+	}
+	if actor != "" {
+		ok, err := s.HasPermission(ctx, actor, "", permTenantsAdmin)
+		if err == nil && ok {
+			return nil
+		}
+	}
+	return ErrPrimaryOwnerProtected
 }
 
 // RemoveBindingsByTenant drops every binding scoped to the given tenant
@@ -2116,6 +3191,16 @@ func validateBindingScope(role *models.Role, tenantID string) error {
 		return ErrTenantRoleNotGrantableGlobally
 	}
 	return nil
+}
+
+// roleInBindingTenant reports whether a binding scoped to tenantID ("" for
+// a global binding) may point at role: a role of the global catalog
+// (tenantId "") or a custom role of that same tenant. The single answer the
+// write path (validateBindingGrant) and every read of a binding's role
+// share, so a binding to a custom role of another tenant is refused when
+// written and conveys nothing if one is already in the data.
+func roleInBindingTenant(role *models.Role, tenantID string) bool {
+	return role != nil && (role.TenantID == "" || role.TenantID == tenantID)
 }
 
 // validateBindingCascade enforces the cascade rule: every permission the

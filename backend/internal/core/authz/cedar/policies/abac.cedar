@@ -59,8 +59,9 @@ forbid (
 // public-IP forbid below did not name them).
 //
 // User management without a second factor: refused to the platform roles
-// that can write users (super_admin, administrator, manager) on every
-// user-admin key, reads included, as system.users.admin was.
+// that can write users (super_admin, administrator) on every user-admin
+// key, reads included, as system.users.admin was. The manager left the
+// list: it holds none of the keys.
 @id("abac.require_mfa_for_user_admin")
 forbid (
     principal,
@@ -73,8 +74,7 @@ forbid (
      action == Action::"user.delete") &&
     principal has system_role &&
     (principal.system_role == "super_admin" ||
-     principal.system_role == "administrator" ||
-     principal.system_role == "manager") &&
+     principal.system_role == "administrator") &&
     principal.mfa_enrolled == false
 };
 

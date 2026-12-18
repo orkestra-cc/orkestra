@@ -63,6 +63,26 @@ export interface ModuleManifest {
   name: string;
   /** Returns route objects for this module (components use React.lazy inside) */
   routes: () => RouteObject[];
+  /**
+   * The permissions each route of `routes()` asks, keyed by the route's
+   * path exactly as `routes()` writes it; holding any one opens the page.
+   * The route guard and the menu read the same entry, so a menu item
+   * (backend NavItems) is shown only when its page opens
+   * (modules/routeAccess.ts). Use the backend's own keys, evaluated in the
+   * active org; a page behind a System key may also list the platform role
+   * names that carry it.
+   */
+  routePermissions?: Record<string, string[]>;
+  /**
+   * For a caller who cannot read the admin module list, the module counts as
+   * active for its `contributions` while the backend serves one of its menu
+   * items, even when `routePermissions` hides that item from the caller:
+   * for a module whose pages are reserved (to administrators, say) but whose
+   * contributions serve a wider audience, each still behind its own
+   * `permission`. Without it a module is active only while one of its items
+   * is visible (modules/useActiveModuleNames.ts).
+   */
+  contributionsFollowServedNavigation?: boolean;
   /** Optional app-wide surface, mounted only while this module is visible. */
   globalOverlay?: LazyExoticComponent<ComponentType>;
   /** Optional top-navbar action, mounted only while this module is visible. */

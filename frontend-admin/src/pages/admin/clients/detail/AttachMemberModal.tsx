@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Form, Modal, Spinner } from 'react-bootstrap';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
+import { resolveErrorMessage } from 'helpers/errorMessage';
 import { type Org, useAttachOrgMemberAdminMutation } from 'store/api/tenantApi';
 
 interface Props {
@@ -21,6 +22,10 @@ const ROLE_VALUES = [
   'org_admin',
   'org_owner'
 ] as const;
+
+// The owner flag is only accepted alongside this role (the backend answers
+// 422 tenant.owner_flag_requires_owner_role otherwise).
+const OWNER_ROLE = 'org_owner';
 
 /**
  * AttachMemberModal — operator-side direct grant for tenant memberships.
@@ -170,7 +175,14 @@ const AttachMemberModal: React.FC<Props> = ({ org, show, onHide }) => {
             <Form.Label className="fs-10">
               {t('adminClients.attachMember.labelRole')}
             </Form.Label>
-            <Form.Select value={role} onChange={e => setRole(e.target.value)}>
+            <Form.Select
+              value={role}
+              onChange={e => {
+                setRole(e.target.value);
+                // The owner flag only travels with org_owner.
+                if (e.target.value !== OWNER_ROLE) setIsOwner(false);
+              }}
+            >
               {ROLE_VALUES.map(v => (
                 <option key={v} value={v}>
                   {t('adminClients.attachMember.roleOption', {
@@ -188,6 +200,7 @@ const AttachMemberModal: React.FC<Props> = ({ org, show, onHide }) => {
               id="attach-isowner"
               label={t('adminClients.attachMember.labelIsOwner')}
               checked={isOwner}
+              disabled={role !== OWNER_ROLE}
               onChange={e => setIsOwner(e.target.checked)}
             />
             <Form.Text className="text-muted fs-11">
@@ -223,9 +236,13 @@ interface ErrorLabels {
 
 function extractError(err: unknown, labels: ErrorLabels): string {
   if (err && typeof err === 'object' && 'data' in err) {
-    const data = (err as { data?: { detail?: string; title?: string } }).data;
-    if (data?.detail) return data.detail;
-    if (data?.title) return data.title;
+    const data = (
+      err as { data?: { code?: string; detail?: string; title?: string } }
+    ).data;
+    // A code the console translates (errors.<code>) wins over the detail.
+    if (data?.code || data?.detail || data?.title) {
+      return resolveErrorMessage(data, data?.title || labels.generic);
+    }
   }
   if (err && typeof err === 'object' && 'status' in err) {
     const status = (err as { status?: number | string }).status;

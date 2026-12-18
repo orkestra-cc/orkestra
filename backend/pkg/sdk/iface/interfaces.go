@@ -241,12 +241,66 @@ type PINCredentialStore interface {
 	ClearFailedPINs(ctx context.Context, userUUID string) error
 }
 
+// PINAttemptReserver is an optional companion of PINCredentialStore,
+// resolved by the auth module with a type assertion on the same store
+// (additive: a store without it keeps working, with the weaker
+// RecordFailedPIN reservation and one WARN at wiring).
+type PINAttemptReserver interface {
+	// ReserveFailedPIN is RecordFailedPIN bound to the PIN hash the
+	// sign-in read: it increments PINFailedCount and returns the NEW value
+	// only while the stored hash is still expectedHash, in one atomic
+	// write. ErrPINChanged when the PIN was removed or replaced meanwhile:
+	// nothing is counted, so an attempt that started before the change is
+	// never verified against a PIN that is gone and never restarts the
+	// counter a removal cleared or a new PIN reset. ErrUserNotFound for a
+	// missing or deleted row.
+	ReserveFailedPIN(ctx context.Context, userUUID, expectedHash string) (int, error)
+}
+
+// LoginAttemptReserver is an optional companion of UserProvider, resolved
+// by the auth module with a type assertion on the tier's provider
+// (additive: UserProvider is implemented by forks and stays additive-only;
+// a provider without it keeps the unbound RecordFailedLogin path, with one
+// WARN at wiring). It binds the durable password lockout
+// (FailedLoginCount/LockedUntil) to the attempt that reads it, so a
+// parallel burst of sign-ins cannot all be verified on the same count.
+type LoginAttemptReserver interface {
+	// ReserveFailedLogin counts one password attempt BEFORE it is
+	// verified: it increments FailedLoginCount and returns the NEW value
+	// only while the stored password hash is still expectedHash, the one
+	// the attempt read, in one atomic write. ErrPasswordChanged when the
+	// password was replaced or removed meanwhile (nothing counted);
+	// ErrUserNotFound for a missing or deleted row.
+	ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error)
+	// ReleaseFailedLogin takes back reservation number attempt of a
+	// password that verified: it decrements FailedLoginCount while the
+	// hash is still expectedHash and the count is at least attempt. A run
+	// that ended since (a success, a cleared lock) is left alone.
+	ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error
+	// LockLogin sets LockedUntil while the hash is still expectedHash, the
+	// count is at least attempt and no lock is live: a failed attempt
+	// never locks a newer password, never re-locks an account whose run a
+	// success or an expired-lock clear ended since, and never extends a
+	// live lock.
+	LockLogin(ctx context.Context, userUUID, expectedHash string, attempt int, until time.Time) error
+	// ClearExpiredLoginLock resets FailedLoginCount and removes LockedUntil
+	// only while LockedUntil is still expired, the value the attempt read:
+	// the requests of a burst that all read the same expired lock clear it
+	// once, instead of each restarting the count at zero.
+	ClearExpiredLoginLock(ctx context.Context, userUUID string, expired time.Time) error
+}
+
+// ErrPasswordChanged reports that a conditional password-lockout write
+// (LoginAttemptReserver) found another password hash than the one it was
+// bound to.
+var ErrPasswordChanged = errors.New("password changed since it was read")
+
 // ErrUsernameAmbiguous reports that more than one live user of a tier
 // carries the same username, so a username-keyed sign-in cannot pick one.
 var ErrUsernameAmbiguous = errors.New("username matches more than one user")
 
-// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN)
-// found another PIN hash than the one it was bound to.
+// ErrPINChanged reports that a conditional PIN write (ClearPIN, LockPIN,
+// ReserveFailedPIN) found another PIN hash than the one it was bound to.
 var ErrPINChanged = errors.New("pin changed since it was read")
 
 // ---------------------------------------------------------------------------
@@ -946,6 +1000,65 @@ type PermissionSpec struct {
 	// System marks the permission as granted globally by system roles
 	// (platform-wide, not org-scoped). E.g. "system.modules.admin".
 	System bool
+	// PlatformRoleGrant, on a System key only, lets the seeded platform role
+	// named by the user's system role convey the key when its SeedSystemRoles
+	// set carries it (authz evaluator rule 2c), at every scope like rule 2's
+	// shortcuts. Without it a System key reaches only super_admin,
+	// administrator and developer. The seeded matrix still decides who gets
+	// it: manager carries every key but .delete/.admin, operator only
+	// .read/.self, guest only .read. Ignored when System is false.
+	PlatformRoleGrant bool
+	// TenantAccess classifies a non-System key for the seeded tenant
+	// roles: which of org_viewer, org_member, org_admin and org_owner
+	// carry it. Every non-System key of an in-tree module declares one
+	// (cmd/server guards it). A key that declares none keeps the suffix
+	// rule the roles had before the classes, under which org_member never
+	// writes: .read/.view to org_viewer, plus .self/.own to org_member,
+	// every key but .delete to org_admin. Ignored when System is true.
+	TenantAccess TenantAccess
+	// GrantedWith names an existing key whose custom roles receive this
+	// one too, once, the first time this key is registered: a key split out
+	// of an older one (a delete or send action that used to ride a write
+	// key) must not silently take the action away from a custom role that
+	// had it. The permission row is the marker that the copy ran, so an
+	// administrator who later takes the new key off a role is not
+	// overruled at the next boot. Each copy leaves an authz.role.updated
+	// audit row. Empty for a key that is not a split; ignored when System
+	// is true.
+	GrantedWith string
+}
+
+// TenantAccess is the class of a non-System permission key in the seeded
+// tenant roles. See PermissionSpec.TenantAccess.
+type TenantAccess string
+
+const (
+	// TenantAccessRead reads tenant data: every tenant role.
+	TenantAccessRead TenantAccess = "read"
+	// TenantAccessSelf acts on the member's own things (profile,
+	// preferences, own conversations): org_member and up.
+	TenantAccessSelf TenantAccess = "self"
+	// TenantAccessWork creates and changes the tenant's working data
+	// (records, drafts…): org_member and up.
+	TenantAccessWork TenantAccess = "work"
+	// TenantAccessDelete deletes tenant data, or does something that cannot
+	// be undone: org_admin and up.
+	TenantAccessDelete TenantAccess = "delete"
+	// TenantAccessManage administers the tenant — settings, members, roles,
+	// bulk import and export of personal data, outbound mailings:
+	// org_admin and up.
+	TenantAccessManage TenantAccess = "manage"
+	// TenantAccessOwner is reserved to org_owner.
+	TenantAccessOwner TenantAccess = "owner"
+)
+
+// Valid reports whether a is one of the declared classes.
+func (a TenantAccess) Valid() bool {
+	switch a {
+	case TenantAccessRead, TenantAccessSelf, TenantAccessWork, TenantAccessDelete, TenantAccessManage, TenantAccessOwner:
+		return true
+	}
+	return false
 }
 
 type AuthzProvider interface {

@@ -126,7 +126,7 @@ const OrgStep = ({ onNext }: OrgStepProps) => {
       // Fall through — local state is still cleared below regardless of
       // whether the server-side call succeeded.
     }
-    dispatch(logoutAction());
+    dispatch(logoutAction({ explicit: true }));
     navigate(
       '/login',
       returnToSetup

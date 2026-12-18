@@ -265,6 +265,14 @@ step-up budget: an attacker burning the login budget must not lock the
 account holder out of step-up, and a fumbled step-up must not close the
 login door.
 
+On that route both budgets, the challenge's and the outer one, are charged
+**before** the code is verified, each in one atomic step, and a request is
+verified only if its own charge is still within the budget. Requests sent
+in parallel therefore cannot all be verified on the same count: a burst
+gets at most five codes checked, however many requests it holds and however
+many challenges it spreads over. A charge whose refusal turns out not to be
+a guess is taken back.
+
 The durable per-account lock (`User.LockedUntil`) runs alongside the
 counters rather than behind them: an account locks when either its
 counter window or its cumulative failure count reaches
@@ -272,6 +280,16 @@ counter window or its cumulative failure count reaches
 slow enough to keep every window under the threshold, and it is what is
 left when Redis is unavailable and the counters fail open — a login
 outage is never the answer to a cache outage.
+
+The durable count is charged **before** the password is checked, in one
+atomic step bound to the stored password the request read, and the lock
+decision uses the count that step returned. Requests sent in parallel
+therefore cannot all be checked on the same count: a burst gets at most
+`accountLockoutThreshold` passwords checked between two successful
+sign-ins, and the requests beyond it are answered exactly like a wrong
+password, then the account locks. A right password takes its charge back,
+and a password changed while a request was in flight is never checked
+against the old one.
 `orkestra_auth_attempt_store_failures_total` is the signal that the
 counters are the ones that dropped out. A successful sign-in clears the
 cumulative count, and so does a lockout once it expires, so the count is
@@ -299,7 +317,7 @@ A weak, opt-in method for field staff who sign in on shared or personal tablets 
 
 **Devices.** With `pinRequiresTrustedDevice` on (the default), a PIN is accepted only alongside the secret of a device enrolled for that user. A device enrolls by redeeming a one-time code (`XXXX-XXXX`, 15 minutes, single use) that an administrator mints for the user, or that the user mints from a fresh strong session; the device gets a random secret once and the server keeps only its SHA-256. This registry (`operator_pin_devices` / `client_pin_devices`) is deliberately separate from device trust: a trust grant lets a password login skip the second factor, and a tablet enrolled for a PIN must never do that.
 
-**Sign-in and lockout.** `POST /v1/auth/{tier}/login/pin` with `username`, `pin`, `deviceId`, `deviceSecret`. Wrong PINs count on the shared source-address scope and on a per-username PIN scope (the account pair of [Lockout](#lockout)), plus a durable PIN count and lock on the user row, separate from the password's — so PIN guesses never lock the password, and vice versa. A wrong or missing device secret is rate-limited on the scopes only: it costs a dummy verification, never reveals whether the PIN was right, and never moves the durable count, so knowing a username is not enough to disable someone's PIN. Each attempt is reserved before the PIN is checked, so even a parallel burst gets **at most ten checks between two successful sign-ins**; the next attempt removes the PIN and its devices, and a new PIN must be set. The PIN being right is the only case that can answer more than the generic 401: a user who has since lost `auth.pin_login`, or moved to a privileged role, gets `403 auth.pin_not_allowed`.
+**Sign-in and lockout.** `POST /v1/auth/{tier}/login/pin` with `username`, `pin`, `deviceId`, `deviceSecret`. Wrong PINs count on the shared source-address scope and on a per-username PIN scope (the account pair of [Lockout](#lockout)), plus a durable PIN count and lock on the user row, separate from the password's — so PIN guesses never lock the password, and vice versa. A wrong or missing device secret is rate-limited on the scopes only: it costs a dummy verification, never reveals whether the PIN was right, and never moves the durable count, so knowing a username is not enough to disable someone's PIN. Each attempt is reserved before the PIN is checked, and only against the PIN it read, so even a parallel burst gets **at most ten checks between two successful sign-ins** (an attempt still in flight when the PIN is removed or replaced is answered as a wrong PIN, without a check); the next attempt removes the PIN and its devices, and a new PIN must be set. The PIN being right is the only case that can answer more than the generic 401: a user who has since lost `auth.pin_login`, or moved to a privileged role, gets `403 auth.pin_not_allowed`.
 
 **The session.** `amr: ["pin"]`, no `last_otp_at`, its own access lifetime and idle timeout (`pinAccessTokenTTL`, `pinRefreshTokenTTL`, default 12 h — a shift). The refresh row records the method, and every rotation re-asserts the marker and the lifetimes, so a PIN session never turns into a password-looking one by refreshing. A PIN session never satisfies MFA or step-up (and a step-up taken from it keeps the PIN lifetime), never counts as the "recent sign-in" that lets a user without a factor enroll one, cannot manage any credential, and — the field-role ceiling — can do no more than the operator role's read and self-service. It is refused every `delete`/`admin`/`manage` and `system.*` permission whatever the user's roles grant — by the permission middleware on every deployment, and by Cedar as well once those actions are enforced. Every refresh re-checks it: when the PIN is removed or replaced, the device revoked, the surface toggled off, or the user promoted or given an owner/admin membership, the session stops refreshing. The country block and the inactive-account auto-disable apply as on the password route, and an unused enrollment code dies with the PIN it was issued for. A failed sign-in counts only against the PIN it was checked against, so a lock or the ten-failure removal never hits a PIN an administrator set in the meantime.
 
@@ -341,6 +359,8 @@ Every rejection reason — unknown client ID, revoked credential, wrong secret, 
 ### Audience
 
 The grant mints `aud: "service"`. The operator host mux accepts the audience set `operator, service`; the client mux is unchanged and accepts `client` only. **Service accounts therefore reach the Tier-1 operator surface and nothing else** — a Tier-2 machine credential is out of scope and would be a separate design.
+
+**Tenant.** The token embeds every tenant membership of the account and acts in its fallback tenant, like an operator token. A request may pick one of those tenants with `X-Tenant-ID`; a header naming a tenant the account is not a member of, or one that does not exist, is refused with 403 `tenant.not_member` — never answered from the fallback tenant — and a service account never impersonates, whatever `X-Impersonate-Tenant-ID` says. Before 2026-12-13 the header was ignored for service tokens and every request ran in the fallback tenant, whatever it named.
 
 ### Admin surface
 

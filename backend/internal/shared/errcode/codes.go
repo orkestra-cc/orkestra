@@ -273,6 +273,50 @@ const AuthzPlatformAdminRequired = "authz.platform_admin_required"
 // this code is never emitted.
 const AuthzCacheUnavailable = "authz.cache_unavailable"
 
+// AuthzBindingNotRevocable signals that a caller tried to revoke another
+// member's role binding whose role carries permissions the caller does not
+// hold in the tenant: the cascade rule read backwards (whoever could not
+// grant a role cannot take it away). Revoking one's own binding stays
+// allowed; a platform tenant administrator (system.tenants.admin) may revoke
+// anything. Emitted by DELETE /v1/tenants/{tenantId}/authz/bindings/{id}.
+// 403.
+const AuthzBindingNotRevocable = "authz.binding_not_revocable"
+
+// AuthzRoleNotChangeable signals that a caller tried to change what a
+// custom tenant role confers — drop a permission, disable or re-enable it,
+// delete it — while the role carries permissions the caller does not hold
+// in the tenant: whoever could not grant the role cannot lower it for its
+// holders, nor hand it back. A rename or a new description is not checked;
+// a platform tenant administrator (system.tenants.admin) may change any
+// custom role. Emitted by PATCH and DELETE
+// /v1/tenants/{tenantId}/authz/roles/{roleId}. 403.
+const AuthzRoleNotChangeable = "authz.role_not_changeable"
+
+// AuthzTenantAdminGrantReserved signals that, inside a tenant, a caller
+// without authz.binding.admin tried to grant a role, or to create or widen a
+// custom role, that runs the tenant's members and roles (it carries a key to
+// create, change or delete roles, grant or revoke them, invite or remove
+// members): only the tenant owner names an org_admin. Revoking such a role,
+// changing it or removing its holder is refused with
+// AuthzBindingNotRevocable, AuthzRoleNotChangeable and
+// TenantMemberNotRemovable, an invite with such a role with
+// TenantRoleNotGrantable. Emitted by POST
+// /v1/tenants/{tenantId}/authz/bindings and POST/PATCH
+// /v1/tenants/{tenantId}/authz/roles. 403.
+const AuthzTenantAdminGrantReserved = "authz.tenant_admin_grant_reserved"
+
+// AuthzPlatformRoleNotGrantableInTenant signals that a role binding inside
+// a tenant named a platform role (super_admin, administrator, developer,
+// manager, operator, guest): those are granted only globally, never in a
+// tenant. Emitted by POST /v1/tenants/{tenantId}/authz/bindings. 400.
+const AuthzPlatformRoleNotGrantableInTenant = "authz.platform_role_not_grantable_in_tenant"
+
+// AuthzTenantRoleNotGrantableGlobally signals that a global role binding
+// named a tenant-scope role (org_* or a custom role): those are granted
+// only inside a tenant. No route creates global bindings today; the code
+// keeps the twin of the rule above stable. 400.
+const AuthzTenantRoleNotGrantableGlobally = "authz.tenant_role_not_grantable_globally"
+
 // --- tenant ---
 
 // TenantSlugAlreadyInUse signals that a tenant create or update would reuse an
@@ -302,6 +346,77 @@ const TenantSingleModeConflict = "tenant.single_mode_conflict"
 // or deleting the platform default tenant before the default is
 // transferred. 409.
 const TenantDefaultReassignmentRequired = "tenant.default_reassignment_required"
+
+// TenantPurgeIncomplete signals that a purge is recorded — the tenant is
+// purged and stays so — but at least one module kept rows of the tenant
+// (an owner under legal hold, a failed delete). Repeating the purge re-runs
+// the module purges only. 409.
+const TenantPurgeIncomplete = "tenant.purge_incomplete"
+
+// TenantPrimaryOwnerProtected signals that a caller acting with tenant
+// permissions alone tried to remove the tenant's primary owner
+// (tenant.ownerUserUUID) from its members, or to revoke the primary owner's
+// org_owner binding. Only a platform tenant administrator
+// (system.tenants.admin) may do either. Emitted by the tenant member route
+// and by the authz binding route. 403.
+const TenantPrimaryOwnerProtected = "tenant.primary_owner_protected"
+
+// TenantPrimaryOwnerRequired signals that a caller holding tenant.delete or
+// tenant.plan.update through a tenant role tried to archive an INTERNAL
+// tenant or change its plan without being its primary owner
+// (tenant.ownerUserUUID). Only the primary owner and a platform tenant
+// administrator (system.tenants.admin) may; an org_owner given the role to
+// work does neither. External tenants are not concerned. Emitted by DELETE
+// /v1/tenants/{tenantId} and PATCH /v1/tenants/{tenantId}/plan. 403.
+const TenantPrimaryOwnerRequired = "tenant.primary_owner_required"
+
+// TenantMemberNotRemovable signals that a caller tried to remove from a
+// tenant a member holding a tenant role the caller could not grant: the
+// cascade rule read backwards (an org_admin cannot remove an org_owner).
+// A member may always remove themselves; a platform tenant administrator
+// (system.tenants.admin) may remove anyone. Emitted by the tenant member
+// route. 403.
+const TenantMemberNotRemovable = "tenant.member_not_removable"
+
+// TenantRoleInvalid signals that an invite, a member attach or a member role
+// change named something that is not an assignable tenant role: a platform
+// role such as super_admin, free text, or (on an invite) more than one role.
+// A membership may only carry a role a binding can back. 422.
+const TenantRoleInvalid = "tenant.role_invalid"
+
+// TenantInviteEmailMismatch signals that the caller redeeming a tenant invite
+// is not the person it was issued to (their email differs from the invite's).
+// 403.
+const TenantInviteEmailMismatch = "tenant.invite_email_mismatch"
+
+// TenantOwnerFlagRequiresOwnerRole signals that a member attach asked to
+// flag the member as an owner (isOwner) with a role other than org_owner.
+// The flag is only ever carried alongside org_owner, and a role change away
+// from org_owner turns it off. 422.
+const TenantOwnerFlagRequiresOwnerRole = "tenant.owner_flag_requires_owner_role"
+
+// TenantRoleNotGrantable signals that an invite names a tenant role carrying
+// permissions the inviter does not hold in that tenant. Accepting an invite
+// binds its role as the platform granter, so the authz cascade rule ("you
+// cannot grant what you do not hold") is checked against the inviter, at
+// creation and again at acceptance. A platform tenant administrator
+// (system.tenants.admin) may invite with any tenant role. 403.
+const TenantRoleNotGrantable = "tenant.role_not_grantable"
+
+// TenantInviteExpired signals that a tenant invite token is past its expiry.
+// 410.
+const TenantInviteExpired = "tenant.invite_expired"
+
+// TenantInviteAlreadyAccepted signals that a tenant invite token was already
+// redeemed. 409.
+const TenantInviteAlreadyAccepted = "tenant.invite_already_accepted"
+
+// TenantNotMember signals that the request's X-Tenant-ID names a tenant the
+// caller's token holds no membership in, and the caller may not impersonate
+// it (no system.tenants.admin). Emitted by the auth middleware before any
+// handler runs; the console reads it as "the workspace I am sending is no
+// longer mine" and re-checks its workspace against GET /v1/tenants. 403.
+const TenantNotMember = "tenant.not_member"
 
 // --- user ---
 
@@ -357,7 +472,7 @@ const UserRoleLookupUnavailable = "user.role_lookup_unavailable"
 
 // UserTargetTierForbidden signals that the caller tried to update or
 // delete a user whose CURRENT system role sits higher in the tier ladder
-// than the caller's own (a manager editing an administrator). Companion of
+// than the caller's own (a developer editing an administrator). Companion of
 // UserRoleEscalationForbidden, which guards the role being ASSIGNED; this
 // one guards the target itself, so that holding user.update never lets a
 // lower tier rename, deactivate, re-email or delete a higher one. Wire

@@ -9,6 +9,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/orkestra/backend/internal/core/auth/models"
+	"github.com/orkestra/backend/internal/shared/utils"
 	"github.com/orkestra/backend/pkg/sdk/iface"
 )
 
@@ -461,8 +462,14 @@ func (s *jwtService) GenerateEnhancedRefreshToken(
 	}
 	now := time.Now()
 	expiresAt := now.Add(s.refreshLifetimeFor(securityCtx))
+	// Unique per token: see JWTClaims.TokenID for the collision it prevents.
+	tokenID, err := utils.SecureRandomString(16)
+	if err != nil {
+		return "", fmt.Errorf("failed to generate refresh token id: %w", err)
+	}
 
 	claims := &models.JWTClaims{
+		TokenID:   tokenID,
 		UserUUID:  user.UUID,
 		Email:     user.Email,
 		TokenType: "refresh",
@@ -750,6 +757,9 @@ func (s *jwtService) claimsToMap(claims *models.JWTClaims) jwt.MapClaims {
 	if claims.MFAEpoch > 0 {
 		m["mfae"] = claims.MFAEpoch
 	}
+	if claims.TokenID != "" {
+		m["jti"] = claims.TokenID
+	}
 
 	return m
 }
@@ -788,6 +798,7 @@ func (s *jwtService) mapToClaims(m jwt.MapClaims) *models.JWTClaims {
 	// an absent auth_time reads as stale.
 	claims.AuthTime = int64(getFloatClaim(m, "auth_time"))
 	claims.MFAEpoch = int(getFloatClaim(m, "mfae"))
+	claims.TokenID = getStringClaim(m, "jti")
 	if mbrs, ok := m["mbr"].([]interface{}); ok {
 		claims.Memberships = make([]models.TenantMembership, 0, len(mbrs))
 		for _, raw := range mbrs {

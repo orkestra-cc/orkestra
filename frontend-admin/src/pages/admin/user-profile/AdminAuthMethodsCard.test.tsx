@@ -71,9 +71,10 @@ const adminAuthMethods = (overrides: Record<string, unknown>) =>
   );
 
 describe('AdminAuthMethodsCard for a caller without system.users.admin', () => {
-  // A manager reaches the profile through user.read (authz rule 2b) but the
-  // auth-methods surface stays on system.users.admin: the 403 is an
-  // entitlement answer, not a load failure, so the card renders nothing.
+  // A production developer reaches the profile through user.read (authz
+  // rule 2b) but the auth-methods surface stays on system.users.admin: the
+  // 403 is an entitlement answer, not a load failure, so the card renders
+  // nothing.
   it('403 hides the card instead of showing the retry alert', async () => {
     server.use(
       http.get('*/v1/admin/users/u-1/auth-methods', () =>

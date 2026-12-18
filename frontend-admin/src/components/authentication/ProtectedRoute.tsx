@@ -21,7 +21,9 @@ const ProtectedRoute = ({
     isLoading,
     hasPermission,
     hasAnyPermission,
-    permissions
+    permissions,
+    tenantPermissionsResolved,
+    signedOut
   } = useAuth();
 
   // Debug logging removed to reduce console noise
@@ -35,27 +37,34 @@ const ProtectedRoute = ({
   if (requireAuth) {
     // Check if user is authenticated
     if (!isAuthenticated) {
-      // Save the attempted location for redirect after login
+      // Save the attempted location for redirect after login — unless the
+      // user signed out on purpose: whoever signs in next may be someone
+      // else, and this page may be one they cannot see.
+      if (signedOut) {
+        return <Navigate to={fallbackUrl} replace />;
+      }
       return <Navigate to={fallbackUrl} state={{ from: location }} replace />;
     }
 
     // Check permissions if required
     if (requiredPermissions.length > 0) {
-      // Wait for permissions to be loaded before making access decisions
-      // If user is authenticated but permissions array is empty, show loading
-      const permissionsAreLoading =
-        isAuthenticated && permissions.length === 0 && !isLoading;
-
-      if (permissionsAreLoading) {
-        console.log('⏳ Waiting for permissions to load...');
-        return loadingComponent || <OrkestraLoader />;
-      }
-
       const hasRequiredPermission = Array.isArray(requiredPermissions[0])
         ? hasAnyPermission(requiredPermissions.flat()) // If nested array, flatten and check any
         : (requiredPermissions as string[]).every(permission =>
             hasPermission(permission)
           ); // All permissions required
+
+      // The permissions of the active org land a round trip after the
+      // session (useTenantBootstrap → GET .../authz/me). Until they do, a
+      // missing key means "not loaded yet": wait rather than refuse, or a
+      // page opened from its address or reloaded sends to /errors/401 a
+      // user whose tenant role grants it. What is already known (the
+      // system role name, super_admin's *) may still grant at once.
+      // The wait ends only through useTenantBootstrap, mounted by
+      // MainLayout: a permission-guarded route must sit under MainLayout.
+      if (!hasRequiredPermission && !tenantPermissionsResolved) {
+        return loadingComponent || <OrkestraLoader />;
+      }
 
       if (!hasRequiredPermission) {
         // Redirect to 401 (Unauthorized) page with context information

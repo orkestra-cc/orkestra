@@ -183,6 +183,15 @@ func buildAuthTierBundle(d tierBundleDeps) (*authTierBundle, error) {
 	authSvc.SetAudience(policyAudienceForBundle)
 
 	policyAudience := policyAudienceForBundle
+	// The durable password lockout is bound to the attempt that reads it
+	// through iface.LoginAttemptReserver (additive companion of
+	// UserProvider). A fork's provider without it keeps the unbound
+	// count-after-verify, under which a parallel burst is verified past
+	// accountLockoutThreshold.
+	if _, bound := d.userProvider.(iface.LoginAttemptReserver); !bound && d.logger != nil {
+		d.logger.Warn("auth: user provider lacks iface.LoginAttemptReserver; a parallel burst of password attempts is verified past the lockout threshold",
+			slog.String("tier", string(d.tier)))
+	}
 	passSvc := services.NewPasswordAuthService(services.PasswordAuthConfig{
 		UserService:              d.userProvider,
 		InitialPasswordSetter:    d.initialPasswordSetter,

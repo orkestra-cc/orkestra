@@ -642,10 +642,16 @@ func (r *Repository) GetMembership(ctx context.Context, userUUID, tenantUUID str
 	return &m, err
 }
 
-func (r *Repository) UpdateMembershipRoles(ctx context.Context, userUUID, tenantUUID string, roles []string) error {
+// UpdateMembershipRoles rewrites the membership's role denorm and, when
+// clearOwner is set, turns its isOwner flag off in the same update.
+func (r *Repository) UpdateMembershipRoles(ctx context.Context, userUUID, tenantUUID string, roles []string, clearOwner bool) error {
+	set := bson.M{"roles": roles}
+	if clearOwner {
+		set["isOwner"] = false
+	}
 	_, err := r.db.Collection(CollMemberships).UpdateOne(ctx,
 		bson.M{"userUUID": userUUID, "tenantId": tenantUUID},
-		bson.M{"$set": bson.M{"roles": roles}})
+		bson.M{"$set": set})
 	return err
 }
 

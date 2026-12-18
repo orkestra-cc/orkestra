@@ -14,9 +14,10 @@ interface AdminModule {
 /**
  * The active modules as the slot registry sees them. The admin module list
  * answers when the caller may read it (enabled and running, the
- * useModuleApiInjection rule). A non-admin gets 403 there, so the modules that
- * own a navigation item the backend served this user answer instead (the
- * ModuleGlobalOverlays rule; the backend drops a disabled module's items).
+ * useModuleApiInjection rule). A non-admin gets 403 there, so the modules the
+ * navigation shows active answer instead (navigationActiveModuleNames: a
+ * visible item, the ModuleGlobalOverlays rule, or a served one for a module
+ * that opts in; the backend drops a disabled module's items).
  * `null` while neither is known: nothing renders until it is.
  */
 export function activeModuleNames(
@@ -32,6 +33,25 @@ export function activeModuleNames(
     );
   }
   return adminFailed ? navVisible : null;
+}
+
+/**
+ * The modules the navigation shows active for the slot registry: those that
+ * own a visible menu item, plus those that opt in with
+ * `contributionsFollowServedNavigation` and own an item the backend served,
+ * even one routePermissions hides from the caller. The backend drops a
+ * disabled module's items, so either set holds only enabled modules.
+ */
+export function navigationActiveModuleNames(
+  visible: Set<string>,
+  served: Set<string>,
+  catalog: Record<string, ModuleManifest>
+): Set<string> {
+  const out = new Set(visible);
+  for (const name of served) {
+    if (catalog[name]?.contributionsFollowServedNavigation) out.add(name);
+  }
+  return out;
 }
 
 /**

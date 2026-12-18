@@ -23,7 +23,10 @@ import (
 // RequireEnrolmentProof). sendErrorResponse, the twelfth send* in auth.go,
 // is deliberately NOT here: it routes through errorManager and emits no
 // top-level code at all (§3.C), and putting it behind the same writer
-// would be a wire change.
+// would be a wire change. Its one coded variant — the 403
+// tenant.not_member that setUserContext writes through writeAppError, the
+// sendErrorResponse envelope plus `code` — is pinned by
+// tenant_not_member_test.go, not here.
 //
 // SCOPE: auth.go, not the package. Four coded envelopes elsewhere in
 // internal/shared/middleware are built inline and are NOT pinned here, and

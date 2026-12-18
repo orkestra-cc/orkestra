@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Dropdown, Spinner, Table } from 'react-bootstrap';
+import { Alert, Dropdown, Modal, Spinner, Table } from 'react-bootstrap';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
@@ -12,7 +12,9 @@ import {
 } from 'store/api/tenantApi';
 import {
   useResendVerificationClientUserAdminMutation,
-  useSendPasswordResetClientUserAdminMutation
+  useResendVerificationUserAdminMutation,
+  useSendPasswordResetClientUserAdminMutation,
+  useSendPasswordResetUserAdminMutation
 } from 'store/api/userApi';
 import { Button } from 'react-bootstrap';
 import AttachMemberModal from './AttachMemberModal';
@@ -46,29 +48,51 @@ const ORG_ROLES = [
 ] as const;
 
 /**
- * Members tab — mirrors the MembersTab from the legacy TenantDetailModal.
- * Role assignments live on the Role Management page; this tab only shows
- * current memberships and allows removing non-owner rows. The per-row
- * actions menu also exposes the admin trigger surface that previously
- * lived on the retired user-detail page (resend verification, send
- * password reset, reset MFA) so operators can recover a Tier-2 client
- * user without leaving the tenant.
+ * Members tab — the tenant's memberships, with the inline role menu and the
+ * per-row actions. Every row except the tenant's primary owner
+ * (org.ownerUserUUID) can change role and be removed; the primary owner is
+ * read-only here and protected by the backend too. The isOwner flag is only
+ * the "owner" badge: it follows the org_owner role (the backend clears it
+ * when the role changes) and no longer gates any action. The actions menu
+ * also exposes the admin trigger surface that previously lived on the
+ * retired user-detail page (resend verification, send password reset,
+ * reset MFA, PIN) so operators can recover a member without leaving the
+ * tenant. The members of an internal tenant are operators and those of an
+ * external tenant are client users — the backend resolves their emails the
+ * same way — so every account action calls the routes of that tier.
  */
 const MembersTab: React.FC<Props> = ({ org }) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useListOrgMembersAdminQuery(org.id);
   const [removeMember] = useRemoveOrgMemberAdminMutation();
   const [setMemberRole] = useSetOrgMemberRoleAdminMutation();
-  const [resendVerification] = useResendVerificationClientUserAdminMutation();
-  const [sendPasswordReset] = useSendPasswordResetClientUserAdminMutation();
+  // A tenant without a kind is internal, as on the backend.
+  const tier: 'operator' | 'client' =
+    org.kind === 'external' ? 'client' : 'operator';
+  // Both tiers' hooks are instantiated (rules of hooks); only the tenant's
+  // tier is called.
+  const [resendVerificationOperator] = useResendVerificationUserAdminMutation();
+  const [resendVerificationClient] =
+    useResendVerificationClientUserAdminMutation();
+  const [sendPasswordResetOperator] = useSendPasswordResetUserAdminMutation();
+  const [sendPasswordResetClient] =
+    useSendPasswordResetClientUserAdminMutation();
+  const resendVerification =
+    tier === 'client' ? resendVerificationClient : resendVerificationOperator;
+  const sendPasswordReset =
+    tier === 'client' ? sendPasswordResetClient : sendPasswordResetOperator;
   const suppressionLinks = useSuppressionManageLinks();
   const [attachOpen, setAttachOpen] = useState(false);
   const [mfaTarget, setMfaTarget] = useState<MfaTarget | null>(null);
   const [pinTarget, setPinTarget] = useState<MfaTarget | null>(null);
+  // The member a removal waits on: removing is asked for first.
+  const [removeTarget, setRemoveTarget] = useState<MfaTarget | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const unknownErr = t('adminClients.members.errorUnknown');
 
   const onRemove = async (userUUID: string) => {
+    setRemoving(true);
     try {
       await removeMember({ tenantId: org.id, userUUID }).unwrap();
       toast.success(t('adminClients.members.toastRemoved'));
@@ -78,6 +102,9 @@ const MembersTab: React.FC<Props> = ({ org }) => {
           error: extractError(err, unknownErr)
         })
       );
+    } finally {
+      setRemoving(false);
+      setRemoveTarget(null);
     }
   };
 
@@ -184,7 +211,8 @@ const MembersTab: React.FC<Props> = ({ org }) => {
               </td>
               <td className="font-monospace fs-11">{m.userUUID}</td>
               <td className="text-900">
-                {m.isOwner ? (
+                {/* Only the tenant's primary owner is read-only. */}
+                {m.userUUID === org.ownerUserUUID ? (
                   m.roles.join(', ') || '—'
                 ) : (
                   <Dropdown>
@@ -276,14 +304,19 @@ const MembersTab: React.FC<Props> = ({ org }) => {
                         <FontAwesomeIcon icon="key" className="me-2" />
                         {t('adminClients.members.actionManagePin')}
                       </Dropdown.Item>
-                      {!m.isOwner && (
+                      {m.userUUID !== org.ownerUserUUID && (
                         <>
                           <Dropdown.Divider className="my-1" />
                           <Dropdown.Item
                             as="button"
                             type="button"
                             className="text-danger"
-                            onClick={() => onRemove(m.userUUID)}
+                            onClick={() =>
+                              setRemoveTarget({
+                                id: m.userUUID,
+                                email: m.email || m.userUUID
+                              })
+                            }
                           >
                             <FontAwesomeIcon
                               icon="trash-alt"
@@ -316,10 +349,51 @@ const MembersTab: React.FC<Props> = ({ org }) => {
       <AdminResetMfaModal
         show={!!mfaTarget}
         user={mfaTarget}
-        tier="client"
+        tier={tier}
         onHide={() => setMfaTarget(null)}
       />
-      <ClientPinModal target={pinTarget} onHide={() => setPinTarget(null)} />
+      <ClientPinModal
+        target={pinTarget}
+        tier={tier}
+        onHide={() => setPinTarget(null)}
+      />
+      <Modal
+        show={!!removeTarget}
+        onHide={() => !removing && setRemoveTarget(null)}
+        centered
+      >
+        <Modal.Header closeButton={!removing}>
+          <Modal.Title>
+            {t('adminClients.members.removeConfirm.title')}
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <Trans
+            i18nKey="adminClients.members.removeConfirm.body"
+            values={{ member: removeTarget?.email, tenant: org.name }}
+            components={{ strong: <strong /> }}
+          />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button
+            variant="secondary"
+            onClick={() => setRemoveTarget(null)}
+            disabled={removing}
+          >
+            {t('adminClients.members.removeConfirm.cancel')}
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => removeTarget && onRemove(removeTarget.id)}
+            disabled={removing}
+          >
+            {removing && (
+              <Spinner size="sm" animation="border" className="me-2" />
+            )}
+            {t('adminClients.members.removeConfirm.confirm')}
+          </Button>
+        </Modal.Footer>
+      </Modal>
     </>
   );
 };

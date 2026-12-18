@@ -54,8 +54,6 @@ permission.declared.unused:documents.template.manage
 permission.declared.unused:graph.admin
 permission.declared.unused:graph.query.write
 permission.declared.unused:notification.preferences.self
-permission.declared.unused:notification.template.manage
-permission.declared.unused:notification.test
 permission.declared.unused:payments.method.manage
 permission.declared.unused:rag.admin
 permission.declared.unused:rag.document.delete
@@ -69,6 +67,13 @@ permission.declared.unused:tenant.member.read
 # CRUD) — invisible to the analyzer because the identity addon was extracted
 # to its own Go module in Phase 5k (commit 944dd19). Same caveat applies to
 # any future addons that route on tenant.* without an in-tree consumer.
+
+# authz.binding.admin (owner-only) is checked
+# by the authz service, not by route middleware: it is what a grant, a
+# revocation, a role change, a member removal or an invite needs on top of
+# the route's own key (authz.binding.create, tenant.member.invite…) when the
+# role runs members and roles. No single route maps to it.
+permission.declared.unused:authz.binding.admin
 
 # -- permission.cedar.unreferenced --
 # These permissions exist in the catalog but are not named by any .cedar

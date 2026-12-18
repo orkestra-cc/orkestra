@@ -112,6 +112,16 @@ type JWTClaims struct {
 	// at once in every session. Absent reads as 0, which matches every
 	// document that has no mfaEpoch.
 	MFAEpoch int `json:"mfae,omitempty"`
+
+	// TokenID (claim "jti") is a random value stamped on every refresh
+	// token so that no two refresh tokens are ever the same string. The
+	// refresh row is found by the token's hash, and iat/exp have
+	// one-second resolution while RS256 signatures are deterministic:
+	// without it, two rotations of one session inside the same second
+	// minted identical tokens whose hashes collided, the lookup found the
+	// row just marked rotated, and the session was killed as a replay.
+	// Absent on tokens minted before it shipped.
+	TokenID string `json:"jti,omitempty"`
 }
 
 type RefreshTokenRequest struct {

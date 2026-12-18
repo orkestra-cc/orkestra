@@ -9,8 +9,10 @@ import "context"
 // The hook receives the purged tenant's UUID, even when its row could not be
 // read. It runs after the tenant's own cascade and its post-delete hooks, only
 // for a hard purge (never for a soft delete). A returned error is audited as
-// tenant.cascade.hook_failed and never aborts the purge or later hooks, so a
-// hook must be safe to re-run from a durable reconciliation path.
+// tenant.cascade.hook_failed and never aborts the purge or later hooks; the
+// purge is then reported incomplete, and repeating it on the purged tenant
+// runs every purge hook again (and nothing else), so a hook must be safe to
+// re-run.
 type TenantPurgeHooks interface {
 	RegisterTenantPurgeHook(fn func(ctx context.Context, tenantUUID string) error)
 }

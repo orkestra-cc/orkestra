@@ -71,19 +71,21 @@ func (m *UserModule) NavItems() []module.NavItemSpec {
 		{Realm: "personal", Name: "Dashboard", Icon: "chart-pie", Path: "/user/dashboard", Active: true},
 		{Realm: "personal", Name: "Profile", Icon: "user", Path: "/user/profile", Active: true},
 		{Realm: "personal", Name: "Calendar", Icon: "calendar-alt", Path: "/user/calendar", Active: true},
-		{Realm: "platform", Tier: "internal", Name: "User Management", Icon: "users-cog", Path: "/admin/users", MinRole: "manager", Active: true},
+		// MinRole developer: the roles that hold user.read at global scope
+		// (super_admin, administrator, developer). Not the manager.
+		{Realm: "platform", Tier: "internal", Name: "User Management", Icon: "users-cog", Path: "/admin/users", MinRole: "developer", Active: true},
 		{Realm: "platform", Tier: "internal", Name: "Module Management", Icon: "puzzle-piece", Path: "/admin/modules", MinRole: "administrator", Active: true},
 	}
 }
 
 func (m *UserModule) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "user.read", Module: "user", Description: "List and read users"},
-		{Key: "user.create", Module: "user", Description: "Create and invite users"},
-		{Key: "user.update", Module: "user", Description: "Update user profiles, roles and status"},
-		{Key: "user.delete", Module: "user", Description: "Delete users"},
-		{Key: "user.self", Module: "user", Description: "Read and save your own per-module preferences; discover your profile sections"},
-		{Key: "user.avatar.self", Module: "user", Description: "Manage your own avatar (upload, pick from linked OAuth provider, reset to initials)"},
+		{Key: "user.read", Module: "user", Description: "List and read users", TenantAccess: iface.TenantAccessRead},
+		{Key: "user.create", Module: "user", Description: "Create and invite users", TenantAccess: iface.TenantAccessManage},
+		{Key: "user.update", Module: "user", Description: "Update user profiles, roles and status", TenantAccess: iface.TenantAccessManage},
+		{Key: "user.delete", Module: "user", Description: "Delete users", TenantAccess: iface.TenantAccessDelete},
+		{Key: "user.self", Module: "user", Description: "Read and save your own per-module preferences; discover your profile sections", TenantAccess: iface.TenantAccessSelf},
+		{Key: "user.avatar.self", Module: "user", Description: "Manage your own avatar (upload, pick from linked OAuth provider, reset to initials)", TenantAccess: iface.TenantAccessSelf},
 	}
 }
 

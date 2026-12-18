@@ -126,7 +126,17 @@ func (h *Handler) RegisterScopedReadRoutes(api huma.API) {
 		Summary:     "List role bindings in the org",
 		Tags:        []string{"Authorization"},
 	}, h.listBindings)
+}
 
+// RegisterSelfRoutes registers the caller's own effective permissions in
+// the org. It reveals nothing about anyone else, so it needs no permission
+// of its own: only a tenant the auth middleware resolved for the caller (a
+// membership, or the audited operator impersonation), which getEffective
+// checks against the path (assertTenantScope). It sits outside the
+// authz.role.read group so an administrator impersonating a tenant — who
+// holds only platform keys there — can still learn what those are, and the
+// console can show that tenant's menu instead of the home one.
+func (h *Handler) RegisterSelfRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-effective-permissions",
 		Method:      http.MethodGet,
@@ -233,7 +243,15 @@ func (h *Handler) listRoles(ctx context.Context, in *listRolesInput) (*rolesOutp
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list roles failed", err)
 	}
-	return &rolesOutput{Body: models.RoleListResponse{Roles: roles}}, nil
+	out := models.RoleListResponse{Roles: roles}
+	// The two lists only shape what the console offers: failing to compute
+	// them must not fail the role list itself.
+	if grantable, revocable, err := h.svc.RoleGrantAbility(ctx, roleActor(ctx), in.TenantID, roles); err == nil {
+		out.GrantableRoleIDs, out.RevocableRoleIDs = grantable, revocable
+	} else {
+		slog.WarnContext(ctx, "authz: grantable roles unavailable", slog.String("error", err.Error()))
+	}
+	return &rolesOutput{Body: out}, nil
 }
 
 func (h *Handler) createRole(ctx context.Context, in *createRoleInput) (*roleOutput, error) {
@@ -314,13 +332,32 @@ func mapRoleWriteError(ctx context.Context, operation string, err error) error {
 	case errors.Is(err, services.ErrSystemPermissionInCustomRole):
 		return errcode.UnprocessableEntity(errcode.AuthzSystemPermissionForbidden,
 			offendingPermission(err)+" is platform-reserved and cannot be granted through a tenant role.")
+	case errors.Is(err, services.ErrTenantAdminGrantReserved):
+		return tenantAdminGrantReservedError()
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot give a role permissions you do not hold yourself")
+	case errors.Is(err, services.ErrRoleNotChangeable):
+		return roleNotChangeableError()
 	case errors.Is(err, services.ErrAuthzCacheUnavailable):
 		return cacheUnavailableError()
 	default:
 		return authzInternalError(ctx, operation, err)
 	}
+}
+
+// tenantAdminGrantReservedError renders the owner-only rule of the classes:
+// a role that runs members and roles is the tenant owner's to hand out.
+func tenantAdminGrantReservedError() error {
+	return errcode.Forbidden(errcode.AuthzTenantAdminGrantReserved,
+		"Only the tenant owner can hand out a role that manages members and roles, such as org_admin or org_owner.")
+}
+
+// roleNotChangeableError renders the cascade rule read backwards on a
+// custom role: shared by the update and delete mappers, so the two routes
+// answer the same code and sentence.
+func roleNotChangeableError() error {
+	return errcode.Forbidden(errcode.AuthzRoleNotChangeable,
+		"This role carries permissions you do not hold in this tenant, or manages members and roles (only the tenant owner changes those): you cannot change what it grants, disable, enable or delete it.")
 }
 
 // cacheUnavailableError renders the D27 gate's refusal. A GRANT retires
@@ -359,7 +396,7 @@ func (h *Handler) deleteRole(ctx context.Context, in *deleteRoleInput) (*struct{
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
-	if err := h.svc.DeleteRole(ctx, in.TenantID, in.Role); err != nil {
+	if err := h.svc.DeleteRole(ctx, in.TenantID, in.Role, roleActor(ctx)); err != nil {
 		return nil, mapRoleDeleteError(ctx, err)
 	}
 	return &struct{}{}, nil
@@ -379,14 +416,32 @@ func mapRoleDeleteError(ctx context.Context, err error) error {
 		return huma.Error404NotFound("role not found")
 	case errors.Is(err, services.ErrSystemRoleImmutable):
 		return huma.Error403Forbidden("system roles cannot be deleted")
+	case errors.Is(err, services.ErrRoleNotChangeable):
+		return roleNotChangeableError()
+	case errors.Is(err, services.ErrGranterRequired):
+		return huma.Error400BadRequest("the acting user is required")
 	default:
 		return authzInternalError(ctx, "delete the role", err)
 	}
 }
 
+// listBindings names every member of the tenant with their role: the
+// member roster, without e-mails. It follows the member list: behind
+// authz.role.read, which every tenant role holds, it also requires
+// tenant.member.read in the tenant or system.tenants.admin
+// (Service.CanReadTenantRoster). org_member and org_viewer get 403; a
+// failed check refuses.
 func (h *Handler) listBindings(ctx context.Context, in *listBindingsInput) (*bindingsOutput, error) {
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
+	}
+	actor, _ := ctxauth.GetUserUUID(ctx)
+	allowed, err := h.svc.CanReadTenantRoster(ctx, actor, in.TenantID)
+	if err != nil {
+		return nil, authzInternalError(ctx, "check who may list the bindings", err)
+	}
+	if !allowed {
+		return nil, huma.Error403Forbidden("listing the tenant's role bindings requires tenant.member.read")
 	}
 	bindings, err := h.svc.ListBindings(ctx, in.TenantID)
 	if err != nil {
@@ -414,9 +469,13 @@ func mapCreateBindingError(ctx context.Context, err error) error {
 	case errors.Is(err, services.ErrRoleInactive):
 		return huma.Error409Conflict("the selected role is inactive")
 	case errors.Is(err, services.ErrSystemRoleNotGrantableInTenant):
-		return huma.Error400BadRequest("platform roles must be granted globally")
+		return errcode.BadRequest(errcode.AuthzPlatformRoleNotGrantableInTenant,
+			"platform roles must be granted globally")
 	case errors.Is(err, services.ErrTenantRoleNotGrantableGlobally):
-		return huma.Error400BadRequest("tenant roles must be granted within a tenant")
+		return errcode.BadRequest(errcode.AuthzTenantRoleNotGrantableGlobally,
+			"tenant roles must be granted within a tenant")
+	case errors.Is(err, services.ErrTenantAdminGrantReserved):
+		return tenantAdminGrantReservedError()
 	case errors.Is(err, services.ErrInsufficientPermissionsToGrant):
 		return huma.Error403Forbidden("you cannot grant a role with permissions you do not hold")
 	case errors.Is(err, services.ErrGranterRequired):
@@ -436,7 +495,7 @@ func (h *Handler) deleteBinding(ctx context.Context, in *deleteBindingInput) (*s
 	if err := assertTenantScope(ctx, in.TenantID); err != nil {
 		return nil, err
 	}
-	if err := h.svc.DeleteBinding(ctx, in.TenantID, in.Binding); err != nil {
+	if err := h.svc.DeleteBinding(ctx, in.TenantID, in.Binding, roleActor(ctx)); err != nil {
 		return nil, mapBindingDeleteError(ctx, err)
 	}
 	return &struct{}{}, nil
@@ -449,6 +508,14 @@ func mapBindingDeleteError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		return huma.Error404NotFound("binding not found")
+	case errors.Is(err, services.ErrPrimaryOwnerProtected):
+		return errcode.Forbidden(errcode.TenantPrimaryOwnerProtected,
+			"The org_owner role of the tenant's primary owner can only be revoked by a platform administrator.")
+	case errors.Is(err, services.ErrBindingNotRevocable):
+		return errcode.Forbidden(errcode.AuthzBindingNotRevocable,
+			"You cannot revoke a role that carries permissions you do not hold in this tenant, or that manages members and roles: only the tenant owner revokes those.")
+	case errors.Is(err, services.ErrGranterRequired):
+		return huma.Error400BadRequest("the acting user is required")
 	default:
 		return authzInternalError(ctx, "delete the role binding", err)
 	}

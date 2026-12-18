@@ -863,16 +863,17 @@ func TestSystemActions_NonSystemActionsUnaffected(t *testing.T) {
 
 // --- platform roles at global scope (evaluator rule 2b) -----------------
 
-// A platform manager holds read/create/update on the user keys when no
-// tenant is in scope, never delete, never a system.* action; inside a
-// tenant the system role conveys nothing (tenant_roles decide).
+// A platform manager holds read/create/update when no tenant is in scope,
+// never delete, never a system.* action, and never the platform
+// user-management keys; inside a tenant the system role conveys nothing
+// (tenant_roles decide).
 func TestPlatformManagerGlobalScope(t *testing.T) {
 	e := newTestEngine(t, "production")
 	p := Principal{UserUUID: "u1", SystemRole: "manager", MFAEnrolled: true}
 	global := Resource{}
 	tenant := Resource{TenantUUID: "t1", TenantKind: "internal", TenantStatus: "active"}
 
-	for _, action := range []string{"user.read", "user.create", "user.update", "billing.invoice.create"} {
+	for _, action := range []string{"crm.contact.read", "billing.invoice.create", "reports.definition.update", "user.self", "user.avatar.self"} {
 		if d := e.IsAuthorized(p, action, global); !d.Allowed {
 			t.Errorf("manager at global scope should be allowed %s: %+v", action, d)
 		}
@@ -880,34 +881,38 @@ func TestPlatformManagerGlobalScope(t *testing.T) {
 			t.Errorf("manager inside a tenant must NOT be allowed %s from the system role: %+v", action, d)
 		}
 	}
-	for _, action := range []string{"user.delete", "system.users.admin", "system.modules.admin", "billing.invoice.delete"} {
+	for _, action := range []string{"user.read", "user.create", "user.update", "user.delete", "system.users.admin", "system.modules.admin", "billing.invoice.delete"} {
 		if d := e.IsAuthorized(p, action, global); d.Allowed {
 			t.Errorf("manager at global scope must NOT be allowed %s: %+v", action, d)
 		}
 	}
 }
 
+// Operator and guest keep their read (and, for operator, self-service)
+// keys at global scope, except user.read: the platform user directory
+// (/v1/users, /v1/admin/client-users) is not theirs to read (personal
+// data).
 func TestPlatformOperatorAndGuestGlobalScope(t *testing.T) {
 	e := newTestEngine(t, "production")
 	global := Resource{}
 
 	op := Principal{UserUUID: "u1", SystemRole: "operator"}
-	for _, action := range []string{"user.read", "user.self", "user.avatar.self"} {
+	for _, action := range []string{"crm.contact.read", "user.self", "user.avatar.self"} {
 		if d := e.IsAuthorized(op, action, global); !d.Allowed {
 			t.Errorf("operator at global scope should be allowed %s: %+v", action, d)
 		}
 	}
-	for _, action := range []string{"user.create", "user.update", "user.delete", "system.users.admin"} {
+	for _, action := range []string{"user.read", "user.create", "user.update", "user.delete", "system.users.admin"} {
 		if d := e.IsAuthorized(op, action, global); d.Allowed {
 			t.Errorf("operator at global scope must NOT be allowed %s: %+v", action, d)
 		}
 	}
 
 	guest := Principal{UserUUID: "u2", SystemRole: "guest"}
-	if d := e.IsAuthorized(guest, "user.read", global); !d.Allowed {
-		t.Errorf("guest at global scope should read users: %+v", d)
+	if d := e.IsAuthorized(guest, "crm.contact.read", global); !d.Allowed {
+		t.Errorf("guest at global scope should keep the other read keys: %+v", d)
 	}
-	for _, action := range []string{"user.self", "user.create", "user.update", "user.delete"} {
+	for _, action := range []string{"user.read", "user.self", "user.create", "user.update", "user.delete"} {
 		if d := e.IsAuthorized(guest, action, global); d.Allowed {
 			t.Errorf("guest at global scope must NOT be allowed %s: %+v", action, d)
 		}
@@ -921,9 +926,9 @@ func TestUserKeysPerPlatformRole(t *testing.T) {
 	want := map[string]map[string]bool{
 		"super_admin":   {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
 		"administrator": {"user.read": true, "user.create": true, "user.update": true, "user.delete": true},
-		"manager":       {"user.read": true, "user.create": true, "user.update": true, "user.delete": false},
-		"operator":      {"user.read": true, "user.create": false, "user.update": false, "user.delete": false},
-		"guest":         {"user.read": true, "user.create": false, "user.update": false, "user.delete": false},
+		"manager":       {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
+		"operator":      {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
+		"guest":         {"user.read": false, "user.create": false, "user.update": false, "user.delete": false},
 	}
 	for role, actions := range want {
 		p := Principal{UserUUID: "u-" + role, SystemRole: role, MFAEnrolled: true}
@@ -943,7 +948,7 @@ func TestUserKeysPerPlatformRole(t *testing.T) {
 func TestABACUserAdminRequiresMFA(t *testing.T) {
 	e := newTestEngine(t, "development")
 	global := Resource{}
-	for _, role := range []string{"super_admin", "administrator", "manager"} {
+	for _, role := range []string{"super_admin", "administrator"} {
 		for _, act := range []string{"user.read", "user.create", "user.update", "user.delete"} {
 			d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: role, MFAEnrolled: false}, act, global)
 			if d.Allowed || !decidedBy(d, "abac.require_mfa_for_user_admin") {
@@ -951,9 +956,16 @@ func TestABACUserAdminRequiresMFA(t *testing.T) {
 			}
 		}
 	}
-	d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "manager", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, "user.update", global)
+	d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "administrator", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, "user.update", global)
 	if !d.Allowed {
-		t.Fatalf("manager with MFA must keep user.update at global scope: %+v", d)
+		t.Fatalf("administrator with MFA must keep user.update at global scope: %+v", d)
+	}
+	// The manager holds no user-admin key, with or without MFA.
+	for _, act := range []string{"user.read", "user.create", "user.update"} {
+		d := e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "manager", MFAEnrolled: true, AMR: []string{"pwd", "otp"}}, act, global)
+		if d.Allowed {
+			t.Errorf("manager with MFA must not hold %s at global scope: %+v", act, d)
+		}
 	}
 	d = e.IsAuthorized(Principal{UserUUID: "u", SystemRole: "operator", MFAEnrolled: false}, "user.read", global)
 	if decidedBy(d, "abac.require_mfa_for_user_admin") {
@@ -982,6 +994,55 @@ func TestABACUserAdminFromPublicIPInProd(t *testing.T) {
 	})
 	if !d.Allowed {
 		t.Fatalf("outside production the IP forbid is inert: %+v", d)
+	}
+}
+
+// The manager's seeded row carries no tenant administration key (authz.*,
+// tenant.*); the global manager permit mirrors it, as it mirrors the
+// user-management exclusion. Work keys stay.
+func TestManagerGlobalPermitMirrorsTheRowWithoutTenantAdministration(t *testing.T) {
+	e := newTestEngine(t, "production")
+	p := Principal{UserUUID: "u-m", SystemRole: "manager", MFAEnrolled: true}
+	global := Resource{}
+	for _, act := range []string{"tenant.update", "tenant.member.invite", "tenant.read", "authz.role.create", "authz.binding.create", "authz.role.read"} {
+		if d := e.IsAuthorized(p, act, global); d.Allowed {
+			t.Errorf("manager / %s at global scope = allowed, want denied: %+v", act, d)
+		}
+	}
+	for _, act := range []string{"crm.contact.write", "crm.contact.read", "sample.run.create"} {
+		if d := e.IsAuthorized(p, act, global); !d.Allowed {
+			t.Errorf("manager / %s at global scope = denied, want allowed: %+v", act, d)
+		}
+	}
+}
+
+// The operator and guest rows carry no platform-reserved (System) key
+// their module does not mark PlatformRoleGrant, because evaluator rule
+// 2b never conveyed one. The global permits mirror the rows through
+// context.platform_reserved and context.platform_role_grant, so a
+// reserved key outside the "system" module (notification.log.read,
+// llm.usage.read, retrieval.corpus.read, auth.service_accounts.read) is
+// no longer a Cedar-only allow — which in production logged a divergence
+// at Error level on every such check. A marked key the suffix rule
+// admits stays allowed, as on the row; an unreserved key is unchanged.
+func TestPlatformOperatorAndGuestGlobalScope_ReservedKeysFollowTheRow(t *testing.T) {
+	e := newTestEngine(t, "production")
+	for _, role := range []string{"operator", "guest"} {
+		p := Principal{UserUUID: "u-" + role, SystemRole: role}
+		for _, action := range []string{"notification.log.read", "llm.usage.read", "llm.admin.read", "retrieval.corpus.read", "auth.service_accounts.read"} {
+			d := e.Evaluate(Request{Principal: p, Action: action, PlatformReserved: true})
+			if d.Allowed {
+				t.Errorf("%s at global scope must NOT be allowed the reserved %s: %+v", role, action, d)
+			}
+		}
+		marked := e.Evaluate(Request{Principal: p, Action: "rep.definition.read", PlatformReserved: true, PlatformRoleGrant: true})
+		if !marked.Allowed {
+			t.Errorf("%s at global scope keeps a reserved key marked PlatformRoleGrant: %+v", role, marked)
+		}
+		plain := e.Evaluate(Request{Principal: p, Action: "crm.contact.read"})
+		if !plain.Allowed {
+			t.Errorf("%s at global scope keeps an unreserved read key: %+v", role, plain)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -54,6 +55,20 @@ func TestMapCreateBindingErrorPreservesKnownClientErrors(t *testing.T) {
 				t.Fatalf("service diagnostic reached the client: %q", err)
 			}
 		})
+	}
+}
+
+// A role of another tenant is refused with the repository's not-found, bare
+// or wrapped like a missing row: the client must not be able to tell the
+// two apart.
+func TestMapCreateBindingErrorRoleOfAnotherTenantLooksUnknown(t *testing.T) {
+	t.Parallel()
+	unknown := mapCreateBindingError(context.Background(), fmt.Errorf("role %q: %w", "r-x", repository.ErrNotFound))
+	foreign := mapCreateBindingError(context.Background(), repository.ErrNotFound)
+	us, uok := unknown.(huma.StatusError)
+	fs, fok := foreign.(huma.StatusError)
+	if !uok || !fok || us.GetStatus() != fs.GetStatus() || unknown.Error() != foreign.Error() {
+		t.Fatalf("answers differ: unknown %v, foreign %v", unknown, foreign)
 	}
 }
 
@@ -283,5 +298,85 @@ func TestMapDeleteErrorsPreserveTheirOwnRows(t *testing.T) {
 				t.Fatalf("policy-engine text reached the client: %q", err)
 			}
 		})
+	}
+}
+
+// Revoking the primary owner's org_owner binding from inside the tenant is a
+// 403 with a stable catalog code, so the console can say why.
+func TestMapBindingDeleteError_PrimaryOwnerProtected(t *testing.T) {
+	t.Parallel()
+	err := mapBindingDeleteError(context.Background(), services.ErrPrimaryOwnerProtected)
+	se, ok := err.(huma.StatusError)
+	if !ok || se.GetStatus() != 403 {
+		t.Fatalf("want 403, got %T (%v)", err, err)
+	}
+	var coded *errcode.Error
+	if !errors.As(err, &coded) || coded.Code != errcode.TenantPrimaryOwnerProtected {
+		t.Fatalf("want code %q, got %v", errcode.TenantPrimaryOwnerProtected, err)
+	}
+}
+
+// Revoking a binding whose role the caller could not grant is a 403 with its
+// own catalog code; a revocation without an actor is the caller's 400, not a
+// codeless 500.
+func TestMapBindingDeleteError_NotRevocable(t *testing.T) {
+	t.Parallel()
+	err := mapBindingDeleteError(context.Background(), services.ErrBindingNotRevocable)
+	se, ok := err.(huma.StatusError)
+	if !ok || se.GetStatus() != 403 {
+		t.Fatalf("want 403, got %T (%v)", err, err)
+	}
+	var coded *errcode.Error
+	if !errors.As(err, &coded) || coded.Code != errcode.AuthzBindingNotRevocable {
+		t.Fatalf("want code %q, got %v", errcode.AuthzBindingNotRevocable, err)
+	}
+	err = mapBindingDeleteError(context.Background(), services.ErrGranterRequired)
+	if se, ok := err.(huma.StatusError); !ok || se.GetStatus() != 400 {
+		t.Fatalf("ErrGranterRequired: want 400, got %T (%v)", err, err)
+	}
+}
+
+// Changing or deleting a custom role the caller could not grant is a 403
+// with its own catalog code on both role mappers; a delete without an actor
+// is the caller's 400, not a codeless 500.
+func TestMapRoleErrors_NotChangeable(t *testing.T) {
+	t.Parallel()
+	for name, mapper := range map[string]func(context.Context, error) error{
+		"write":  func(ctx context.Context, err error) error { return mapRoleWriteError(ctx, "update the role", err) },
+		"delete": mapRoleDeleteError,
+	} {
+		err := mapper(context.Background(), services.ErrRoleNotChangeable)
+		se, ok := err.(huma.StatusError)
+		if !ok || se.GetStatus() != 403 {
+			t.Fatalf("%s: want 403, got %T (%v)", name, err, err)
+		}
+		var coded *errcode.Error
+		if !errors.As(err, &coded) || coded.Code != errcode.AuthzRoleNotChangeable {
+			t.Fatalf("%s: want code %q, got %v", name, errcode.AuthzRoleNotChangeable, err)
+		}
+	}
+	err := mapRoleDeleteError(context.Background(), services.ErrGranterRequired)
+	if se, ok := err.(huma.StatusError); !ok || se.GetStatus() != 400 {
+		t.Fatalf("delete ErrGranterRequired: want 400, got %T (%v)", err, err)
+	}
+}
+
+// The two scope refusals of a grant carry a stable code, like the other
+// authz.* refusals, so the console can show its own sentence instead of the
+// English detail. Status unchanged.
+func TestMapCreateBindingErrorScopeRefusalsCarryCodes(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		err  error
+		code string
+	}{
+		{services.ErrSystemRoleNotGrantableInTenant, "authz.platform_role_not_grantable_in_tenant"},
+		{services.ErrTenantRoleNotGrantableGlobally, "authz.tenant_role_not_grantable_globally"},
+	} {
+		err := mapCreateBindingError(context.Background(), tt.err)
+		var coded *errcode.Error
+		if !errors.As(err, &coded) || coded.Code != tt.code || coded.GetStatus() != 400 {
+			t.Fatalf("mapCreateBindingError(%v) = %#v, want 400 with code %q", tt.err, err, tt.code)
+		}
 	}
 }

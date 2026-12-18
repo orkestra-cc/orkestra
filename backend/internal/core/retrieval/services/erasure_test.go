@@ -1,8 +1,10 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/orkestra/backend/internal/core/retrieval/engine"
 	"github.com/orkestra/backend/internal/core/retrieval/models"
 	"github.com/orkestra/backend/pkg/sdk/iface"
+	"github.com/orkestra/backend/pkg/sdk/module"
 )
 
 func TestValidateOwnerSubject(t *testing.T) {
@@ -326,4 +329,68 @@ func TestService_AuditSinkSurvivesSetterOrder(t *testing.T) {
 		require.NoError(t, svc.DeleteBySubject(context.Background(), "tA", "crm:42"))
 		assert.Equal(t, 1, len(sink.byAction(AuditErasureRecorded)))
 	}
+}
+
+// TestPurgeTenant_LegalHoldKeepsTheTenantsIndexAndLog: while
+// the tenant's search log names a user under legal hold (or the holds cannot
+// be read), the purge hook writes no tombstone, deletes nothing and fails;
+// reconciliation skips that tenant until the hold is released, then records
+// it like any other.
+func TestPurgeTenant_LegalHoldKeepsTheTenantsIndexAndLog(t *testing.T) {
+	env := newErasureEnv(t, map[string][]string{"people": {"g1"}}, stubPurged{ids: []string{"tA", "tB"}})
+	env.eng.Seed("g1", finPoint("a1", "tA", "s1"), finPoint("b1", "tB", "s1"))
+	held := fmt.Errorf("tenant purge: 1 of 1 users under legal hold: %w", module.ErrLegalHoldActive)
+	checked := map[string]int{}
+	var holdErr error = held
+	env.svc.SetTenantHoldCheck(func(_ context.Context, tenantID string) error {
+		checked[tenantID]++
+		if tenantID == "tA" {
+			return holdErr
+		}
+		return nil
+	})
+
+	err := env.svc.PurgeTenant(context.Background(), "tA")
+	requireIs(t, err, held)
+	assert.Empty(t, env.tombstones(models.ErasureKindTenant))
+	assert.Empty(t, env.logs.callLog())
+	assert.Equal(t, int64(1), env.count(t, "g1", engine.Selector{TenantID: "tA"}))
+
+	n, err := env.svc.ReconcilePurgedTenants(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "only the tenant without a held user is recorded")
+	ts := env.tombstones(models.ErasureKindTenant)
+	require.Len(t, ts, 1)
+	assert.Equal(t, "tB", ts[0].TenantID)
+
+	holdErr = nil
+	n, err = env.svc.ReconcilePurgedTenants(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the released tenant is recorded")
+	assert.Len(t, env.tombstones(models.ErasureKindTenant), 2)
+	assert.Equal(t, 3, checked["tA"])
+}
+
+// TestReconcilePurgedTenants_HoldCheckFailureIsWarnedNotTakenForAHold: a
+// hold check that fails (holds or log unreadable) keeps the tenant too, but
+// is logged at WARN apart from the tenants kept for a hold.
+func TestReconcilePurgedTenants_HoldCheckFailureIsWarnedNotTakenForAHold(t *testing.T) {
+	env := newErasureEnv(t, nil, stubPurged{ids: []string{"tA", "tB"}})
+	var buf bytes.Buffer
+	env.svc.logger = slog.New(slog.NewTextHandler(&buf, nil))
+	env.svc.SetTenantHoldCheck(func(_ context.Context, tenantID string) error {
+		if tenantID == "tA" {
+			return fmt.Errorf("x: %w", module.ErrLegalHoldActive)
+		}
+		return errors.New("mongo down")
+	})
+	n, err := env.svc.ReconcilePurgedTenants(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	assert.Empty(t, env.tombstones(models.ErasureKindTenant))
+	out := buf.String()
+	assert.Contains(t, out, "level=INFO msg=\"retrieval: purged tenants kept while a user their search log names is under legal hold\" kept=1")
+	assert.Contains(t, out, "level=WARN msg=\"retrieval: purged tenants kept because their legal-hold check failed; retrying at the next run\" kept=1")
+	assert.NotContains(t, out, "tA")
+	assert.NotContains(t, out, "tB")
 }

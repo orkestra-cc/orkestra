@@ -244,6 +244,11 @@ func (r *ModuleRegistry) InitAll(deps *Dependencies) error {
 	r.registerUserPreferences(prefReg)
 	r.registerJobs(jobCatalog)
 
+	// Every registered module's HasTenantPurge declaration becomes a tenant
+	// purge hook — failed-Init modules included, since their data exists
+	// either way. The tenant module registered its service during Init.
+	r.registerTenantPurges(deps)
+
 	return nil
 }
 

@@ -73,9 +73,14 @@ const DeleteTenantModal: React.FC<Props> = ({ org, show, onHide }) => {
             </p>
             <Alert variant="warning" className="fs-10 mb-3">
               <Trans
-                i18nKey="adminTenants.deleteModal.bindingsRemain"
+                i18nKey="adminTenants.deleteModal.archiveEffects"
                 components={{ strong: <strong />, em: <em /> }}
               />
+              {org?.kind === 'external' && (
+                <span className="d-block mt-2">
+                  {t('adminTenants.deleteModal.clientOwnerEvicted')}
+                </span>
+              )}
             </Alert>
             <Form.Group>
               <Form.Label className="fw-semibold fs-10">

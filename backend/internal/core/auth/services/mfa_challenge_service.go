@@ -116,6 +116,16 @@ type MFAChallengeService interface {
 	Peek(ctx context.Context, id string) (*MFAChallenge, error)
 	Consume(ctx context.Context, id string) (*MFAChallenge, error)
 	IncrementAttempts(ctx context.Context, id string) (int, error)
+	// ReserveAttempt counts one guess on the challenge BEFORE it is
+	// verified and returns the new count, so concurrent guesses each get a
+	// distinct number. It never destroys the challenge: the caller
+	// verifies only when the count is at most MFAMaxAttempts, and Discards
+	// the challenge when the last guess it was allowed fails, or when the
+	// count is past the budget. ErrMFAChallengeNotFound, with nothing
+	// counted, when the challenge is gone (consumed, destroyed, expired).
+	ReserveAttempt(ctx context.Context, id string) (int, error)
+	// Discard destroys the challenge and its attempt counter.
+	Discard(ctx context.Context, id string)
 }
 
 type mfaChallengeService struct {
@@ -247,7 +257,23 @@ func (s *mfaChallengeService) Consume(ctx context.Context, id string) (*MFAChall
 // turned "5 tries per challenge" into "5 tries for a serial attacker,
 // effectively unbounded for a parallel one" — against a 10^6 keyspace
 // that is the difference between a useless and a useful attack.
+//
+// The increment happens only while the challenge still exists, in the same
+// atomic step (OAuthStateStore.IncrWhileExists): a guess that lands after a
+// concurrent request consumed or destroyed the challenge recreates no
+// counter for it.
 func (s *mfaChallengeService) IncrementAttempts(ctx context.Context, id string) (int, error) {
+	n, err := s.ReserveAttempt(ctx, id)
+	if err != nil {
+		return n, err
+	}
+	if n >= MFAMaxAttempts {
+		s.destroy(ctx, id)
+	}
+	return n, nil
+}
+
+func (s *mfaChallengeService) ReserveAttempt(ctx context.Context, id string) (int, error) {
 	ch, err := s.Peek(ctx, id)
 	if err != nil {
 		return 0, err
@@ -258,7 +284,10 @@ func (s *mfaChallengeService) IncrementAttempts(ctx context.Context, id string) 
 		return ch.Attempts, ErrMFAChallengeNotFound
 	}
 
-	n, err := s.store.Incr(ctx, buildMFAAttemptsKey(id), remaining)
+	n, err := s.store.IncrWhileExists(ctx, buildMFAAttemptsKey(id), buildMFAChallengeKey(id), remaining)
+	if errors.Is(err, ErrCounterGuardGone) {
+		return ch.Attempts, ErrMFAChallengeNotFound
+	}
 	if err != nil {
 		// Fail closed: a counter we cannot advance is a counter that
 		// cannot cap anything, so drop the challenge rather than serve
@@ -266,10 +295,14 @@ func (s *mfaChallengeService) IncrementAttempts(ctx context.Context, id string) 
 		s.destroy(ctx, id)
 		return ch.Attempts, fmt.Errorf("increment mfa attempts: %w", err)
 	}
-	if int(n) >= MFAMaxAttempts {
-		s.destroy(ctx, id)
-	}
 	return int(n), nil
+}
+
+func (s *mfaChallengeService) Discard(ctx context.Context, id string) {
+	if id == "" {
+		return
+	}
+	s.destroy(ctx, id)
 }
 
 // destroy removes a challenge and its attempt counter together — leaving

@@ -1,6 +1,6 @@
 {
   "name": "orkestra-client",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
   "description": "Tier-2 (external client) demo SPA — consumes the ADR-0003 client API surface (api.orkestra.com in prod / client.localhost:3000 in dev)",
@@ -21,7 +21,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-i18next": "^15.7.4",
-    "react-router": "^8.3.0"
+    "react-router": "^8.5.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.16.0",

@@ -121,6 +121,23 @@ func (s *pinStoreFake) RecordFailedPIN(_ context.Context, userUUID string) (int,
 	return n, err
 }
 
+func (s *pinStoreFake) ReserveFailedPIN(_ context.Context, userUUID, expectedHash string) (int, error) {
+	var n int
+	changed := false
+	err := s.with(userUUID, func(u *iface.User) {
+		if u.PINHash != expectedHash {
+			changed = true
+			return
+		}
+		u.PINFailedCount++
+		n = u.PINFailedCount
+	})
+	if err == nil && changed {
+		return 0, iface.ErrPINChanged
+	}
+	return n, err
+}
+
 func (s *pinStoreFake) LockPIN(_ context.Context, userUUID, expectedHash string, until time.Time) error {
 	if s.hashOf(userUUID) != expectedHash {
 		return iface.ErrPINChanged

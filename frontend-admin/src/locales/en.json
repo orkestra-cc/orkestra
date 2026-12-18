@@ -52,6 +52,8 @@
       "auto": "Auto"
     },
     "nineDots": {
+      "workspaceLost": "You are no longer a member of “{{lost}}”: the console moved to “{{current}}”.",
+      "workspaceLostNone": "You are no longer a member of “{{lost}}”, and you have no other workspace.",
       "workspacesTitle": "Workspaces",
       "yourWorkspaces": "Your workspaces",
       "impersonateTenant": "Impersonate tenant",
@@ -184,8 +186,25 @@
       "self_delete_forbidden": "You cannot delete your own account.",
       "last_admin_forbidden": "Refusing to remove the last active administrator."
     },
+    "authz": {
+      "binding_not_revocable": "You cannot revoke a role that carries permissions you do not hold in this tenant, or that manages members and roles: only the tenant owner revokes those.",
+      "role_not_changeable": "This role carries permissions you do not hold in this tenant, or manages members and roles (only the tenant owner changes those): you cannot change what it grants, disable, enable or delete it.",
+      "tenant_admin_grant_reserved": "Only the tenant owner can hand out a role that manages members and roles, such as org_admin or org_owner.",
+      "platform_role_not_grantable_in_tenant": "Platform roles (super_admin, administrator, developer, manager, operator, guest) cannot be granted inside a tenant: choose a tenant role.",
+      "tenant_role_not_grantable_globally": "Tenant roles can only be granted inside a tenant."
+    },
     "tenant": {
-      "slug_already_in_use": "An organization with this slug already exists."
+      "slug_already_in_use": "An organization with this slug already exists.",
+      "primary_owner_protected": "Only a platform administrator can remove the tenant's primary owner or revoke their org_owner role.",
+      "primary_owner_required": "Only the tenant's primary owner or a platform administrator can archive this tenant or change its plan.",
+      "not_member": "You are not a member of this workspace (any more).",
+      "member_not_removable": "You cannot remove a member whose tenant role carries permissions you do not hold, or manages members and roles: only the tenant owner removes an org_admin.",
+      "role_invalid": "The role must be one active tenant role (org_owner, org_admin, org_member, org_viewer, org_billing).",
+      "invite_email_mismatch": "This invite was issued to another email address.",
+      "owner_flag_requires_owner_role": "Only a member with the org_owner role can be marked as owner.",
+      "role_not_grantable": "The inviter cannot grant this role: it carries permissions the inviter does not hold in this tenant, or it manages members and roles, which only the tenant owner hands out.",
+      "invite_expired": "This invite has expired.",
+      "invite_already_accepted": "This invite has already been used."
     },
     "auth": {
       "jwt_not_configured": "Sign-in is unavailable: the server cannot read its signing keys. Contact an administrator.",
@@ -262,7 +281,9 @@
       "siwc_exchange_failed": "OpenAI did not complete the sign-in. Try linking again later.",
       "siwc_id_token_invalid": "The identity returned by OpenAI could not be verified, or it belongs to another account. Nothing was changed."
     },
-    "mfa_enrollment_required": "This action needs a fresh check with a second factor. Set up an authenticator app or a passkey in your security settings, then try again."
+    "mfa_enrollment_required": "This action needs a fresh check with a second factor. Set up an authenticator app or a passkey in your security settings, then try again.",
+    "insufficient_permissions": "You do not have the permission to do this here.",
+    "tenant_context_required": "This needs a workspace: you are not acting in any tenant."
   },
   "banner": {
     "impersonation": {
@@ -270,6 +291,11 @@
       "audit": "— all actions are audited.",
       "stop": "Stop impersonating",
       "fallback": "tenant"
+    },
+    "noWorkspace": {
+      "text": "You are not a member of any workspace: the pages that work on a tenant’s data have nothing to show.",
+      "impersonateHint": "To act in a tenant, impersonate it from the nine-dot menu at the top.",
+      "askHint": "Ask an administrator to add you to a workspace."
     },
     "mfa": {
       "title": "Two-factor authentication required",
@@ -375,6 +401,7 @@
         "missingCode": "Enter the code shown in your authenticator app.",
         "incorrectCode": "Incorrect code. Please try again.",
         "tooMany": "Too many attempts. Sign in again from the login page.",
+        "challengeExpired": "This sign-in has expired. Sign in again.",
         "generic": "Unable to verify the code. Please try again.",
         "passkeyCancelled": "The passkey prompt was cancelled or timed out.",
         "passkeyFailed": "Passkey verification failed. Try again or use your authenticator app.",
@@ -466,6 +493,7 @@
       "invalidCredentials": "Invalid email or password.",
       "emailNotVerified": "Your email has not been verified.",
       "tooManyAttempts": "Too many failed attempts. Please try again later.",
+      "sessionExpired": "Your session has expired. Please sign in again.",
       "unableToSignIn": "Unable to sign in. Please try again.",
       "registrationFailed": "Could not create the account. Please try again.",
       "resetRequestFailed": "Could not send the reset link. Please try again.",
@@ -827,7 +855,8 @@
     "deleteModal": {
       "title": "Delete tenant",
       "intro": "You are about to soft-delete tenant <code>{{name}}</code>. It will stop appearing in the default tenant list and no user will be able to access it. You can still view it with the \"Include soft-deleted\" toggle.",
-      "bindingsRemain": "<strong>Bindings and memberships remain in place.</strong> If you also need to crypto-shred the tenant's encryption key (GDPR right-to-erasure), open the tenant's detail modal and use the <em>Purge</em> action instead.",
+      "archiveEffects": "<strong>Its memberships and role bindings are removed: its members lose access to it.</strong> Its data stays until the tenant is purged. To erase it as well (GDPR right to erasure, crypto-shredding of its encryption key), use <em>Purge</em> on the archived tenant's row in this list.",
+      "clientOwnerEvicted": "For a client tenant, an owner who belongs to no other tenant is deactivated too.",
       "typeToConfirm": "Type <code>{{slug}}</code> to confirm",
       "cancel": "Cancel",
       "delete": "Delete tenant",
@@ -874,7 +903,29 @@
       "purging": "Purging…",
       "successToast": "Tenant \"{{name}}\" purged — KMS key shredded.",
       "errorToast": "Purge failed: {{message}}",
-      "unknownError": "unknown error"
+      "unknownError": "unknown error",
+      "consequenceModules": "Every module's data of the tenant is erased; consent proofs and compliance records are kept. A module whose data names a person under legal hold keeps it until the hold is released.",
+      "repeatTitle": "Repeat purge",
+      "repeatBody": "This tenant is already purged. Repeating runs every module's purge again, to erase data a module kept the first time (for example while a person its data names was under legal hold). It deletes nothing the first purge would not have deleted, does not shred the key again, and is recorded in the audit trail.",
+      "repeatButton": "Repeat purge",
+      "repeatSuccessToast": "Purge of \"{{name}}\" repeated: every module's data erased.",
+      "incompleteToast": "\"{{name}}\" is purged, but some modules kept its data (see the audit trail). Repeat the purge to finish."
+    },
+    "planModal": {
+      "title": "Change plan",
+      "intro": "Plan of <strong>{{name}}</strong>.",
+      "planLabel": "Plan",
+      "plans": {
+        "free": "Free",
+        "pro": "Pro",
+        "enterprise": "Enterprise"
+      },
+      "help": "A label on the tenant, recorded in the audit trail with the plan before and after. Entitlements come from subscriptions, not from this value.",
+      "cancel": "Cancel",
+      "save": "Save plan",
+      "saving": "Saving…",
+      "successToast": "Plan of \"{{name}}\" changed to {{plan}}.",
+      "unknownError": "The plan could not be changed. Please try again."
     },
     "detailModal": {
       "badgePurged": "purged",
@@ -955,7 +1006,8 @@
         "revokeErrorToast": "Revoke failed: {{message}}",
         "copySuccessToast": "Invite token copied",
         "unknownError": "unknown error"
-      }
+      },
+      "repeatPurgeButton": "Repeat purge"
     },
     "wrappers": {
       "tenantToolbarTitle": "Tenant Management",
@@ -986,6 +1038,12 @@
       "statusPurged": "purged",
       "manage": "Manage",
       "archiveTitle": "Archive (soft-delete)",
+      "purge": "Purge",
+      "purgeTitle": "Purge the archived tenant (crypto-shred, irreversible)",
+      "repeatPurge": "Repeat purge",
+      "repeatPurgeTitle": "Run the module purges again, to erase what the first purge kept",
+      "changePlan": "Change plan",
+      "changePlanTitle": "Change the plan label of this tenant",
       "empty": "No tenants match the current filters.",
       "totalOne": "{{count}} tenant total · showing {{shown}}",
       "totalOther": "{{count}} tenants total · showing {{shown}}",
@@ -1033,7 +1091,7 @@
       "labelOwner": "Owner",
       "labelCreated": "Created",
       "labelUpdated": "Updated",
-      "planHelp": "Edit plan label from the list page's row menu; entitlements come from subscriptions, not the plan value.",
+      "planHelp": "Change the plan from the “Change plan” action on this tenant's row in the list; entitlements come from subscriptions, not from the plan value.",
       "save": "Save changes",
       "saving": "Saving…",
       "toastSaved": "Client updated",
@@ -1061,6 +1119,12 @@
       "actionSendPasswordReset": "Send password reset",
       "actionResetMfa": "Reset MFA…",
       "actionRemove": "Remove from tenant",
+      "removeConfirm": {
+        "title": "Remove from tenant",
+        "body": "Remove <strong>{{member}}</strong> from <strong>{{tenant}}</strong>? They lose access to this tenant and its role assignments.",
+        "cancel": "Cancel",
+        "confirm": "Remove"
+      },
       "empty": "No members yet.",
       "toastRemoved": "Member removed",
       "toastRemoveFailed": "Remove failed: {{error}}",
@@ -1086,7 +1150,7 @@
       "helpEmailOperator": "Resolved against the operator user collection (matches this tenant's tier).",
       "labelRole": "Role",
       "labelIsOwner": "Mark as tenant owner",
-      "helpIsOwner": "Stamps the denormalized owner flag on the membership row. Does not change the tenant's primary owner record.",
+      "helpIsOwner": "Marks the member as an owner of this tenant (badge, preferred tenant at login, budget notices). Available only with the org_owner role; it is turned off if the role changes. Does not change the tenant's primary owner.",
       "cancel": "Cancel",
       "attach": "Attach",
       "attaching": "Attaching…",
@@ -2325,8 +2389,8 @@
       },
       "roleDescriptions": {
         "guest": "Read-only access",
-        "operator": "Read + self-service",
-        "manager": "Read/write without delete or admin",
+        "operator": "Read + self-service at platform level; inside a tenant the tenant role decides",
+        "manager": "Read/write at platform level, without delete, admin or user management; inside a tenant the tenant role decides",
         "developer": "Technical power user — cannot manage admin/super_admin",
         "administrator": "Organization administrator — cannot elevate peers to admin",
         "super_admin": "Full power, wildcard permission"
@@ -2759,11 +2823,61 @@
         "action": "Action",
         "actor": "Actor",
         "resource": "Resource",
-        "outcome": "Outcome"
+        "outcome": "Outcome",
+        "subject": "Subject"
       },
       "emptyMessage": "No audit events.",
       "emptyHint": "Security-relevant actions across the platform are recorded here.",
-      "searchPlaceholder": "Search by action, actor or resource"
+      "searchPlaceholder": "Search by action, actor, subject or resource",
+      "impersonated": "impersonating",
+      "codes": {
+        "authz": {
+          "permissions_not_held": "The role would confer permissions the actor does not hold.",
+          "platform_admin_required": "Only a platform administrator can enable or disable a system role.",
+          "permission_unknown": "The permission list named a key no module registers.",
+          "system_permission_forbidden": "The permission list named a platform-reserved key.",
+          "role_permissions_required": "A role must carry at least one permission.",
+          "role_inactive": "The role is disabled.",
+          "system_role_immutable": "System roles cannot be edited or deleted.",
+          "role_name_required": "The role name was empty.",
+          "role_exists": "A role with that name already exists in the tenant.",
+          "binding_user_required": "The grant named no user.",
+          "granter_required": "The request had no acting user.",
+          "binding_exists": "The user already holds this role in the tenant.",
+          "role_not_found": "The role does not exist.",
+          "role_not_in_tenant": "The role belongs to another tenant (the client was answered as if it did not exist).",
+          "binding_not_found": "The binding is not in this tenant."
+        },
+        "tenant": {
+          "default_reassignment_required": "The platform default tenant must be reassigned first."
+        }
+      },
+      "detail": {
+        "open": "Details",
+        "openAria": "Details of {{action}}",
+        "title": "Audit event",
+        "code": "Refusal code",
+        "impersonation": "Impersonation",
+        "impersonatedValue": "Yes — while impersonating tenant {{tenant}}",
+        "notImpersonated": "No",
+        "yes": "Yes",
+        "no": "No",
+        "tenant": "Tenant",
+        "ip": "IP address",
+        "field": "Field",
+        "before": "Before",
+        "after": "After",
+        "fields": {
+          "roles": "Roles",
+          "owner": "Owner flag",
+          "plan": "Plan",
+          "name": "Name",
+          "active": "Active",
+          "permissions": "Permissions"
+        },
+        "otherMetadata": "Other recorded data",
+        "close": "Close"
+      }
     },
     "policies": {
       "new": "New policy",

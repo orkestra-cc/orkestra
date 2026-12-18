@@ -125,6 +125,9 @@ func (s *deleteFailingOAuthStateStore) DeleteByPattern(context.Context, string) 
 func (s *deleteFailingOAuthStateStore) Incr(context.Context, string, time.Duration) (int64, error) {
 	return 1, nil
 }
+func (s *deleteFailingOAuthStateStore) IncrWhileExists(context.Context, string, string, time.Duration) (int64, error) {
+	return 1, nil
+}
 
 func (s *deleteFailingOAuthStateStore) Take(_ context.Context, key string) ([]byte, error) {
 	s.mu.Lock()
@@ -205,5 +208,47 @@ func TestIncrementAttempts_HealsCounterKeyWithoutTTL(t *testing.T) {
 	}
 	if mr.TTL(counterKey) <= 0 {
 		t.Fatal("the increment must stamp a TTL on an orphaned counter key")
+	}
+}
+
+// The Redis script behind ReserveAttempt counts only while the challenge
+// exists, and stamps the counter's TTL as Incr does.
+func TestReserveAttempt_RedisCountsOnlyALiveChallenge(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	svc := NewMFAChallengeService(NewRedisOAuthStateStore(database.NewRedisClientAdapter(client)))
+	ctx := context.Background()
+
+	ch, err := svc.BeginLogin(ctx, LoginChallengeInput{UserUUID: "u-reserve", SessionID: "sid"})
+	if err != nil {
+		t.Fatalf("BeginLogin: %v", err)
+	}
+	for want := 1; want <= MFAMaxAttempts+1; want++ {
+		n, err := svc.ReserveAttempt(ctx, ch.ID)
+		if err != nil || n != want {
+			t.Fatalf("reservation %d = %d, %v", want, n, err)
+		}
+	}
+	if _, err := svc.Peek(ctx, ch.ID); err != nil {
+		t.Fatal("ReserveAttempt must never destroy the challenge itself")
+	}
+	if mr.TTL(buildMFAAttemptsKey(ch.ID)) <= 0 {
+		t.Fatal("the attempt counter must carry a TTL")
+	}
+
+	if _, err := svc.Consume(ctx, ch.ID); err != nil {
+		t.Fatalf("Consume: %v", err)
+	}
+	if _, err := svc.ReserveAttempt(ctx, ch.ID); !errors.Is(err, ErrMFAChallengeNotFound) {
+		t.Fatalf("ReserveAttempt on a consumed challenge = %v, want ErrMFAChallengeNotFound", err)
+	}
+	// Peek already failed above; the script itself must refuse too.
+	store := NewRedisOAuthStateStore(database.NewRedisClientAdapter(client))
+	if _, err := store.IncrWhileExists(ctx, buildMFAAttemptsKey(ch.ID), buildMFAChallengeKey(ch.ID), time.Minute); !errors.Is(err, ErrCounterGuardGone) {
+		t.Fatalf("IncrWhileExists without its guard = %v, want ErrCounterGuardGone", err)
+	}
+	if mr.Exists(buildMFAAttemptsKey(ch.ID)) {
+		t.Fatal("the counter of a consumed challenge was recreated")
 	}
 }

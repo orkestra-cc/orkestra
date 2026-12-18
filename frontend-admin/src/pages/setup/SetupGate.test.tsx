@@ -46,6 +46,8 @@ const renderGate = (
           permissions: [],
           features: [],
           systemRole: '',
+          membershipsLoaded: true,
+          permissionsOrgId: currentOrgId,
           loading: false,
           error: null,
           impersonatedTenantId: null,

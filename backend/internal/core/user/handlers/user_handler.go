@@ -322,7 +322,7 @@ func (h *UserHandler) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*
 	previous, previousErr := h.userService.GetUser(ctx, req.ID)
 
 	// Target-tier guard, on EVERY patch (profile-only ones included: a
-	// manager must not rename or re-email an administrator either). It
+	// developer must not rename or re-email an administrator either). It
 	// fails closed when the target's row could not be read — `previous`
 	// is also what decides whether the role actually CHANGED, and only a
 	// change retires the authz cache and ends the sessions minted under
@@ -605,7 +605,7 @@ func (h *UserHandler) DeleteUser(ctx context.Context, req *DeleteUserRequest) (*
 	}
 	// Target-tier guard: a caller never deletes a user whose current role
 	// is above their own. Runs before the quorum check so a refused
-	// deletion of an administrator by a manager reports the real reason.
+	// deletion of an administrator by a developer reports the real reason.
 	previous, previousErr := h.userService.GetUser(ctx, req.ID)
 	if _, err := guardTargetTier(ctx, h, previous, previousErr, "user", "user.delete.refused", req.ID, "delete", ""); err != nil {
 		return nil, err
@@ -891,7 +891,7 @@ type tierGuardHost interface {
 
 // guardTargetTier is the target-tier guard every update and delete of a
 // user runs: a caller may not touch a user whose current system role is
-// above their own (a manager renaming, deactivating, re-emailing or
+// above their own (a developer renaming, deactivating, re-emailing or
 // deleting an administrator). It is the complement of canAssignRole,
 // which guards the role being ASSIGNED; with the user routes gated by
 // user.update / user.delete rather than system.users.admin, holding the

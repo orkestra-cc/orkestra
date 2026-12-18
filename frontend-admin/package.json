@@ -1,7 +1,7 @@
 {
   "homepage": "orkestra.cc",
   "name": "frontend-admin",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -36,7 +36,7 @@
     "cytoscape": "^3.33.1",
     "cytoscape-fcose": "^2.2.0",
     "dayjs": "^1.11.13",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.2",
     "emoji-picker-react": "^4.19.1",
@@ -71,7 +71,7 @@
     "react-player": "^3.3.1",
     "react-range": "^1.10.0",
     "react-redux": "^9.2.0",
-    "react-router": "^8.3.0",
+    "react-router": "^8.5.1",
     "react-select": "^5.10.2",
     "react-simple-star-rating": "^5.1.7",
     "react-simple-typewriter": "^5.0.1",
@@ -132,7 +132,7 @@
     "prettier": "^3.9.4",
     "sass": "^1.105.0",
     "typescript": "^5.9.2",
-    "vite": "^8.2.4",
+    "vite": "^8.2.6",
     "vitest": "^5.0.5"
   },
   "optionalDependencies": {

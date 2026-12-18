@@ -61,13 +61,23 @@ Only an operational internal tenant (`status == active`, not soft-deleted) can h
 | Surface | Paths | Gate |
 |---|---|---|
 | Global | `GET`/`POST /v1/tenants`, `POST /v1/tenants/accept-invite` | authenticated |
-| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read` |
-| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | `tenant.read` **+ MFA step-up** |
+| Per-tenant read | `/v1/tenants/{tenantId}`, `…/members`, `…/divisions` | `tenant.read`; the member list also `tenant.member.read` or `system.tenants.admin` |
+| Per-tenant mutation | update, archive, plan change, member removal, invites, divisions | the route's own key (`tenant.update`, `tenant.delete`, `tenant.plan.update`, `tenant.member.remove`, `tenant.member.invite`) **+ MFA step-up** |
 | Platform admin — reads + non-destructive | most of `/v1/admin/tenants` and `/v1/admin/clients` | `system.tenants.admin` |
 | Platform admin — destructive / default | `PUT /v1/admin/tenants/default`, `DELETE /v1/admin/tenants/{tenantId}`, `POST /v1/admin/tenants/{tenantId}/purge` | `system.tenants.admin` **+ MFA step-up** |
 | Tier-2 self-service | `/v1/me/billing-identity`, `/v1/me/italian-billable` | authenticated, client surface |
 
+The member list carries every member's e-mail, so only who manages the tenant reads it: among the seeded tenant roles `org_owner` and `org_admin` hold `tenant.member.read`, `org_member` and `org_viewer` do not (`403`). A platform tenant administrator (`system.tenants.admin`) who is a member reads it with any role. A member still sees their own memberships through `GET /v1/tenants`.
+
 Every per-tenant mutation sits behind a step-up because each one can transfer ownership-adjacent data, change entitlements, or destroy the tenant. A password-only token gets `401 step_up_required` and retries after verifying.
+
+The tenant's **primary owner** (`ownerUserUUID`) cannot be removed through the per-tenant member route: `DELETE /v1/tenants/{tenantId}/members/{userUUID}` answers `403 tenant.primary_owner_protected` for that user unless the caller holds `system.tenants.admin`. Revoking the primary owner's `org_owner` binding on the authz routes is refused the same way, with the same code (see [authz](/modules/core/authz)).
+
+Archiving an **internal** tenant (`DELETE /v1/tenants/{tenantId}`) and changing its plan (`PATCH /v1/tenants/{tenantId}/plan`) are reserved to its primary owner and to callers holding `system.tenants.admin`: another `org_owner`, or an `org_admin` holding `tenant.plan.update`, gets `403 tenant.primary_owner_required`, and the refusal is recorded in the audit trail. A plan change that succeeds, by any route, is recorded too (`tenant.plan.changed`, with the plan before and after). External tenants are not concerned: whoever holds the key acts — and archiving (`tenant.delete`) is `org_owner`'s alone among the tenant roles.
+
+On the same route, a caller cannot remove a member holding a tenant role they could not grant themselves: the route answers `403 tenant.member_not_removable` unless the caller's permissions in the tenant cover every role the member holds there. Removing a member whose role runs members and roles (`org_admin`, `org_owner`, or a custom role with their powers) also needs `authz.binding.admin`, which only `org_owner` holds. An `org_admin` therefore removes an `org_member` or an `org_viewer`, but not another `org_admin` nor an `org_owner`. Removing yourself is always allowed, and a caller holding `system.tenants.admin` may remove anyone.
+
+An invite carries exactly **one tenant role** (`org_owner`, `org_admin`, `org_member`, `org_viewer`, `org_billing`): a platform role or free text answers `422 tenant.role_invalid`, and so does an attach or a member role change naming one. The inviter must hold every permission of that role in the tenant, as for a direct grant (`403 tenant.role_not_grantable`; a platform tenant administrator may invite with any tenant role), checked again when the invite is accepted. Inviting with a role that runs members and roles (`org_admin`, `org_owner`) is the tenant owner's: an `org_admin` gets `403 tenant.role_not_grantable`. Accepting an invite requires the caller's email to be the invited one (`403 tenant.invite_email_mismatch`) and binds the invited role, so the new member has that role's permissions from the first request.
 
 The platform-admin group is gated by a **system** permission rather than per-org membership, so operators manage every tenant without joining each one. It backs `/admin/internal/tenants` (Tier-1) and `/admin/clients` (Tier-2). Within it, default transfer and the two tenant-destroying routes carry the same MFA step-up as the per-tenant mutation group — see [Platform default tenant](#platform-default-tenant).
 
@@ -83,10 +93,14 @@ The platform-admin group is gated by a **system** permission rather than per-org
 | `tenant.update` | — | Update name, slug, settings |
 | `tenant.delete` | — | Archive the tenant |
 | `tenant.plan.update` | — | Change plan and features |
-| `tenant.member.read` | — | List members |
+| `tenant.member.read` | — | List members, with their e-mail (`org_owner`, `org_admin`) |
 | `tenant.member.invite` | — | Invite new members |
 | `tenant.member.remove` | — | Remove members |
 | `system.tenants.admin` | ✅ | Administer every tenant platform-wide |
+
+## Audit
+
+Every membership and invite write leaves one row in the [compliance](/modules/core/compliance) audit trail, whichever route made it: `tenant.member.attached`, `tenant.member.role_changed` (roles before and after), `tenant.membership.removed`, `tenant.membership.invited` (role and inviter, not the invitee's e-mail), `tenant.membership.invite_revoked` and `tenant.member.invite_accepted`. A removal refused to protect the primary owner or by the cascade rule leaves a `denied` row with its code, and so does an invite, created or accepted, whose role the inviter could not grant, and an attach, a role change or an invite naming a role a membership may not carry (a platform role, free text: `tenant.role_invalid`). A write made while impersonating the tenant is marked `impersonated`; the actor is always the authenticated user, named by UUID and e-mail like the tenant lifecycle rows.
 
 ## Storage
 
@@ -94,7 +108,7 @@ The platform-admin group is gated by a **system** permission rather than per-org
 
 ## GDPR
 
-A hard purge also runs the `iface.TenantPurgeHooks` hooks, which receive only the tenant UUID. They run after the post-delete hooks, are best-effort (a failure is audited as `tenant.cascade.hook_failed` with `hook: purge` and never aborts the purge), and never run for a soft delete. The `retrieval` module uses this to erase the tenant's index. Since a hook can fail, `iface.PurgedTenantIDLister` exposes every tenant whose purge has committed (status `purged`, or a `purgedAt` marker that a later archive or suspend kept, since nothing clears it), so `retrieval` can reconcile any purge whose hook did not complete.
+A hard purge also runs the `iface.TenantPurgeHooks` hooks, which receive only the tenant UUID. They run after the post-delete hooks, are best-effort (a failure is audited as `tenant.cascade.hook_failed` with `hook: purge` and never aborts the purge), and never run for a soft delete. The `retrieval` module uses this to erase the tenant's index. Every module erases its own rows of the tenant the same way: it declares, through `module.HasTenantPurge`, which of its collections a purge deletes (the rows whose tenant field holds the purged tenant's UUID) and why each other collection survives (no tenant key, a register kept on purpose such as the audit trail, or erased by another path); the module registry registers one hook per module after initialization. A purge never deletes files in object storage or data held by external services. A legal hold (placed on a platform user in the compliance module) is respected module by module: every collection a purge deletes declares the fields through which its rows name a user (who owns, receives, created, changed or decided them) or states that they name none, and while one user a module's rows of the tenant name is under legal hold, or the holds cannot be read, that module keeps all its rows of the tenant and its hook fails; the other modules purge as usual. Memberships and role bindings are removed before any hook runs, and the audit trail keeps who was a member. When a hook fails, the purge is still recorded but the call answers `409 tenant.purge_incomplete`. Purging an already purged tenant is a repeat: it runs the purge hooks again and nothing else (no membership cascade, no second crypto-shred, the purge time stays), so it never deletes more than the first purge would have; each repeat leaves a `tenant.lifecycle.purge_repeated` audit event. In the operator console the purge and its repeat are actions of the tenant list (internal tenants and clients, with "Include soft-deleted"): the row of an archived tenant offers "Purge", the row of a purged one "Repeat purge", to holders of `system.tenants.admin`, behind the same double confirmation. Since a hook can fail, `iface.PurgedTenantIDLister` exposes every tenant whose purge has committed (status `purged`, or a `purgedAt` marker that a later archive or suspend kept, since nothing clears it), so `retrieval` can reconcile any purge whose hook did not complete.
 
 Registers an `iface.PIIProducer` for the subject `tenant`. The subject's personal data here is their **memberships** — which orgs, what roles. The organizations themselves are not the subject's data and are left intact. Erasure deletes the membership rows under either mode, since a membership row *is* the user→org linkage with no anonymizable residue.
 

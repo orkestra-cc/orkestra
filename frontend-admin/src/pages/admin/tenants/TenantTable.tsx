@@ -55,6 +55,15 @@ interface Props {
   onRowClick: (org: AdminOrgListItem) => void;
   onCreateClick: () => void;
   onDeleteClick: (org: AdminOrgListItem) => void;
+  /** Purge of an archived tenant, repeat purge of a purged one. The page
+   * passes it only to a caller holding system.tenants.admin; without it the
+   * rows offer neither. It opens PurgeTenantModal, whose double confirm
+   * (warning, then the slug typed) stays the only way to fire the purge. */
+  onPurgeClick?: (org: AdminOrgListItem) => void;
+  /** Plan change of a live tenant. The page passes it only to a caller
+   * holding system.tenants.admin, the gate of the admin plan route; without
+   * it the rows do not offer it. It opens ChangePlanModal. */
+  onPlanClick?: (org: AdminOrgListItem) => void;
   /** Toolbar heading — see TenantTableHeader.Props.title. */
   title?: string;
   /** "New …" button label — see TenantTableHeader.Props.createLabel. */
@@ -75,6 +84,8 @@ const TenantTable: React.FC<Props> = ({
   onRowClick,
   onCreateClick,
   onDeleteClick,
+  onPurgeClick,
+  onPlanClick,
   title,
   createLabel
 }) => {
@@ -176,6 +187,12 @@ const TenantTable: React.FC<Props> = ({
                 const purged = org.status === 'purged';
                 const deleted =
                   !purged && (!!org.deletedAt || org.status === 'archived');
+                // Same rule as PurgeTenantModal: a purged tenant later
+                // archived or suspended keeps purgedAt, and the backend
+                // repeats it. A live tenant never offers the purge.
+                const purgeRepeat = purged || !!org.purgedAt;
+                const canPurge =
+                  !!onPurgeClick && !org.isDefault && (purgeRepeat || deleted);
                 const statusBadge = purged
                   ? {
                       bg: 'dark' as BadgeColor,
@@ -271,6 +288,21 @@ const TenantTable: React.FC<Props> = ({
                       >
                         {t('adminTenants.table.manage')}
                       </Button>
+                      {onPlanClick && !deleted && !purged && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="p-0 me-3 text-decoration-none"
+                          onClick={() => onPlanClick(org)}
+                          title={t('adminTenants.table.changePlanTitle')}
+                        >
+                          <FontAwesomeIcon
+                            icon="layer-group"
+                            className="me-1"
+                          />
+                          {t('adminTenants.table.changePlan')}
+                        </Button>
+                      )}
                       {canSetAsDefault(org) && (
                         <Button
                           variant="link"
@@ -281,6 +313,29 @@ const TenantTable: React.FC<Props> = ({
                           title={t('adminTenants.default.setAsDefault')}
                         >
                           <FontAwesomeIcon icon="star" />
+                        </Button>
+                      )}
+                      {canPurge && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="p-0 me-3 text-danger text-decoration-none"
+                          onClick={() => onPurgeClick?.(org)}
+                          title={t(
+                            purgeRepeat
+                              ? 'adminTenants.table.repeatPurgeTitle'
+                              : 'adminTenants.table.purgeTitle'
+                          )}
+                        >
+                          <FontAwesomeIcon
+                            icon="exclamation-triangle"
+                            className="me-1"
+                          />
+                          {t(
+                            purgeRepeat
+                              ? 'adminTenants.table.repeatPurge'
+                              : 'adminTenants.table.purge'
+                          )}
                         </Button>
                       )}
                       {org.isDefault ? (

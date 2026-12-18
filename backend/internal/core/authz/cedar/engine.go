@@ -74,8 +74,13 @@ type Engine struct {
 // platform-level system role and the tenant-level roles they hold in the
 // acting tenant.
 type Principal struct {
-	UserUUID    string
-	SystemRole  string   // super_admin | administrator | developer | manager | operator | guest
+	UserUUID   string
+	SystemRole string // super_admin | administrator | developer | manager | operator | guest
+	// UserKind is the user's kind: "service" for a service account (a guest
+	// by construction, ADR-0014), "" for a person. Stamped as
+	// principal.user_kind when non-empty, so platform.cedar's guest tenant
+	// forbid can leave machine principals out.
+	UserKind    string
 	TenantRoles []string // role names the user holds in the acting tenant
 	// Capabilities is the list of capability IDs the acting tenant currently
 	// holds an active entitlement for. Populated from
@@ -128,6 +133,21 @@ type Request struct {
 	// known" (service-to-service, background jobs) — bucket becomes
 	// "unknown".
 	ClientIP string
+	// TenantAccess is the declared class of the action's permission key
+	// (iface.PermissionSpec.TenantAccess: read, self, work, delete, manage,
+	// owner), stamped as context.tenant_access; "" when the key declares
+	// none. tenant_roles.cedar's org_* permits dispatch on it, the way the
+	// role table's seeded org_* rows do (authz services.tenantRoleCarries).
+	TenantAccess string
+	// PlatformReserved says the action's permission key is platform-reserved
+	// (iface.PermissionSpec.System), stamped as context.platform_reserved;
+	// PlatformRoleGrant says its module also marks it PlatformRoleGrant
+	// (evaluator rule 2c), stamped as context.platform_role_grant. Cedar has
+	// no catalog of its own: platform.cedar's operator and guest permits read
+	// these so they leave out what the seeded rows leave out, instead of
+	// using the "system" module as a proxy.
+	PlatformReserved  bool
+	PlatformRoleGrant bool
 }
 
 // Resource is the target of an authorization request. Today every
@@ -244,6 +264,9 @@ func (e *Engine) Evaluate(req Request) Decision {
 	if p.SystemRole != "" {
 		principalAttrs["system_role"] = types.String(p.SystemRole)
 	}
+	if p.UserKind != "" {
+		principalAttrs["user_kind"] = types.String(p.UserKind)
+	}
 	if len(p.TenantRoles) > 0 {
 		rs := make([]types.Value, 0, len(p.TenantRoles))
 		for _, role := range p.TenantRoles {
@@ -335,9 +358,14 @@ func (e *Engine) Evaluate(req Request) Decision {
 		"action_suffix": types.String(suffix),
 		"action_module": types.String(module),
 		"action_key":    types.String(action),
-		"hour_utc":      types.Long(int64(now.Hour())),
-		"weekday":       types.String(weekdayShort(now.Weekday())),
-		"ip_bucket":     types.String(classifyIP(req.ClientIP)),
+		"tenant_access": types.String(req.TenantAccess),
+		// platform_reserved / platform_role_grant: the key's System and
+		// PlatformRoleGrant flags (see Request).
+		"platform_reserved":   types.Boolean(req.PlatformReserved),
+		"platform_role_grant": types.Boolean(req.PlatformRoleGrant),
+		"hour_utc":            types.Long(int64(now.Hour())),
+		"weekday":             types.String(weekdayShort(now.Weekday())),
+		"ip_bucket":           types.String(classifyIP(req.ClientIP)),
 	}
 	if req.RequiredCapability != "" {
 		ctxRec["requires_capability"] = types.String(req.RequiredCapability)
