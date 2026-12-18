@@ -123,6 +123,14 @@ func TestRegisterRoutes_NoClientSurface(t *testing.T) {
 // may reach the (unreachable) database, which then fails fast instead of
 // waiting for server selection.
 func statusFast(h http.Handler, method, path, perms string) int {
+	code, _ := statusAndMount(h, method, path, perms)
+	return code
+}
+
+// statusAndMount also reports whether the router found a route at all:
+// chi answers an unmounted path with a plain-text 404 or a 405, while a
+// handler's own 404 (a template that does not exist) is a JSON problem.
+func statusAndMount(h http.Handler, method, path, perms string) (int, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	req := httptest.NewRequest(method, path, strings.NewReader(`{"tier":"operator","userUuid":""}`)).WithContext(ctx)
@@ -130,7 +138,9 @@ func statusFast(h http.Handler, method, path, perms string) int {
 	req.Header.Set("X-Perms", perms)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	return rec.Code
+	unmounted := rec.Code == http.StatusMethodNotAllowed ||
+		(rec.Code == http.StatusNotFound && strings.HasPrefix(rec.Body.String(), "404 page not found"))
+	return rec.Code, !unmounted
 }
 
 // The delivery log's read key must not open the writes beside it: changing
@@ -155,14 +165,14 @@ func TestRegisterRoutes_AdminWritesNeedTheirOwnKey(t *testing.T) {
 		if c := statusFast(op, w.method, w.path, w.key); c != http.StatusForbidden {
 			t.Errorf("%s %s with %s alone must not skip the admin group gate: got %d", w.method, w.path, w.key, c)
 		}
-		if c := statusFast(op, w.method, w.path, "notification.log.read,"+w.key); c == http.StatusForbidden {
-			t.Errorf("%s %s with notification.log.read and %s: got 403", w.method, w.path, w.key)
+		if c, mounted := statusAndMount(op, w.method, w.path, "notification.log.read,"+w.key); c == http.StatusForbidden || !mounted {
+			t.Errorf("%s %s with notification.log.read and %s: got %d (mounted %v), want the route to pass its gates", w.method, w.path, w.key, c, mounted)
 		}
 	}
 	// The reads stay behind the delivery log's key alone.
 	for _, p := range []string{"/v1/notifications/templates", tpl, "/v1/notifications"} {
-		if c := statusFast(op, http.MethodGet, p, "notification.log.read"); c == http.StatusForbidden {
-			t.Errorf("GET %s with notification.log.read: got 403", p)
+		if c, mounted := statusAndMount(op, http.MethodGet, p, "notification.log.read"); c == http.StatusForbidden || !mounted {
+			t.Errorf("GET %s with notification.log.read: got %d (mounted %v), want the route to pass its gate", p, c, mounted)
 		}
 	}
 }

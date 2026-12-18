@@ -38,9 +38,10 @@
 // notification.log.read alone.)
 //
 // Keying this rule on the System: true flag instead of the module prefix
-// would require the flag on the request context (a context.action_is_system
-// stamped by shadowEvaluate). That is a change to D23 itself and is
-// recorded as a follow-up for the spec owner — do not reach for it here.
+// would read the flag from the request context: shadowEvaluate stamps it as
+// context.platform_reserved, read so far by the operator and guest permits
+// of platform.cedar only. Changing this rule is a change to D23 itself and
+// stays a follow-up for the spec owner — do not reach for it here.
 //
 // Landing this rule does NOT flip CEDAR_ENFORCE_ACTIONS: on an unenforced
 // action the deny is observable as shadow-mode divergence telemetry and

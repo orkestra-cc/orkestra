@@ -1008,6 +1008,57 @@ type PermissionSpec struct {
 	// it: manager carries every key but .delete/.admin, operator only
 	// .read/.self, guest only .read. Ignored when System is false.
 	PlatformRoleGrant bool
+	// TenantAccess classifies a non-System key for the seeded tenant
+	// roles: which of org_viewer, org_member, org_admin and org_owner
+	// carry it. Every non-System key of an in-tree module declares one
+	// (cmd/server guards it). A key that declares none keeps the suffix
+	// rule the roles had before the classes, under which org_member never
+	// writes: .read/.view to org_viewer, plus .self/.own to org_member,
+	// every key but .delete to org_admin. Ignored when System is true.
+	TenantAccess TenantAccess
+	// GrantedWith names an existing key whose custom roles receive this
+	// one too, once, the first time this key is registered: a key split out
+	// of an older one (a delete or send action that used to ride a write
+	// key) must not silently take the action away from a custom role that
+	// had it. The permission row is the marker that the copy ran, so an
+	// administrator who later takes the new key off a role is not
+	// overruled at the next boot. Each copy leaves an authz.role.updated
+	// audit row. Empty for a key that is not a split; ignored when System
+	// is true.
+	GrantedWith string
+}
+
+// TenantAccess is the class of a non-System permission key in the seeded
+// tenant roles. See PermissionSpec.TenantAccess.
+type TenantAccess string
+
+const (
+	// TenantAccessRead reads tenant data: every tenant role.
+	TenantAccessRead TenantAccess = "read"
+	// TenantAccessSelf acts on the member's own things (profile,
+	// preferences, own conversations): org_member and up.
+	TenantAccessSelf TenantAccess = "self"
+	// TenantAccessWork creates and changes the tenant's working data
+	// (records, drafts…): org_member and up.
+	TenantAccessWork TenantAccess = "work"
+	// TenantAccessDelete deletes tenant data, or does something that cannot
+	// be undone: org_admin and up.
+	TenantAccessDelete TenantAccess = "delete"
+	// TenantAccessManage administers the tenant — settings, members, roles,
+	// bulk import and export of personal data, outbound mailings:
+	// org_admin and up.
+	TenantAccessManage TenantAccess = "manage"
+	// TenantAccessOwner is reserved to org_owner.
+	TenantAccessOwner TenantAccess = "owner"
+)
+
+// Valid reports whether a is one of the declared classes.
+func (a TenantAccess) Valid() bool {
+	switch a {
+	case TenantAccessRead, TenantAccessSelf, TenantAccessWork, TenantAccessDelete, TenantAccessManage, TenantAccessOwner:
+		return true
+	}
+	return false
 }
 
 type AuthzProvider interface {

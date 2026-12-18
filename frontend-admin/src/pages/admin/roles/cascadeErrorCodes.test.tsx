@@ -14,6 +14,18 @@ import DeleteRoleModal from './DeleteRoleModal';
 import EditRoleModal from './EditRoleModal';
 import RolesTable from './RolesTable';
 
+// Controls follow their route's key. Tests grant every key unless they say
+// otherwise.
+const granted = vi.hoisted(() => ({ keys: ['*'] as string[] }));
+vi.mock('hooks/auth/useAuthRTK', () => ({
+  useAuth: () => ({
+    hasPermission: (p: string) =>
+      granted.keys.includes('*') || granted.keys.includes(p),
+    hasAnyPermission: (ps: string[]) =>
+      granted.keys.includes('*') || ps.some(p => granted.keys.includes(p))
+  })
+}));
+
 vi.mock('react-toastify', () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warn: vi.fn() }
 }));

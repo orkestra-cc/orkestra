@@ -14,6 +14,9 @@ func (m *NotificationModule) TenantPurge() module.TenantPurgeSpec {
 		Delete: []module.PurgeTarget{
 			{Collection: models.NotificationTemplatesCollection, Field: "ownerTenantId"},
 		},
+		HoldFree: map[string]string{
+			models.NotificationTemplatesCollection: "template texts snapshotted by other modules, no user",
+		},
 		Exempt: map[string]string{
 			models.NotificationMessagesCollection:               "per-recipient delivery log with no tenant key; expires after 90 days (TTL)",
 			models.NotificationPreferencesCollection:            "per-user, no tenant key",

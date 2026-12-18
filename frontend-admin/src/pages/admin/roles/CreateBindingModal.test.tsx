@@ -85,3 +85,42 @@ describe('CreateBindingModal refusal codes', () => {
     }
   );
 });
+
+// Only org_owner names an org_admin or org_owner. The backend lists the
+// roles the caller may grant (grantableRoleIds); the modal offers only
+// those.
+describe('CreateBindingModal grantable roles', () => {
+  const role = (id: string, name: string): Role => ({
+    id,
+    tenantId: '',
+    name,
+    description: '',
+    permissions: ['tenant.read'],
+    isSystem: true,
+    isActive: true
+  });
+
+  it('offers only the roles the caller may grant', async () => {
+    server.use(
+      http.get(url(`/v1/tenants/${TENANT}/authz/roles`), () =>
+        HttpResponse.json({
+          roles: [
+            role('r-owner', 'org_owner'),
+            role('r-admin', 'org_admin'),
+            role('r-member', 'org_member'),
+            role('r-viewer', 'org_viewer')
+          ],
+          grantableRoleIds: ['r-member', 'r-viewer']
+        })
+      )
+    );
+    renderWithProviders(
+      <CreateBindingModal tenantId={TENANT} show onHide={() => {}} />
+    );
+
+    await screen.findByRole('option', { name: /org_member/ });
+    expect(screen.getByRole('option', { name: /org_viewer/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /org_admin/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /org_owner/ })).toBeNull();
+  });
+});

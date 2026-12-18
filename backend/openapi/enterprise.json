@@ -10562,6 +10562,24 @@
             "readOnly": true,
             "type": "string"
           },
+          "grantableRoleIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "revocableRoleIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "roles": {
             "items": {
               "$ref": "#/components/schemas/Role"

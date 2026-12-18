@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"strings"
 
 	"github.com/orkestra/backend/internal/core/retrieval/models"
 	"go.mongodb.org/mongo-driver/bson"
@@ -52,6 +53,48 @@ func (r *SearchLogDSR) CountByUserAllTenants(ctx context.Context, userUUID strin
 // DeleteBySubject deletes the tenant's rows that returned subject.
 func (r *SearchLogDSR) DeleteBySubject(ctx context.Context, tenantID, subject string) (int64, error) {
 	return deleteInBatches(ctx, r.coll, bson.M{"tenantId": tenantID, "subjects": subject}, allowDSR)
+}
+
+// UserRefsByTenant returns the platform users the tenant's rows name: who
+// searched, and every "user:<id>" subject a search returned. The tenant
+// purge checks them against legal holds before erasing anything.
+// The subjects are grouped by an aggregation that keeps only the user ones,
+// so a tenant with many other subjects cannot overflow a Distinct reply.
+func (r *SearchLogDSR) UserRefsByTenant(ctx context.Context, tenantID string) ([]string, error) {
+	//tenantscope:allow system: tenant purge reads the users the purged tenant's search log names, and nothing else
+	searchers, err := r.coll.Distinct(ctx, "userUuid", bson.M{"tenantId": tenantID})
+	if err != nil {
+		return nil, err
+	}
+	userSubject := bson.M{"$regex": "^" + userSubjectPrefix}
+	//tenantscope:allow system: tenant purge reads the user subjects the purged tenant's search log names, and nothing else
+	cur, err := r.coll.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"tenantId": tenantID, "subjects": userSubject}}},
+		{{Key: "$unwind", Value: "$subjects"}},
+		{{Key: "$match", Value: bson.M{"subjects": userSubject}}},
+		{{Key: "$group", Value: bson.M{"_id": "$subjects"}}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var subjects []struct {
+		ID string `bson:"_id"`
+	}
+	if err := cur.All(ctx, &subjects); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, v := range searchers {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	for _, s := range subjects {
+		if id, ok := strings.CutPrefix(s.ID, userSubjectPrefix); ok && id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // DeleteByTenant deletes every row of the tenant.

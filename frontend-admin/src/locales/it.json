@@ -187,8 +187,9 @@
       "last_admin_forbidden": "Impossibile rimuovere l'ultimo amministratore attivo."
     },
     "authz": {
-      "binding_not_revocable": "Non puoi revocare un ruolo che ha permessi che tu non hai in questo tenant.",
-      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant: non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo.",
+      "binding_not_revocable": "Non puoi revocare un ruolo che ha permessi che tu non hai in questo tenant, o che gestisce membri e ruoli: quelli li revoca solo il proprietario del tenant.",
+      "role_not_changeable": "Questo ruolo ha permessi che tu non hai in questo tenant, o gestisce membri e ruoli (lo cambia solo il proprietario del tenant): non puoi cambiare ciò che concede, disattivarlo, riattivarlo o cancellarlo.",
+      "tenant_admin_grant_reserved": "Solo il proprietario del tenant può dare un ruolo che gestisce membri e ruoli, come org_admin o org_owner.",
       "platform_role_not_grantable_in_tenant": "I ruoli di piattaforma (super_admin, administrator, developer, manager, operator, guest) non si assegnano dentro un tenant: scegli un ruolo del tenant.",
       "tenant_role_not_grantable_globally": "I ruoli del tenant si assegnano solo dentro un tenant."
     },
@@ -197,11 +198,11 @@
       "primary_owner_protected": "Solo un amministratore di piattaforma può togliere il proprietario principale del tenant o revocargli il ruolo org_owner.",
       "primary_owner_required": "Solo il proprietario principale del tenant o un amministratore di piattaforma può archiviare il tenant o cambiarne il piano.",
       "not_member": "Non sei (più) membro di questo workspace.",
-      "member_not_removable": "Non puoi togliere un membro il cui ruolo nel tenant ha permessi che tu non hai.",
+      "member_not_removable": "Non puoi togliere un membro il cui ruolo nel tenant ha permessi che tu non hai, o gestisce membri e ruoli: un org_admin lo toglie solo il proprietario del tenant.",
       "role_invalid": "Il ruolo deve essere un ruolo attivo del tenant (org_owner, org_admin, org_member, org_viewer, org_billing).",
       "invite_email_mismatch": "Questo invito è stato emesso per un altro indirizzo email.",
       "owner_flag_requires_owner_role": "Solo un membro con il ruolo org_owner può essere segnato come proprietario.",
-      "role_not_grantable": "Chi ha invitato non può concedere questo ruolo: comprende permessi che non ha in questo tenant.",
+      "role_not_grantable": "Chi ha invitato non può concedere questo ruolo: comprende permessi che non ha in questo tenant, oppure gestisce membri e ruoli, e quelli li dà solo il proprietario del tenant.",
       "invite_expired": "Questo invito è scaduto.",
       "invite_already_accepted": "Questo invito è già stato usato."
     },
@@ -903,9 +904,9 @@
       "successToast": "Purge di \"{{name}}\" eseguito: chiave KMS distrutta.",
       "errorToast": "Purge non riuscito: {{message}}",
       "unknownError": "errore sconosciuto",
-      "consequenceModules": "I dati del tenant in tutti i moduli vengono cancellati; le prove di consenso e i registri di compliance restano.",
+      "consequenceModules": "I dati del tenant in tutti i moduli vengono cancellati; le prove di consenso e i registri di compliance restano. Un modulo i cui dati nominano una persona in blocco legale li tiene finché il blocco non viene tolto.",
       "repeatTitle": "Ripeti il purge",
-      "repeatBody": "Questo tenant è già cancellato in modo definitivo. Ripetere riesegue la cancellazione in ogni modulo, per togliere i dati che un modulo ha tenuto la prima volta (per esempio finché un proprietario era in blocco legale). Non cancella niente che il primo purge non avrebbe cancellato, non distrugge di nuovo la chiave e resta nel registro di audit.",
+      "repeatBody": "Questo tenant è già cancellato in modo definitivo. Ripetere riesegue la cancellazione in ogni modulo, per togliere i dati che un modulo ha tenuto la prima volta (per esempio finché una persona nominata nei suoi dati era in blocco legale). Non cancella niente che il primo purge non avrebbe cancellato, non distrugge di nuovo la chiave e resta nel registro di audit.",
       "repeatButton": "Ripeti il purge",
       "repeatSuccessToast": "Purge di \"{{name}}\" ripetuto: dati di tutti i moduli cancellati.",
       "incompleteToast": "\"{{name}}\" è cancellato, ma alcuni moduli hanno tenuto i suoi dati (vedi il registro di audit). Ripeti il purge per finire."
@@ -2388,8 +2389,8 @@
       },
       "roleDescriptions": {
         "guest": "Accesso in sola lettura",
-        "operator": "Lettura + self-service",
-        "manager": "Lettura/scrittura senza eliminazione o admin",
+        "operator": "Lettura + self-service a livello di piattaforma; in un tenant decide il ruolo di tenant",
+        "manager": "Lettura/scrittura a livello di piattaforma, senza eliminazione, admin o gestione utenti; in un tenant decide il ruolo di tenant",
         "developer": "Utente tecnico avanzato — non può gestire admin/super_admin",
         "administrator": "Amministratore dell'organizzazione — non può promuovere pari a admin",
         "super_admin": "Pieni poteri, permesso wildcard"

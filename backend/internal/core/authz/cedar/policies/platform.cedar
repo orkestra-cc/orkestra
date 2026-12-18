@@ -70,11 +70,20 @@ permit (
 // when no tenant is in scope (context.scope == "global": the platform user
 // routes, RequireSystemPermission). Inside a tenant the same principal is
 // an ordinary member and tenant_roles.cedar decides. Platform-reserved
-// keys stay with the administrator/developer permits above; Cedar has no
-// System flag, so `action_module != "system"` is the proxy — the handful
-// of System:true keys under other modules (auth.service_accounts.*,
-// notification.template.manage, llm.*.admin) diverge here in shadow logs
+// keys stay with the administrator/developer permits above. The engine
+// stamps the key's System and PlatformRoleGrant flags as
+// context.platform_reserved / context.platform_role_grant; the operator and
+// guest permits read them, the manager permit still uses `action_module !=
+// "system"` as the proxy, so the System:true keys it carries under other
+// modules (auth.service_accounts.*, notification.template.manage,
+// llm.*.admin) diverge there in shadow logs
 // only, and none of them is enforced through Cedar.
+//
+// operator and guest leave out every platform-reserved key their module
+// does not mark PlatformRoleGrant, as their seeded rows do: the engine
+// stamps the key's flags as context.platform_reserved and
+// context.platform_role_grant, so for these two roles the "system" module
+// is no longer the only proxy.
 //
 // operator and guest do not read the platform user directory: user.read
 // is excluded from their suffix permits below, as SeedSystemRoles leaves
@@ -83,7 +92,13 @@ permit (
 // are excluded from its permit, as from its seeded row.
 
 // manager: read + create + update, no delete, no admin, no platform user
-// management — global scope.
+// management, no tenant administration (authz.*, tenant.*: they come from
+// the tenant role inside a tenant, and the seeded row leaves them out) —
+// global scope. The row also leaves out every platform-reserved key
+// without PlatformRoleGrant; this permit does not read
+// context.platform_reserved yet, so the ones outside the "system" module
+// (auth.service_accounts.*, llm.*.admin, notification administration)
+// still diverge here in shadow logs only, as the note above says.
 @id("platform.manager.global_no_delete_no_admin")
 permit (
     principal,
@@ -93,6 +108,7 @@ permit (
     principal has system_role && principal.system_role == "manager" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    context.action_module != "authz" && context.action_module != "tenant" &&
     action != Action::"user.read" &&
     action != Action::"user.create" &&
     action != Action::"user.update" &&
@@ -111,6 +127,8 @@ permit (
     principal has system_role && principal.system_role == "operator" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    !(context has platform_reserved && context.platform_reserved &&
+      !(context has platform_role_grant && context.platform_role_grant)) &&
     action != Action::"user.read" &&
     context has action_suffix && (
         context.action_suffix == "read" ||
@@ -142,6 +160,8 @@ permit (
     principal has system_role && principal.system_role == "guest" &&
     context has scope && context.scope == "global" &&
     context has action_module && context.action_module != "system" &&
+    !(context has platform_reserved && context.platform_reserved &&
+      !(context has platform_role_grant && context.platform_role_grant)) &&
     action != Action::"user.read" &&
     context has action_suffix && context.action_suffix == "read"
 };

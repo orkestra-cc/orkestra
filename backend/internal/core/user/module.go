@@ -80,12 +80,12 @@ func (m *UserModule) NavItems() []module.NavItemSpec {
 
 func (m *UserModule) Permissions() []iface.PermissionSpec {
 	return []iface.PermissionSpec{
-		{Key: "user.read", Module: "user", Description: "List and read users"},
-		{Key: "user.create", Module: "user", Description: "Create and invite users"},
-		{Key: "user.update", Module: "user", Description: "Update user profiles, roles and status"},
-		{Key: "user.delete", Module: "user", Description: "Delete users"},
-		{Key: "user.self", Module: "user", Description: "Read and save your own per-module preferences; discover your profile sections"},
-		{Key: "user.avatar.self", Module: "user", Description: "Manage your own avatar (upload, pick from linked OAuth provider, reset to initials)"},
+		{Key: "user.read", Module: "user", Description: "List and read users", TenantAccess: iface.TenantAccessRead},
+		{Key: "user.create", Module: "user", Description: "Create and invite users", TenantAccess: iface.TenantAccessManage},
+		{Key: "user.update", Module: "user", Description: "Update user profiles, roles and status", TenantAccess: iface.TenantAccessManage},
+		{Key: "user.delete", Module: "user", Description: "Delete users", TenantAccess: iface.TenantAccessDelete},
+		{Key: "user.self", Module: "user", Description: "Read and save your own per-module preferences; discover your profile sections", TenantAccess: iface.TenantAccessSelf},
+		{Key: "user.avatar.self", Module: "user", Description: "Manage your own avatar (upload, pick from linked OAuth provider, reset to initials)", TenantAccess: iface.TenantAccessSelf},
 	}
 }
 

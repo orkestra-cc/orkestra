@@ -565,8 +565,8 @@ func (m *AuthMiddleware) setUserContext(w http.ResponseWriter, r *http.Request, 
 	// tenant: the one X-Tenant-ID asks for. Naming another one, or coming
 	// without X-Tenant-ID, consents to nothing the request asks for — and
 	// must not quietly fall back to the home tenant either. Operator tokens
-	// only: client and service tokens are issuer-pinned and never reach the
-	// bypass, so the header means nothing to them and changes nothing.
+	// only: client and service tokens never reach the bypass (below), so the
+	// opt-in means nothing to them and changes nothing.
 	h := r.Header.Get(TenantIDHeader)
 	optIn := r.Header.Get(ImpersonateTenantHeader)
 	if optIn != "" && optIn != h && claims.Audience == services.AudienceOperator {
@@ -584,8 +584,11 @@ func (m *AuthMiddleware) setUserContext(w http.ResponseWriter, r *http.Request, 
 	if h != "" && !ok {
 		// The opt-in must name this very tenant, whatever the audience
 		// (the operator mismatch above already answered; this also holds
-		// for any token that ever reaches here without one).
-		if optIn != h {
+		// for any token that ever reaches here without one). Impersonating
+		// is an operator act: a service account (a guest by construction,
+		// ADR-0014) sending another tenant's header is refused, opt-in or
+		// not, whatever its subject could otherwise do.
+		if optIn != h || claims.Audience != services.AudienceOperator {
 			m.refuseTenantNotMember(w, r, h)
 			return
 		}
@@ -833,10 +836,11 @@ func (m *AuthMiddleware) recordImpersonationAudit(
 // tenant can be resolved.
 //
 // Tier resolution order (ADR-0001, amended):
-//  1. X-Tenant-ID header, for OPERATOR-audience tokens only, when it names a
-//     tenant the user is a member of — this is the operator org switcher.
-//     Operator tokens stamp ActingTenantID = TenantFallbackID merely as a
-//     default, so the header must be free to override it. A header naming a
+//  1. X-Tenant-ID header, for OPERATOR- and SERVICE-audience tokens, when it
+//     names a tenant the user is a member of — this is the operator org
+//     switcher, and how a service account picks one of its tenants.
+//     Both stamp ActingTenantID = TenantFallbackID merely as
+//     a default, so the header must be free to override it. A header naming a
 //     non-member tenant resolves NOTHING (ok=false) and stops here: admin
 //     impersonation of that tenant, or the 403, is setUserContext's job.
 //     It never falls back to the home tenant.
@@ -866,15 +870,23 @@ func resolveCurrentTenant(r *http.Request, claims *models.JWTClaims) (string, []
 
 	// Operator org switcher: an operator-audience token may act in any tenant
 	// it belongs to by sending X-Tenant-ID, overriding the default
-	// ActingTenantID the issuer stamped. Client-portal tokens are excluded so
-	// their issuer-pinned ActingTenantID stays authoritative (Phase 3).
+	// ActingTenantID the issuer stamped. Service-account tokens follow the
+	// same rule: they are minted like operator tokens, with every
+	// membership and ActingTenantID = the fallback, so a service account
+	// that is a member of several tenants picks one with the header.
+	// Client-portal tokens are excluded so their issuer-pinned
+	// ActingTenantID stays authoritative (Phase 3).
 	//
-	// A header naming a tenant the operator is NOT a member of resolves nothing, so setUserContext hands it to the admin
-	// impersonation bypass (holders of system.tenants.admin enter THAT tenant, audited, on the explicit ImpersonateTenantHeader
-	// opt-in) or answers 403. It must not fall through to the ActingTenantID rule below: every operator token stamps
-	// ActingTenantID = TenantFallbackID, so the fall-through silently served the caller's HOME tenant under the header of
-	// another one — reads returned home data and writes landed in the home tenant while the console said it was elsewhere.
-	if requested != "" && claims.Audience == services.AudienceOperator {
+	// A header naming a tenant the caller is NOT a member of resolves
+	// nothing, so setUserContext hands it to the admin impersonation bypass
+	// (operators holding system.tenants.admin enter THAT tenant, audited, on
+	// the explicit ImpersonateTenantHeader opt-in) or answers 403. It must
+	// not fall through to the ActingTenantID rule below: operator and
+	// service tokens stamp ActingTenantID = TenantFallbackID, so the
+	// fall-through silently served the caller's HOME tenant under the header
+	// of another one — reads returned home data and writes landed in the
+	// home tenant while the console said it was elsewhere.
+	if requested != "" && (claims.Audience == services.AudienceOperator || claims.Audience == services.AudienceService) {
 		for _, mbr := range claims.Memberships {
 			if mbr.TenantUUID == requested {
 				return mbr.TenantUUID, mbr.Roles, mbr.TenantKind, true
@@ -884,7 +896,8 @@ func resolveCurrentTenant(r *http.Request, claims *models.JWTClaims) (string, []
 	}
 
 	// Stamped-in tenant on the JWT itself: client-portal tokens in Phase 3
-	// always take this path. The header is ignored for them.
+	// always take this path. The header is ignored for them. Operator and
+	// service tokens reach it only without a header.
 	if claims.ActingTenantID != "" {
 		for _, mbr := range claims.Memberships {
 			if mbr.TenantUUID == claims.ActingTenantID {

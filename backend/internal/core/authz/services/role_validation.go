@@ -205,5 +205,11 @@ func (s *Service) validateCustomRolePermissions(ctx context.Context, tenantID, a
 	if err := validateBindingCascade(&models.Role{Permissions: cleaned}, granterPerms); err != nil {
 		return nil, err
 	}
+	// Inside a tenant a role that runs members and roles is the owner's to
+	// shape: an org_admin cannot build a custom role with org_admin's
+	// powers and then hand it out.
+	if tenantID != "" && !tenantAdminGrantAllowed(cleaned, granterPerms) {
+		return nil, ErrTenantAdminGrantReserved
+	}
 	return cleaned, nil
 }

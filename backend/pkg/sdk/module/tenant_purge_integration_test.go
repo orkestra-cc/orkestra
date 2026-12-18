@@ -420,3 +420,28 @@ func TestPurgeTenantData_InvalidHoldOwnerFieldDeletesNothing(t *testing.T) {
 		t.Fatalf("rows deleted: %v", got)
 	}
 }
+
+// TestPurgeTenantData_LegalHoldOwnersOnACollectionKeyedByAnotherField: the
+// users a collection names are read among the rows its Delete target keys on
+// the tenant, not among rows carrying "tenantId", so a collection keyed by
+// another field (tenantUUID) still keeps the module while one is held.
+func TestPurgeTenantData_LegalHoldOwnersOnACollectionKeyedByAnotherField(t *testing.T) {
+	db := purgeTestDB(t)
+	if _, err := db.Collection("keyed_rows").InsertMany(context.Background(), []any{
+		bson.M{"_id": "a1", "tenantUUID": purgeTenantA, "grantedBy": "held-erin"},
+		bson.M{"_id": "b1", "tenantUUID": purgeTenantB, "grantedBy": "frank"},
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	spec := module.TenantPurgeSpec{
+		Delete:          []module.PurgeTarget{{Collection: "keyed_rows", Field: "tenantUUID"}},
+		LegalHoldOwners: []module.PurgeTarget{{Collection: "keyed_rows", Field: "grantedBy"}},
+	}
+	err := module.PurgeTenantData(context.Background(), holdEnv(db, holdsByUser{held: map[string]bool{"held-erin": true}}), purgeTenantA, spec)
+	if err == nil || !strings.Contains(err.Error(), "legal hold") {
+		t.Fatalf("err = %v, want a legal hold refusal", err)
+	}
+	if got := snapshotIDs(t, db, "keyed_rows"); len(got) != 2 {
+		t.Fatalf("rows left = %v, want both", got)
+	}
+}

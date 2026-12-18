@@ -15,6 +15,10 @@ func (m *Module) TenantPurge() module.TenantPurgeSpec {
 			{Collection: repository.CollOutbox, Field: "tenantId"},
 			{Collection: repository.CollTenantProgress, Field: "tenantId"},
 		},
+		HoldFree: map[string]string{
+			repository.CollOutbox:         "work queue of item ids to index, no user",
+			repository.CollTenantProgress: "build progress counters, no user",
+		},
 		Exempt: map[string]string{
 			repository.CollCorpusState: "platform-wide corpus state, no tenant key",
 			repository.CollErasures:    "erasure tombstones are never deleted: the tenant tombstone keeps the purged tenant out of the index",

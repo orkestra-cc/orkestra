@@ -180,7 +180,7 @@ The daily job `notification.push_tokens_cleanup` (see [jobs](/modules/core/jobs)
 | Public | `GET /v1/notifications/unsubscribe`, `POST /v1/notifications/unsubscribe` | none — both consume a token and always return a generic success; the `POST` is the RFC 8058 one-click endpoint a mail client's own button calls, body ignored beyond `?token=` |
 | User | `GET` / `PUT /v1/notifications/preferences` | `guest`+ |
 | Push (user) | `PUT` / `DELETE /v1/notifications/push/devices/{deviceId}`, `GET /v1/notifications/push/devices` (both tiers) | `guest`+ |
-| Admin | `GET /v1/notifications` (delivery log, newest first, `{items, total}`; filters `status`, `type`, `category`, `sender`, `address` — a case-insensitive substring of the recipient — and paging `skip` / `limit`), `POST /v1/notifications/test` (`{to, sender?}` — proves one profile end to end), and the four `…/templates` operations (plus `POST /v1/notifications/push/test`, which also needs `notification.test`) | `administrator` |
+| Admin | `GET /v1/notifications` (delivery log, newest first, `{items, total}`; filters `status`, `type`, `category`, `sender`, `address` — a case-insensitive substring of the recipient — and paging `skip` / `limit`), `POST /v1/notifications/test` (`{to, sender?}` — proves one profile end to end), and the four `…/templates` operations (plus `POST /v1/notifications/push/test`) | `administrator`: every route needs `notification.log.read`; on top of it `PUT`/`DELETE` on a template need `notification.template.manage`, and both test sends need `notification.test` |
 
 `POST /v1/notifications/test` sends through the default profile, or the profile named by `sender` — the only check that sees a profile's secret before real mail depends on it.
 

@@ -292,6 +292,19 @@ const AuthzBindingNotRevocable = "authz.binding_not_revocable"
 // /v1/tenants/{tenantId}/authz/roles/{roleId}. 403.
 const AuthzRoleNotChangeable = "authz.role_not_changeable"
 
+// AuthzTenantAdminGrantReserved signals that, inside a tenant, a caller
+// without authz.binding.admin tried to grant a role, or to create or widen a
+// custom role, that runs the tenant's members and roles (it carries a key to
+// create, change or delete roles, grant or revoke them, invite or remove
+// members): only the tenant owner names an org_admin. Revoking such a role,
+// changing it or removing its holder is refused with
+// AuthzBindingNotRevocable, AuthzRoleNotChangeable and
+// TenantMemberNotRemovable, an invite with such a role with
+// TenantRoleNotGrantable. Emitted by POST
+// /v1/tenants/{tenantId}/authz/bindings and POST/PATCH
+// /v1/tenants/{tenantId}/authz/roles. 403.
+const AuthzTenantAdminGrantReserved = "authz.tenant_admin_grant_reserved"
+
 // AuthzPlatformRoleNotGrantableInTenant signals that a role binding inside
 // a tenant named a platform role (super_admin, administrator, developer,
 // manager, operator, guest): those are granted only globally, never in a

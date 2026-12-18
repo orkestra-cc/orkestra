@@ -38,19 +38,22 @@ func holders(t *testing.T, repo *fakeRepo, key string) []string {
 	return out
 }
 
+// retrieval.corpus.read is a System key without PlatformRoleGrant: it is
+// off the manager row, and off the operator and guest rows, because rule
+// 2b never conveyed it to any of them.
 func TestSeedSystemRoles_RetrievalMatrix(t *testing.T) {
 	cases := []struct {
 		production bool
 		want       map[string][]string
 	}{
 		{false, map[string][]string{
-			"retrieval.corpus.read":     {"administrator", "developer", "guest", "manager", "operator", "super_admin"},
+			"retrieval.corpus.read":     {"administrator", "developer", "super_admin"},
 			"retrieval.corpus.admin":    {"administrator", "developer", "super_admin"},
 			"retrieval.tenant.read":     {"administrator", "developer", "guest", "manager", "operator", "org_admin", "org_member", "org_owner", "org_viewer", "super_admin"},
 			"retrieval.searchlog.admin": {"administrator", "developer", "org_admin", "org_owner", "super_admin"},
 		}},
 		{true, map[string][]string{
-			"retrieval.corpus.read":     {"administrator", "developer", "guest", "manager", "operator", "super_admin"},
+			"retrieval.corpus.read":     {"administrator", "developer", "super_admin"},
 			"retrieval.corpus.admin":    {"administrator", "super_admin"},
 			"retrieval.tenant.read":     {"administrator", "developer", "guest", "manager", "operator", "org_admin", "org_member", "org_owner", "org_viewer", "super_admin"},
 			"retrieval.searchlog.admin": {"administrator", "org_admin", "org_owner", "super_admin"},

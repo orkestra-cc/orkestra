@@ -26,8 +26,9 @@ func newBindingRevokeFixture(t *testing.T, actorRole string) (*Service, *fakeRep
 		{Key: "tenant.read", Module: "tenant"},
 		{Key: "tenant.delete", Module: "tenant"},
 		{Key: "authz.binding.delete", Module: "authz"},
+		{Key: "authz.binding.admin", Module: "authz"},
 	})
-	repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "authz.binding.delete"}, "")
+	repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "authz.binding.delete", "authz.binding.admin"}, "")
 	repo.seedRole("r-revoker", "revoker", false, []string{"tenant.read", "authz.binding.delete"}, "t-1")
 	repo.seedRole("r-reader", "reader", false, []string{"tenant.read"}, "t-1")
 	repo.seedRole("r-closer", "closer", false, []string{"tenant.read", "tenant.delete"}, "t-1")

@@ -133,6 +133,21 @@ type Request struct {
 	// known" (service-to-service, background jobs) — bucket becomes
 	// "unknown".
 	ClientIP string
+	// TenantAccess is the declared class of the action's permission key
+	// (iface.PermissionSpec.TenantAccess: read, self, work, delete, manage,
+	// owner), stamped as context.tenant_access; "" when the key declares
+	// none. tenant_roles.cedar's org_* permits dispatch on it, the way the
+	// role table's seeded org_* rows do (authz services.tenantRoleCarries).
+	TenantAccess string
+	// PlatformReserved says the action's permission key is platform-reserved
+	// (iface.PermissionSpec.System), stamped as context.platform_reserved;
+	// PlatformRoleGrant says its module also marks it PlatformRoleGrant
+	// (evaluator rule 2c), stamped as context.platform_role_grant. Cedar has
+	// no catalog of its own: platform.cedar's operator and guest permits read
+	// these so they leave out what the seeded rows leave out, instead of
+	// using the "system" module as a proxy.
+	PlatformReserved  bool
+	PlatformRoleGrant bool
 }
 
 // Resource is the target of an authorization request. Today every
@@ -343,9 +358,14 @@ func (e *Engine) Evaluate(req Request) Decision {
 		"action_suffix": types.String(suffix),
 		"action_module": types.String(module),
 		"action_key":    types.String(action),
-		"hour_utc":      types.Long(int64(now.Hour())),
-		"weekday":       types.String(weekdayShort(now.Weekday())),
-		"ip_bucket":     types.String(classifyIP(req.ClientIP)),
+		"tenant_access": types.String(req.TenantAccess),
+		// platform_reserved / platform_role_grant: the key's System and
+		// PlatformRoleGrant flags (see Request).
+		"platform_reserved":   types.Boolean(req.PlatformReserved),
+		"platform_role_grant": types.Boolean(req.PlatformRoleGrant),
+		"hour_utc":            types.Long(int64(now.Hour())),
+		"weekday":             types.String(weekdayShort(now.Weekday())),
+		"ip_bucket":           types.String(classifyIP(req.ClientIP)),
 	}
 	if req.RequiredCapability != "" {
 		ctxRec["requires_capability"] = types.String(req.RequiredCapability)

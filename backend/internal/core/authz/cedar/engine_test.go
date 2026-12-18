@@ -997,6 +997,55 @@ func TestABACUserAdminFromPublicIPInProd(t *testing.T) {
 	}
 }
 
+// The manager's seeded row carries no tenant administration key (authz.*,
+// tenant.*); the global manager permit mirrors it, as it mirrors the
+// user-management exclusion. Work keys stay.
+func TestManagerGlobalPermitMirrorsTheRowWithoutTenantAdministration(t *testing.T) {
+	e := newTestEngine(t, "production")
+	p := Principal{UserUUID: "u-m", SystemRole: "manager", MFAEnrolled: true}
+	global := Resource{}
+	for _, act := range []string{"tenant.update", "tenant.member.invite", "tenant.read", "authz.role.create", "authz.binding.create", "authz.role.read"} {
+		if d := e.IsAuthorized(p, act, global); d.Allowed {
+			t.Errorf("manager / %s at global scope = allowed, want denied: %+v", act, d)
+		}
+	}
+	for _, act := range []string{"crm.contact.write", "crm.contact.read", "sample.run.create"} {
+		if d := e.IsAuthorized(p, act, global); !d.Allowed {
+			t.Errorf("manager / %s at global scope = denied, want allowed: %+v", act, d)
+		}
+	}
+}
+
+// The operator and guest rows carry no platform-reserved (System) key
+// their module does not mark PlatformRoleGrant, because evaluator rule
+// 2b never conveyed one. The global permits mirror the rows through
+// context.platform_reserved and context.platform_role_grant, so a
+// reserved key outside the "system" module (notification.log.read,
+// llm.usage.read, retrieval.corpus.read, auth.service_accounts.read) is
+// no longer a Cedar-only allow — which in production logged a divergence
+// at Error level on every such check. A marked key the suffix rule
+// admits stays allowed, as on the row; an unreserved key is unchanged.
+func TestPlatformOperatorAndGuestGlobalScope_ReservedKeysFollowTheRow(t *testing.T) {
+	e := newTestEngine(t, "production")
+	for _, role := range []string{"operator", "guest"} {
+		p := Principal{UserUUID: "u-" + role, SystemRole: role}
+		for _, action := range []string{"notification.log.read", "llm.usage.read", "llm.admin.read", "retrieval.corpus.read", "auth.service_accounts.read"} {
+			d := e.Evaluate(Request{Principal: p, Action: action, PlatformReserved: true})
+			if d.Allowed {
+				t.Errorf("%s at global scope must NOT be allowed the reserved %s: %+v", role, action, d)
+			}
+		}
+		marked := e.Evaluate(Request{Principal: p, Action: "rep.definition.read", PlatformReserved: true, PlatformRoleGrant: true})
+		if !marked.Allowed {
+			t.Errorf("%s at global scope keeps a reserved key marked PlatformRoleGrant: %+v", role, marked)
+		}
+		plain := e.Evaluate(Request{Principal: p, Action: "crm.contact.read"})
+		if !plain.Allowed {
+			t.Errorf("%s at global scope keeps an unreserved read key: %+v", role, plain)
+		}
+	}
+}
+
 // TestPINLoginPermitForOperatorAtGlobalScope mirrors the SeedSystemRoles
 // grant of auth.pin_login to operator.
 func TestPINLoginPermitForOperatorAtGlobalScope(t *testing.T) {

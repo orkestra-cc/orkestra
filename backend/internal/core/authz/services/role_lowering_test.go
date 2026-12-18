@@ -28,8 +28,9 @@ func newRoleLoweringFixture(t *testing.T, actorRole string) (*Service, *fakeRepo
 		{Key: "tenant.member.read", Module: "tenant"},
 		{Key: "authz.role.update", Module: "authz"},
 		{Key: "authz.role.delete", Module: "authz"},
+		{Key: "authz.binding.admin", Module: "authz"},
 	})
-	repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.read", "authz.role.update", "authz.role.delete"}, "")
+	repo.seedRole("r-owner", "org_owner", true, []string{"tenant.read", "tenant.delete", "tenant.member.read", "authz.role.update", "authz.role.delete", "authz.binding.admin"}, "")
 	repo.seedRole("r-admin", "org_admin", true, []string{"tenant.read", "tenant.member.read", "authz.role.update"}, "")
 	repo.seedRole("r-editor", "editor", false, []string{"tenant.read", "authz.role.update", "authz.role.delete"}, "t-1")
 	repo.seedRole("r-closer", "closer", false, []string{"tenant.read", "tenant.delete"}, "t-1")
@@ -67,9 +68,13 @@ func TestUpdateRole_CascadeOnTheRoleAsItStands(t *testing.T) {
 		{"a rename changes no permission", "u-admin", "r-closer", models.UpdateRoleInput{Name: &rename}, nil},
 		{"org_admin drops a key from a role it covers", "u-admin", "r-reader", models.UpdateRoleInput{Permissions: []string{"tenant.read"}}, nil},
 		{"org_admin disables a role it covers", "u-admin", "r-reader", models.UpdateRoleInput{IsActive: boolPtr(false)}, nil},
-		{"org_admin adds a key it holds to a role it covers", "u-admin", "r-reader", models.UpdateRoleInput{Permissions: []string{"tenant.read", "tenant.member.read", "authz.role.update"}}, nil},
+		// A role that runs members and roles is the owner's to shape,
+		// even with keys org_admin holds.
+		{"org_admin cannot add a key that runs roles", "u-admin", "r-reader", models.UpdateRoleInput{Permissions: []string{"tenant.read", "tenant.member.read", "authz.role.update"}}, ErrTenantAdminGrantReserved},
+		{"org_owner adds a key that runs roles", "u-owner", "r-reader", models.UpdateRoleInput{Permissions: []string{"tenant.read", "tenant.member.read", "authz.role.update"}}, nil},
 		{"platform keys and * confer nothing in a tenant", "u-admin", "r-stale", models.UpdateRoleInput{IsActive: boolPtr(false)}, nil},
-		{"an editor disables a role it holds itself", "u-editor", "r-editor", models.UpdateRoleInput{IsActive: boolPtr(false)}, nil},
+		{"an editor cannot disable a role that runs roles, though it holds it", "u-editor", "r-editor", models.UpdateRoleInput{IsActive: boolPtr(false)}, ErrRoleNotChangeable},
+		{"org_owner disables a role that runs roles", "u-owner", "r-editor", models.UpdateRoleInput{IsActive: boolPtr(false)}, nil},
 		{"org_owner drops a key from any custom role", "u-owner", "r-closer", models.UpdateRoleInput{Permissions: []string{"tenant.read"}}, nil},
 		{"org_owner disables any custom role", "u-owner", "r-closer", models.UpdateRoleInput{IsActive: boolPtr(false)}, nil},
 		{"an empty actor is refused", "", "r-reader", models.UpdateRoleInput{IsActive: boolPtr(false)}, ErrGranterRequired},
