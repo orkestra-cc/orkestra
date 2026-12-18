@@ -6,12 +6,13 @@ import { setupStore } from 'test/render';
 import {
   baseApi,
   PROACTIVE_REFRESH_SKEW_MS,
+  setNavigateToLogin,
   __resetWorkspaceCheckForTests,
   __setWorkspaceCheckTimeoutForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
 import { authApi } from './authApi';
-import { logout, setAccessToken } from 'store/slices/authSlice';
+import { login, logout, setAccessToken } from 'store/slices/authSlice';
 import {
   setCurrentOrg,
   setMemberships,
@@ -631,6 +632,120 @@ describe('a re-check that outlives its session is dropped', () => {
     expect(calls.tenants).toBe(0);
     expect(store.getState().tenant.memberships).toEqual(next);
     expect(sent).toEqual([]);
+  });
+});
+
+// A request already on the wire at the sign-out would answer after it, maybe
+// after the next user signed in (which clears signedOut). Its answer is the
+// previous user's: a 401 of theirs must not end the next user's session, nor
+// rotate the next user's refresh cookie and replay under it. What drops it
+// is the sign-out cleanup (store/signOutCleanup.ts): resetApiState aborts
+// every request in flight, so the answer never reaches the 401 branch of
+// baseQueryWithRetry. The one await between a 401 and acting on it, the
+// rotation, is followed by its own session check. These tests pin that.
+describe('an answer that lands after the sign-out is dropped', () => {
+  const navigateToLogin = vi.fn();
+  beforeEach(() => {
+    setupStore().dispatch(baseApi.util.resetApiState());
+    __resetWorkspaceCheckForTests();
+    vi.mocked(toast.error).mockClear();
+    navigateToLogin.mockClear();
+    setNavigateToLogin(navigateToLogin);
+    window.localStorage.clear();
+  });
+  afterEach(() => setNavigateToLogin(() => {}));
+
+  const armHeldAnswer = (answer: () => Response) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const calls = { resource: 0, refresh: 0 };
+    server.use(
+      http.all('*/v1/crm/:what', async () => {
+        calls.resource += 1;
+        await gate;
+        return answer();
+      }),
+      http.post('*/refresh-cookie', () => {
+        calls.refresh += 1;
+        return HttpResponse.json({
+          accessToken: 'rotated-token',
+          expiresIn: 900
+        });
+      })
+    );
+    return { calls, release: () => release() };
+  };
+
+  const signOutThenIn = (store: Awaited<ReturnType<typeof seededStore>>) => {
+    store.dispatch(logout({ explicit: true }));
+    store.dispatch(
+      login({
+        userData: { uuid: 'next-user', email: 'next@example.com' }
+      } as never)
+    );
+    store.dispatch(
+      setAccessToken({ accessToken: 'next-user-token', expiresIn: 900 })
+    );
+    store.dispatch(setMemberships([member(B, 'Beta', true)]));
+  };
+
+  it("a 401 session_revoked of the previous user's request leaves the next user signed in", async () => {
+    const held = armHeldAnswer(() =>
+      HttpResponse.json(
+        { status: 401, code: 'session_revoked', detail: 'revoked' },
+        { status: 401 }
+      )
+    );
+    const store = await seededStore({
+      currentOrgId: A,
+      tokenExpiry: inMs(600_000)
+    });
+
+    const request = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
+    );
+    await vi.waitFor(() => expect(held.calls.resource).toBe(1));
+    signOutThenIn(store);
+    expect(store.getState().auth.signedOut).toBe(false);
+    held.release();
+    await request;
+    // The sign-out reset the API state, which aborted the request; give a
+    // late answer the time to land before asserting it changed nothing.
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(store.getState().auth.accessToken).toBe('next-user-token');
+    expect(store.getState().auth.isAuthenticated).toBe(true);
+    expect(navigateToLogin).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("a codeless 401 of the previous user's request neither rotates nor replays under the next user", async () => {
+    const held = armHeldAnswer(() =>
+      HttpResponse.json(
+        { status: 401, detail: 'unauthorized' },
+        { status: 401 }
+      )
+    );
+    const store = await seededStore({
+      currentOrgId: A,
+      tokenExpiry: inMs(600_000)
+    });
+
+    const request = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
+    );
+    await vi.waitFor(() => expect(held.calls.resource).toBe(1));
+    signOutThenIn(store);
+    held.release();
+    await request;
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(held.calls.refresh).toBe(0);
+    expect(held.calls.resource).toBe(1);
+    expect(store.getState().auth.accessToken).toBe('next-user-token');
+    expect(navigateToLogin).not.toHaveBeenCalled();
   });
 });
 
