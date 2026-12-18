@@ -625,24 +625,37 @@ const baseQueryWithRetry: BaseQueryFn<
   // takes precedence over the user's own currentOrgId and adds the
   // X-Impersonate-Tenant-ID opt-in — the backend impersonates only with it,
   // only for admin callers, and 403s (tenant.not_member) everything else.
+  //
+  // The tenant is the one the request was ISSUED for, read before the wait
+  // for a re-check in flight. Read after it, a request issued for B
+  // went out with whatever workspace the re-check fell back to — a write
+  // meant for B landed in A. So it is fixed first, and after the wait the
+  // request goes out with it or not at all: refused here when that tenant
+  // is no longer the user's (lostWorkspace), and sent to it even when the
+  // user picked another workspace meanwhile.
+  const issued = api.getState() as RootState;
+  const effectiveTenantId =
+    issued.tenant?.impersonatedTenantId ?? issued.tenant?.currentOrgId;
   await awaitPendingWorkspaceCheck(api);
   const state = api.getState() as RootState;
-  const effectiveTenantId =
-    state.tenant?.impersonatedTenantId ?? state.tenant?.currentOrgId;
   // The tenant this request was issued for, if it carries one.
   let stampedTenant: string | null = null;
   if (effectiveTenantId) {
     const url = typeof args === 'string' ? args : args.url;
     if (!isTenantAgnostic(url)) {
       stampedTenant = effectiveTenantId;
+      if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
       // The backend impersonates a tenant the user is not a member of only
       // on this explicit opt-in, naming the same tenant. It goes out exactly
-      // while an impersonation is chosen — while the banner shows — so the
+      // while that impersonation is chosen — while the banner shows — so the
       // user's own workspace, stale or not, is never impersonated.
       const tenantHeaders: Record<string, string> = {
         'X-Tenant-ID': effectiveTenantId
       };
-      if (state.tenant?.impersonatedTenantId) {
+      if (
+        state.tenant?.impersonatedTenantId &&
+        state.tenant.impersonatedTenantId === effectiveTenantId
+      ) {
         tenantHeaders['X-Impersonate-Tenant-ID'] = effectiveTenantId;
       }
       const merged: FetchArgs =

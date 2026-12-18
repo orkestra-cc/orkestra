@@ -9,7 +9,7 @@ import {
   __resetWorkspaceCheckForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
-import type { Membership } from 'store/slices/tenantSlice';
+import { setCurrentOrg, type Membership } from 'store/slices/tenantSlice';
 
 vi.mock('react-toastify', () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warn: vi.fn() }
@@ -27,6 +27,9 @@ const probeApi = baseApi.injectEndpoints({
   endpoints: builder => ({
     workspaceProbe: builder.query<unknown, string>({
       query: url => ({ url, method: 'GET' })
+    }),
+    workspaceWrite: builder.mutation<unknown, string>({
+      query: url => ({ url, method: 'POST', body: {} })
     })
   }),
   overrideExisting: true
@@ -362,27 +365,40 @@ describe('a re-check that could not answer is not remembered', () => {
     expect(toast.warn).toHaveBeenCalledTimes(1);
   });
 
-  it('holds a request issued while the re-check is in flight, so it never carries the lost tenant', async () => {
+  // A request issued while the re-check is in flight is held, and the
+  // tenant it was issued for is fixed BEFORE the wait: when the re-check
+  // finds that tenant gone, the request is refused, not re-stamped with the
+  // workspace the console fell back to. Re-stamped, a write the user meant
+  // for B (say, an LLM credential) was created in A.
+  const armHeld = (tenantsAfter: Membership[]) => {
     let releaseTenants: () => void = () => {};
     const tenantsGate = new Promise<void>(resolve => {
       releaseTenants = resolve;
     });
-    let tenantsCalls = 0;
-    const sent: Array<string | null> = [];
+    const calls = { tenants: 0 };
+    const sent: Array<{ method: string; tenant: string | null }> = [];
     server.use(
       http.get('*/v1/tenants', async () => {
-        tenantsCalls += 1;
+        calls.tenants += 1;
         await tenantsGate;
-        return HttpResponse.json({ memberships: [member(A, 'Alpha', true)] });
+        return HttpResponse.json({ memberships: tenantsAfter });
       }),
       http.post('*/refresh-cookie', () =>
         HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
       ),
-      http.get('*/v1/crm/:what', ({ request }) => {
-        sent.push(request.headers.get('X-Tenant-ID'));
+      http.all('*/v1/crm/:what', ({ request }) => {
+        sent.push({
+          method: request.method,
+          tenant: request.headers.get('X-Tenant-ID')
+        });
         return HttpResponse.json({ ok: true });
       })
     );
+    return { calls, sent, release: () => releaseTenants() };
+  };
+
+  it('refuses a write issued while the re-check is in flight when its tenant is lost, instead of sending it to the fallback', async () => {
+    const held = armHeld([member(A, 'Alpha', true)]);
     const store = await seededStore({
       currentOrgId: B,
       tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
@@ -392,19 +408,44 @@ describe('a re-check that could not answer is not remembered', () => {
       probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
     );
     // Wait until the rotation is done and the re-check is in flight.
-    await vi.waitFor(() => expect(tenantsCalls).toBe(1));
+    await vi.waitFor(() => expect(held.calls.tenants).toBe(1));
     expect(store.getState().auth.accessToken).toBe('fresh-token');
 
-    // Issued now: the token is fresh (no rotation of its own), the store
-    // still says B.
-    const second = store.dispatch(
-      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/tags')
+    // Issued now, for B: the token is fresh (no rotation of its own).
+    const write = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
     );
-    releaseTenants();
-    await Promise.all([first, second]);
+    held.release();
+    const [, written] = await Promise.all([first, write]);
 
-    expect(sent).not.toContain(B);
-    expect(sent).toEqual([A]);
+    expect(held.sent).toEqual([]);
+    expect(
+      (written as { error?: { data?: { code?: string } } }).error?.data?.code
+    ).toBe('tenant.not_member');
     expect(store.getState().tenant.currentOrgId).toBe(A);
+  });
+
+  it('sends a held request with the tenant it was issued for, even when the user switched workspace meanwhile', async () => {
+    const held = armHeld(BOTH);
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(held.calls.tenants).toBe(1));
+
+    const write = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
+    );
+    // The user picks A while the write waits: the write was meant for B.
+    store.dispatch(setCurrentOrg(A));
+    held.release();
+    await Promise.all([first, write]);
+
+    expect(held.sent).toContainEqual({ method: 'POST', tenant: B });
+    expect(held.sent).not.toContainEqual({ method: 'POST', tenant: A });
   });
 });
