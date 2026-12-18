@@ -354,7 +354,12 @@ const TENANT_AGNOSTIC_PATHS = [
   '/v1/setup' // first-install wizard endpoints
 ];
 
-function isTenantAgnostic(url: string): boolean {
+function isTenantAgnostic(rawUrl: string): boolean {
+  // The endpoints spell their URL with or without the leading slash
+  // (authApi, mfaApi, pinApi and deviceTrustApi write 'v1/auth/…'), and
+  // the prefixes below carry it: unnormalised, every auth call was stamped
+  // with X-Tenant-ID and held by the workspace re-check — Logout included.
+  const url = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
   // Exact-match /v1/tenants (listing/creation) but pass through for
   // /v1/tenants/{tenantId}/...
   if (url === '/v1/tenants' || url.startsWith('/v1/tenants?')) return true;
@@ -694,9 +699,12 @@ const baseQueryWithRetry: BaseQueryFn<
   const issued = api.getState() as RootState;
   const effectiveTenantId =
     issued.tenant?.impersonatedTenantId ?? issued.tenant?.currentOrgId;
-  // Only a request that carries a tenant waits: one that does not (Logout,
-  // the tenant list, platform admin routes) has nothing the re-check can
-  // change, and holding it let a stuck re-check block the Logout.
+  // Only a request that carries a tenant waits: one that does not (the
+  // auth routes, Logout among them, the tenant list, platform admin
+  // routes) has nothing the re-check can change, and holding it let a
+  // stuck re-check block the Logout. (A request that rotates the token
+  // itself still waits for the re-check its rotation starts, below, within
+  // WORKSPACE_CHECK_TIMEOUT_MS.)
   const issuedUrl = typeof args === 'string' ? args : args.url;
   if (effectiveTenantId && !isTenantAgnostic(issuedUrl)) {
     await awaitPendingWorkspaceCheck(api);

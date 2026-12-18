@@ -10,6 +10,7 @@ import {
   __setWorkspaceCheckTimeoutForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
+import { authApi } from './authApi';
 import { logout, setAccessToken } from 'store/slices/authSlice';
 import {
   setCurrentOrg,
@@ -36,9 +37,6 @@ const probeApi = baseApi.injectEndpoints({
       query: url => ({ url, method: 'GET' })
     }),
     workspaceWrite: builder.mutation<unknown, string>({
-      query: url => ({ url, method: 'POST', body: {} })
-    }),
-    agnosticWrite: builder.mutation<unknown, string>({
       query: url => ({ url, method: 'POST', body: {} })
     })
   }),
@@ -654,6 +652,7 @@ describe('a re-check that does not answer', () => {
   const armStalled = () => {
     const calls = { tenants: 0, logout: 0 };
     const sent: Array<string | null> = [];
+    const logoutTenant: Array<string | null> = [];
     server.use(
       // Never answers.
       http.get('*/v1/tenants', async () => {
@@ -664,8 +663,9 @@ describe('a re-check that does not answer', () => {
       http.post('*/refresh-cookie', () =>
         HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
       ),
-      http.post('*/v1/auth/operator/logout', () => {
+      http.post('*/v1/auth/operator/logout', ({ request }) => {
         calls.logout += 1;
+        logoutTenant.push(request.headers.get('X-Tenant-ID'));
         return HttpResponse.json({ ok: true });
       }),
       http.all('*/v1/crm/:what', ({ request }) => {
@@ -673,7 +673,7 @@ describe('a re-check that does not answer', () => {
         return HttpResponse.json({ ok: true });
       })
     );
-    return { calls, sent };
+    return { calls, sent, logoutTenant };
   };
 
   it('lets a request that carries no tenant through while the re-check is stuck', async () => {
@@ -688,11 +688,12 @@ describe('a re-check that does not answer', () => {
     );
     await vi.waitFor(() => expect(stalled.calls.tenants).toBe(1));
 
-    const out = await store.dispatch(
-      probeApi.endpoints.agnosticWrite.initiate('/v1/auth/operator/logout')
-    );
+    // The real Logout, whose URL has no leading slash ('v1/auth/…').
+    const out = await store.dispatch(authApi.endpoints.logout.initiate());
     expect(stalled.calls.logout).toBe(1);
     expect((out as { error?: unknown }).error).toBeUndefined();
+    // An auth route carries no workspace.
+    expect(stalled.logoutTenant).toEqual([null]);
   });
 
   it('gives up on the re-check at its deadline: the held request goes out with its tenant', async () => {
