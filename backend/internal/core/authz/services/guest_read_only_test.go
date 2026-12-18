@@ -228,3 +228,18 @@ func TestGuestInTenant_UserWithoutRowHasNoSystemRole(t *testing.T) {
 		t.Fatalf("HasPermission = %v, %v; want true: no row is no system role", ok, err)
 	}
 }
+
+// Cedar reads the system role again: a failed read there is a deny (fail
+// closed, in enforce mode it overrides the role table), and a user without
+// a row is still evaluated, with no system role.
+func TestShadowEvaluate_RoleLookupFailureDenies(t *testing.T) {
+	svc, _ := newTestService(t, nil)
+	svc.userRoles = func(context.Context, string) (string, error) { return "", errors.New("mongo blip") }
+	if decision, ok := svc.shadowEvaluate(context.Background(), "u-1", "tenant-X", "system.tenants.admin", true); !ok || decision.Allowed {
+		t.Fatalf("shadowEvaluate = %+v, %v; want a deny", decision, ok)
+	}
+	svc.userRoles = func(context.Context, string) (string, error) { return "", iface.ErrUserNotFound }
+	if decision, ok := svc.shadowEvaluate(context.Background(), "u-1", "tenant-X", "crm.contact.write", false); !ok {
+		t.Fatalf("a user without a row must still be evaluated: %+v", decision.Errors)
+	}
+}

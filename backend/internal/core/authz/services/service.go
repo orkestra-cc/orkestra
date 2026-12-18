@@ -621,10 +621,24 @@ func (s *Service) shadowEvaluate(ctx context.Context, userUUID, tenantID, permis
 		}
 	}()
 	start := time.Now()
+	// As in GetEffectivePermissions: no row is no system role, a failed
+	// read is not. Read as "no system role", Cedar lost the guest forbid
+	// (platform.guest.tenant_read_only) and, in enforce mode, could override
+	// the role table's deny. It fails closed: a deny, not ok=false, whose
+	// role-table fallback would let an administrator past the MFA forbid of
+	// a .admin action for that request. Shadow mode only logs it.
 	systemRole := ""
 	if s.userRoles != nil {
-		if r, err := s.userRoles(ctx, userUUID); err == nil {
+		r, err := s.userRoles(ctx, userUUID)
+		switch {
+		case err == nil:
 			systemRole = r
+		case errors.Is(err, iface.ErrUserNotFound):
+		default:
+			s.logger.Warn("cedar: system role unavailable; denying",
+				slog.String("permission", permission),
+				slog.String("error", err.Error()))
+			return cedar.Decision{Allowed: false, MatchedPolicy: "authz.system_role_unavailable"}, true
 		}
 	}
 	// Tenant roles belong to a TENANT-scoped decision. A global check
