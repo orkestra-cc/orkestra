@@ -179,3 +179,52 @@ func TestGuestInTenant_KindLookupFailureIsNotCached(t *testing.T) {
 		t.Fatal("the read-only verdict of a failed kind lookup was cached")
 	}
 }
+
+// The system role could not be read (a store error, not a user without a
+// row): the guest filter cannot be decided, so there is no answer. Read as
+// "no system role", it left a guest bound to org_owner every write key for
+// that answer, and the answer was cached for the TTL.
+func TestGuestInTenant_RoleLookupFailureFailsClosed(t *testing.T) {
+	svc := guestIn(t, "guest", "org_owner", staticKindLookup("", nil))
+	svc.userRoles = func(context.Context, string) (string, error) { return "", errors.New("mongo blip") }
+	if perms, err := svc.GetEffectivePermissions(context.Background(), "u-1", "tenant-X"); err == nil {
+		t.Fatalf("GetEffectivePermissions = %v, nil; want an error", perms)
+	}
+	if ok, _ := svc.HasPermission(context.Background(), "u-1", "tenant-X", "crm.contact.write"); ok {
+		t.Fatal("a guest whose role could not be read must not write")
+	}
+}
+
+func TestGuestInTenant_RoleLookupFailureIsNotCached(t *testing.T) {
+	svc, repo, _ := newCacheTestService(t, staticRoleLookup("guest"))
+	svc.platformRoleGrants = make(map[string]struct{})
+	_ = svc.RegisterPermissions(context.Background(), guestSpecs())
+	if err := svc.SeedSystemRoles(context.Background()); err != nil {
+		t.Fatalf("SeedSystemRoles: %v", err)
+	}
+	repo.seedBinding("b-1", "u-1", "tenant-X", repo.roleByName("org_owner").UUID)
+	svc.userKinds = staticKindLookup("", nil)
+
+	failing := true
+	svc.userRoles = func(context.Context, string) (string, error) {
+		if failing {
+			return "", errors.New("mongo blip")
+		}
+		return "guest", nil
+	}
+	_, _ = svc.GetEffectivePermissions(context.Background(), "u-1", "tenant-X")
+	failing = false
+	if ok, _ := svc.HasPermission(context.Background(), "u-1", "tenant-X", "crm.contact.write"); ok {
+		t.Fatal("the answer computed without the system role was cached")
+	}
+}
+
+// A user with no row in the operator directory (a Tier-2 client user)
+// has no system role: that is an answer, and their bindings count.
+func TestGuestInTenant_UserWithoutRowHasNoSystemRole(t *testing.T) {
+	svc := guestIn(t, "guest", "org_owner", staticKindLookup("", nil))
+	svc.userRoles = func(context.Context, string) (string, error) { return "", iface.ErrUserNotFound }
+	if ok, err := svc.HasPermission(context.Background(), "u-1", "tenant-X", "crm.contact.write"); err != nil || !ok {
+		t.Fatalf("HasPermission = %v, %v; want true: no row is no system role", ok, err)
+	}
+}

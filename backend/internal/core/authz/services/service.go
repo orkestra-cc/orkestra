@@ -921,11 +921,21 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userUUID, tenantI
 		}
 	}
 
+	// A user with no row in the operator directory (a Tier-2 client user)
+	// has no system role: that is an answer. A lookup that FAILED is not:
+	// read as "no system role" it skipped the guest filter below, so a
+	// guest bound to org_owner held every write key for that answer, which
+	// was then cached for the TTL. There is no answer then, and nothing is
+	// cached: the callers refuse on the error.
 	systemRole := ""
 	if s.userRoles != nil {
 		r, err := s.userRoles(ctx, userUUID)
-		if err == nil {
+		switch {
+		case err == nil:
 			systemRole = r
+		case errors.Is(err, iface.ErrUserNotFound):
+		default:
+			return nil, fmt.Errorf("authz: read the system role: %w", err)
 		}
 	}
 
