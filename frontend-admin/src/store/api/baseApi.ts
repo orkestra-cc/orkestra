@@ -449,6 +449,21 @@ let workspaceCheck: {
   settled: boolean;
 } | null = null;
 
+// The session the console is in, counted from the sign-outs: a re-check and
+// a request belong to the session that started them. A re-check whose
+// answer lands after a sign-out would otherwise put back the memberships of
+// the user who left, or overwrite those of the user who signed in since;
+// and a request held across the sign-out would go out with the new user's
+// bearer and the previous user's X-Tenant-ID. endWorkspaceSession is
+// called by the sign-out cleanup (store/signOutCleanup.ts), the one place
+// every sign-out goes through.
+let workspaceSession = 0;
+
+export const endWorkspaceSession = (): void => {
+  workspaceSession += 1;
+  workspaceCheck = null;
+};
+
 export const __resetWorkspaceCheckForTests = (): void => {
   workspaceCheck = null;
 };
@@ -458,6 +473,7 @@ export const __resetWorkspaceCheckForTests = (): void => {
 async function revalidateWorkspace(
   api: Parameters<BaseQueryFn>[1]
 ): Promise<string | null | undefined> {
+  const session = workspaceSession;
   const tenant = (api.getState() as RootState).tenant;
   const before = tenant?.currentOrgId;
   if (!tenant?.membershipsLoaded) return undefined;
@@ -470,6 +486,9 @@ async function revalidateWorkspace(
     { ...api, signal: new AbortController().signal },
     {}
   );
+  // The session that asked has ended: the answer is about a user who left,
+  // and nothing of it may reach the store.
+  if (session !== workspaceSession) return undefined;
   // No answer says nothing about the membership: keep what we have.
   if (res.error) return undefined;
   const list =
@@ -595,6 +614,13 @@ function localizeGateRefusal(error: FetchBaseQueryError): FetchBaseQueryError {
     }
   };
 }
+// The session that issued the request ended while it waited (a sign-out,
+// and maybe a sign-in since): it is dropped without a round trip. Not an
+// HTTP status, so no toast — the user who asked for it is gone.
+const sessionEndedLocally = (): { error: FetchBaseQueryError } => ({
+  error: { status: 'CUSTOM_ERROR', error: 'session ended' }
+});
+
 const notMemberLocally = (): { error: FetchBaseQueryError } => ({
   error: {
     status: 'CUSTOM_ERROR',
@@ -632,11 +658,14 @@ const baseQueryWithRetry: BaseQueryFn<
   // meant for B landed in A. So it is fixed first, and after the wait the
   // request goes out with it or not at all: refused here when that tenant
   // is no longer the user's (lostWorkspace), and sent to it even when the
-  // user picked another workspace meanwhile.
+  // user picked another workspace meanwhile. The session is fixed the same
+  // way: a request held across a sign-out does not go out.
+  const session = workspaceSession;
   const issued = api.getState() as RootState;
   const effectiveTenantId =
     issued.tenant?.impersonatedTenantId ?? issued.tenant?.currentOrgId;
   await awaitPendingWorkspaceCheck(api);
+  if (session !== workspaceSession) return sessionEndedLocally();
   const state = api.getState() as RootState;
   // The tenant this request was issued for, if it carries one.
   let stampedTenant: string | null = null;
@@ -710,6 +739,10 @@ const baseQueryWithRetry: BaseQueryFn<
   // way the answer would no longer describe the request the server saw.
   // This is the same state prepareHeaders reads (no await between here and
   // the fetch), so the two cannot disagree.
+  //
+  // The proactive rotation above awaited: a sign-out in between ends the
+  // request here, as after the wait for the re-check.
+  if (session !== workspaceSession) return sessionEndedLocally();
   const sentBearer = liveBearer(api.getState() as RootState);
 
   let result = await baseQuery(args, api, extraOptions);
@@ -968,6 +1001,7 @@ const baseQueryWithRetry: BaseQueryFn<
         // Same re-check as after the proactive rotation, before the replay
         // can carry a workspace the new token no longer lists.
         await revalidateWorkspaceOnce(api, refreshResult.accessToken);
+        if (session !== workspaceSession) return sessionEndedLocally();
         if (lostWorkspace(api, stampedTenant)) return notMemberLocally();
         result = await baseQuery(args, api, extraOptions);
         if (!result.error || result.error.status !== 401) {

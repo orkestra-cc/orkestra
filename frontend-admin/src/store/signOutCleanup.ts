@@ -1,5 +1,5 @@
 import { createListenerMiddleware } from '@reduxjs/toolkit';
-import { baseApi } from './api/baseApi';
+import { baseApi, endWorkspaceSession } from './api/baseApi';
 import { resetTenantState } from './slices/tenantSlice';
 
 /**
@@ -15,7 +15,11 @@ import { resetTenantState } from './slices/tenantSlice';
  *    theirs, and the console "loses" it with a toast naming it;
  *  - the RTK Query cache, kept 300 s after a page unmounts: the tenant list,
  *    the effective permissions, the menu and page data fetched under the
- *    previous token would be served to the next user from cache.
+ *    previous token would be served to the next user from cache;
+ *  - the workspace re-check in flight and the requests it holds
+ *    (baseApi's endWorkspaceSession): a late answer would put back the
+ *    memberships of the user who left, and a held request would go out
+ *    with the next user's bearer and the previous user's X-Tenant-ID.
  *
  * It reacts to the transition signed in → signed out of the auth slice, the
  * single place every one of those paths goes through, so a new path to a
@@ -31,6 +35,7 @@ signOutCleanup.startListening({
     return before?.isAuthenticated === true && after?.isAuthenticated !== true;
   },
   effect: (_action, api) => {
+    endWorkspaceSession();
     api.dispatch(resetTenantState());
     api.dispatch(baseApi.util.resetApiState());
   }

@@ -9,7 +9,12 @@ import {
   __resetWorkspaceCheckForTests
 } from './baseApi';
 import { setupApi } from './setupApi';
-import { setCurrentOrg, type Membership } from 'store/slices/tenantSlice';
+import { logout } from 'store/slices/authSlice';
+import {
+  setCurrentOrg,
+  setMemberships,
+  type Membership
+} from 'store/slices/tenantSlice';
 
 vi.mock('react-toastify', () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warn: vi.fn() }
@@ -447,5 +452,104 @@ describe('a re-check that could not answer is not remembered', () => {
 
     expect(held.sent).toContainEqual({ method: 'POST', tenant: B });
     expect(held.sent).not.toContainEqual({ method: 'POST', tenant: A });
+  });
+});
+
+// A re-check is bound to the session that started it. Its answer, landing
+// after a sign-out, must not put back the memberships of the user who left
+// (or overwrite those of the user who signed in since), and a request held
+// across the sign-out does not go out at all.
+describe('a re-check that outlives its session is dropped', () => {
+  beforeEach(() => {
+    setupStore().dispatch(baseApi.util.resetApiState());
+    __resetWorkspaceCheckForTests();
+    vi.mocked(toast.warn).mockClear();
+    window.localStorage.clear();
+  });
+  afterEach(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  const armLate = () => {
+    let releaseTenants: () => void = () => {};
+    const tenantsGate = new Promise<void>(resolve => {
+      releaseTenants = resolve;
+    });
+    const calls = { tenants: 0 };
+    const sent: Array<string | null> = [];
+    server.use(
+      http.get('*/v1/tenants', async () => {
+        calls.tenants += 1;
+        await tenantsGate;
+        // The previous user's memberships, without B.
+        return HttpResponse.json({ memberships: [member(A, 'Alpha', true)] });
+      }),
+      http.post('*/refresh-cookie', () =>
+        HttpResponse.json({ accessToken: 'fresh-token', expiresIn: 900 })
+      ),
+      http.all('*/v1/crm/:what', ({ request }) => {
+        sent.push(request.headers.get('X-Tenant-ID'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    return { calls, sent, release: () => releaseTenants() };
+  };
+  // The sign-out resets the API state, which settles the held requests'
+  // promises at once; the re-check's own GET keeps running. Give its late
+  // answer the time to land before asserting it changed nothing.
+  const lateAnswerLanded = () => new Promise(r => setTimeout(r, 50));
+
+  it('does not restore the memberships of a user who signed out', async () => {
+    const late = armLate();
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(late.calls.tenants).toBe(1));
+    const held = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/credentials')
+    );
+
+    store.dispatch(logout({ explicit: true }));
+    expect(store.getState().tenant.membershipsLoaded).toBe(false);
+    late.release();
+    await Promise.all([first, held]);
+    await lateAnswerLanded();
+
+    const tenant = store.getState().tenant;
+    expect(tenant.memberships).toEqual([]);
+    expect(tenant.membershipsLoaded).toBe(false);
+    expect(tenant.currentOrgId).toBeNull();
+    expect(toast.warn).not.toHaveBeenCalled();
+    expect(late.sent).toEqual([]);
+  });
+
+  it('does not overwrite the memberships of the user who signed in since', async () => {
+    const late = armLate();
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(late.calls.tenants).toBe(1));
+
+    store.dispatch(logout({ explicit: true }));
+    // The next user signs in, with B among their tenants.
+    const next = [member(B, 'Beta', true)];
+    store.dispatch(setMemberships(next));
+    late.release();
+    await first;
+    await lateAnswerLanded();
+
+    expect(store.getState().tenant.memberships).toEqual(next);
+    expect(store.getState().tenant.currentOrgId).toBe(B);
+    expect(toast.warn).not.toHaveBeenCalled();
   });
 });
