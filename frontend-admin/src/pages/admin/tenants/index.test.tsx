@@ -151,6 +151,40 @@ describe('TenantManagementPage — purge from the list', () => {
     ).toBeInTheDocument();
   });
 
+  // An administrator with no workspace: the console cannot read their
+  // system keys (they come from a tenant's /authz/me), so hasPermission
+  // says no; the backend answers for them (useTenantsAdmin) and the
+  // purge and plan buttons are offered.
+  it('offers the purge and the plan change to an administrator with no workspace', async () => {
+    mockedUseAuth.mockReturnValue(authWith([]));
+    renderWithProviders(
+      <TenantManagementPage detailPathPrefix="/admin/internal/tenants" />,
+      {
+        preloadedState: {
+          tenant: {
+            memberships: [],
+            currentOrgId: null,
+            permissions: [],
+            features: [],
+            systemRole: '',
+            membershipsLoaded: true,
+            permissionsOrgId: null,
+            loading: false,
+            error: null,
+            impersonatedTenantId: null,
+            impersonatedTenantName: null
+          }
+        }
+      }
+    );
+
+    expect(
+      await within(await rowFor('Purged Tenant')).findByRole('button', {
+        name: 'Repeat purge'
+      })
+    ).toBeInTheDocument();
+  });
+
   it('offers no purge to a caller without system.tenants.admin', async () => {
     mockedUseAuth.mockReturnValue(authWith([]));
     renderPage();
