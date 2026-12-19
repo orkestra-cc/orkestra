@@ -633,6 +633,75 @@ describe('a re-check that outlives its session is dropped', () => {
     expect(store.getState().tenant.memberships).toEqual(next);
     expect(sent).toEqual([]);
   });
+
+  it("never hands the previous user's rotation to the next user: a request of the new session rotates on its own", async () => {
+    let releaseRefresh: () => void = () => {};
+    const refreshGate = new Promise<void>(resolve => {
+      releaseRefresh = resolve;
+    });
+    const calls = { refresh: 0 };
+    const sent: Array<string | null> = [];
+    server.use(
+      http.post('*/refresh-cookie', async () => {
+        calls.refresh += 1;
+        if (calls.refresh === 1) {
+          // The previous user's rotation: it answers late, with their token.
+          await refreshGate;
+          return HttpResponse.json({
+            accessToken: 'previous-user-token',
+            expiresIn: 900
+          });
+        }
+        return HttpResponse.json({
+          accessToken: 'next-user-rotated',
+          expiresIn: 900
+        });
+      }),
+      http.get('*/v1/tenants', () =>
+        HttpResponse.json({ memberships: [member(B, 'Beta', true)] })
+      ),
+      http.all('*/v1/crm/:what', ({ request }) => {
+        sent.push(request.headers.get('X-Tenant-ID'));
+        return HttpResponse.json({ ok: true });
+      })
+    );
+    const store = await seededStore({
+      currentOrgId: B,
+      tokenExpiry: inMs(PROACTIVE_REFRESH_SKEW_MS / 2)
+    });
+
+    const first = store.dispatch(
+      probeApi.endpoints.workspaceProbe.initiate('/v1/crm/persons')
+    );
+    await vi.waitFor(() => expect(calls.refresh).toBe(1));
+
+    store.dispatch(logout({ explicit: true }));
+    store.dispatch(
+      login({
+        userData: { uuid: 'next-user', email: 'next@example.com' }
+      } as never)
+    );
+    // The next user's token is already inside the rotation window, so their
+    // first request rotates while the previous user's rotation is in flight.
+    store.dispatch(
+      setAccessToken({
+        accessToken: 'next-user-token',
+        expiresIn: PROACTIVE_REFRESH_SKEW_MS / 2000
+      })
+    );
+    store.dispatch(setMemberships([member(B, 'Beta', true)]));
+    const second = store.dispatch(
+      probeApi.endpoints.workspaceWrite.initiate('/v1/crm/notes')
+    );
+    await vi.waitFor(() => expect(calls.refresh).toBe(2));
+    await second;
+    releaseRefresh();
+    await first;
+    await lateAnswerLanded();
+
+    expect(store.getState().auth.accessToken).toBe('next-user-rotated');
+    expect(sent).toEqual([B]);
+  });
 });
 
 // A request already on the wire at the sign-out would answer after it, maybe
