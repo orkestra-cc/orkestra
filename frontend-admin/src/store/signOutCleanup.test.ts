@@ -4,6 +4,11 @@ import { server } from 'test/server';
 import { setupStore } from 'test/render';
 import { authApi } from 'store/api/authApi';
 import { logout, setUserFromApiResponse } from 'store/slices/authSlice';
+import { requestStepUp, subscribeStepUp } from 'store/stepUp';
+import {
+  requestPasswordConfirm,
+  subscribePasswordConfirm
+} from 'store/passwordConfirm';
 import type { Membership } from 'store/slices/tenantSlice';
 
 // User A signs out — from the avatar menu, or because the session died — and
@@ -125,6 +130,9 @@ describe('sign-out cleanup', () => {
 
     expect(store.getState().auth.isAuthenticated).toBe(false);
     expect(store.getState().auth.signedOut).toBe(true);
+    // The token of the user who left goes with them.
+    expect(store.getState().auth.accessToken).toBeNull();
+    expect(store.getState().auth.tokenExpiry).toBeNull();
     const { tenant } = store.getState();
     expect(tenant.currentOrgId).toBeNull();
     expect(tenant.memberships).toEqual([]);
@@ -152,5 +160,34 @@ describe('sign-out cleanup', () => {
     // The bootstrap reset (useTenantBootstrap) owns this case; the
     // listener reacts only to a signed-in → signed-out transition.
     expect(window.localStorage.getItem('orkestra.currentOrgId')).toBe(X);
+  });
+
+  // The step-up and password-confirm modals live in the signed-in layout,
+  // which leaves at the sign-out. A prompt still waiting would otherwise
+  // stay pending: the next user's first step-up would join it, and nothing
+  // would open the modal or answer them.
+  it('closes a step-up or password-confirm prompt that is still waiting, so the next user gets their own', async () => {
+    const store = signedInStore();
+    const stepUpOpen: boolean[] = [];
+    const confirmOpen: boolean[] = [];
+    const stopStepUp = subscribeStepUp(open => stepUpOpen.push(open));
+    const stopConfirm = subscribePasswordConfirm(open =>
+      confirmOpen.push(open)
+    );
+    const heldStepUp = requestStepUp();
+    const heldConfirm = requestPasswordConfirm();
+
+    store.dispatch(logout({ explicit: true }));
+
+    await expect(heldStepUp).resolves.toBe(false);
+    await expect(heldConfirm).resolves.toBe(false);
+    const nextStepUp = requestStepUp();
+    const nextConfirm = requestPasswordConfirm();
+    expect(nextStepUp).not.toBe(heldStepUp);
+    expect(nextConfirm).not.toBe(heldConfirm);
+    expect(stepUpOpen).toEqual([true, false, true]);
+    expect(confirmOpen).toEqual([true, false, true]);
+    stopStepUp();
+    stopConfirm();
   });
 });

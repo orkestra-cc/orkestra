@@ -1,6 +1,8 @@
 import { createListenerMiddleware } from '@reduxjs/toolkit';
 import { baseApi, endWorkspaceSession } from './api/baseApi';
 import { resetTenantState } from './slices/tenantSlice';
+import { completeStepUp } from './stepUp';
+import { completePasswordConfirm } from './passwordConfirm';
 
 /**
  * Whatever ends a session — the avatar menu's Logout, a refresh the server
@@ -19,7 +21,14 @@ import { resetTenantState } from './slices/tenantSlice';
  *  - the workspace re-check in flight and the requests it holds
  *    (baseApi's endWorkspaceSession): a late answer would put back the
  *    memberships of the user who left, and a held request would go out
- *    with the next user's bearer and the previous user's X-Tenant-ID.
+ *    with the next user's bearer and the previous user's X-Tenant-ID;
+ *  - the token rotation in flight (baseApi's endWorkspaceSession detaches
+ *    it): its answer is the previous user's token, and a request of the
+ *    next session that joined it would store it;
+ *  - a step-up or password-confirm prompt still waiting: its modal leaves
+ *    with the signed-in layout, and the next user's first step-up would
+ *    join the old promise, which nothing resolves any more. It is closed
+ *    as cancelled, so the requests it held are answered and dropped.
  *
  * It reacts to the transition signed in → signed out of the auth slice, the
  * single place every one of those paths goes through, so a new path to a
@@ -36,6 +45,8 @@ signOutCleanup.startListening({
   },
   effect: (_action, api) => {
     endWorkspaceSession();
+    completeStepUp(false);
+    completePasswordConfirm(false);
     api.dispatch(resetTenantState());
     api.dispatch(baseApi.util.resetApiState());
   }
