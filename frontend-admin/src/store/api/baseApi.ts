@@ -15,7 +15,12 @@ import { requestStepUp } from '../stepUp';
 import { requestPasswordConfirm } from '../passwordConfirm';
 import { DEFAULT_POST_LOGIN, sanitizeReturnTo } from 'utils/returnTo';
 import runtimeConfig from 'config/environment';
-import { isAnotherUsersToken, leaveForeignSession } from '../sessionIdentity';
+import {
+  isAnotherUsersToken,
+  leaveForeignSession,
+  tabIdentity,
+  tokenSubject
+} from '../sessionIdentity';
 
 // Navigation helper - will be set by the auth provider
 let navigateToLogin: ((location?: string) => void) | null = null;
@@ -224,6 +229,79 @@ async function underRefreshLock<T>(send: () => Promise<T>): Promise<T> {
     // The lock itself failed: says nothing about the request.
   }
   return fire();
+}
+
+// The sign-out sends the refresh cookie, and the backend (LogoutHTTP) acts
+// on the cookie's user ahead of the bearer and clears the cookie. The cookie
+// is whoever signed in last, in any tab: when B signs in while A's Logout
+// waits for the lock — or before it, and B's announcement has not reached
+// A's tab yet — A's sign-out would end B's session and clear B's cookie.
+// So the sign-out asks, under the lock it is sent under, whose cookie it is:
+// GET /v1/auth/session reads it without rotating it. Someone else's: the
+// sign-out goes without cookies (`credentials: 'omit'`, so the clearing
+// Set-Cookie of its answer is ignored as well) and with the tab's bearer
+// only, which ends the tab's own session on the server (the bearer path of
+// LogoutHTTP). The token the check mints is only read for its subject.
+//
+// The check has half the lock's bound, so the answer and the sign-out sent
+// on it both fall inside the lock. No answer (a timeout, an error, a check
+// that names nobody) sends the sign-out as before: at worst it ends the next
+// user's session, never keeps the previous one's. Without Web Locks the
+// check and the sign-out are not atomic, and a sign-in that lands between
+// the two still loses its cookie.
+type CookieOwner = string | null | undefined; // undefined = not known
+async function refreshCookieOwner(baseUrl: string): Promise<CookieOwner> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(
+    () => ctrl.abort(),
+    Math.floor(refreshFetchTimeoutMs / 2)
+  );
+  try {
+    const res = await fetch(`${baseUrl}/v1/auth/session`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal
+    });
+    if (!res.ok) return undefined;
+    const body = (await Promise.race([
+      res.json(),
+      rejectOnAbort(ctrl.signal)
+    ])) as { accessToken?: string; authenticated?: boolean };
+    if (body.accessToken) return tokenSubject(body.accessToken) ?? undefined;
+    return body.authenticated === false ? null : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const LOGOUT_PATH = 'v1/auth/operator/logout';
+
+// `session` and `signedInAs` are the tab's when the sign-out was issued, and
+// they are checked when the lock is granted: a tab that left meanwhile (B's
+// announcement ended its session, and the cleanup's resetApiState aborted
+// the mutation) sends neither the check nor the sign-out.
+async function sendLogout(
+  args: string | FetchArgs,
+  api: Parameters<typeof baseQuery>[1],
+  extraOptions: Parameters<typeof baseQuery>[2],
+  session: number,
+  signedInAs: string | null
+) {
+  if (session !== workspaceSession || api.signal.aborted) {
+    return sessionEndedLocally();
+  }
+  const owner =
+    signedInAs === null
+      ? undefined
+      : await refreshCookieOwner(runtimeConfig.apiUrl);
+  if (typeof owner !== 'string' || owner === signedInAs) {
+    return baseQuery(args, api, extraOptions);
+  }
+  const fetchArgs: FetchArgs = typeof args === 'string' ? { url: args } : args;
+  return baseQuery({ ...fetchArgs, credentials: 'omit' }, api, extraOptions);
 }
 
 // models.TokenResponse, as far as this module cares about it.
@@ -920,9 +998,14 @@ const baseQueryWithRetry: BaseQueryFn<
   const sentBearer = liveBearer(api.getState() as RootState);
 
   const sentUrl = typeof args === 'string' ? args : args.url;
-  let result = writesRefreshCookie(sentUrl)
-    ? await underRefreshLock(async () => baseQuery(args, api, extraOptions))
-    : await baseQuery(args, api, extraOptions);
+  const signedInAs = tabIdentity(issued);
+  let result = sentUrl.includes(LOGOUT_PATH)
+    ? await underRefreshLock(async () =>
+        sendLogout(args, api, extraOptions, session, signedInAs)
+      )
+    : writesRefreshCookie(sentUrl)
+      ? await underRefreshLock(async () => baseQuery(args, api, extraOptions))
+      : await baseQuery(args, api, extraOptions);
 
   // Handle authentication errors
   if (result.error && result.error.status === 401) {

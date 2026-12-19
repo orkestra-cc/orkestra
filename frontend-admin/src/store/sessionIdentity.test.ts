@@ -338,14 +338,32 @@ describe('session identity', () => {
       expect(store.getState().tenant.memberships).toEqual([]);
     });
 
-    it('a tab of A leaves when A signs out in another tab', async () => {
-      const store = await storeOf(A);
+    it.each([
+      ['naming A', { userId: null, signedOut: A }],
+      ['from an older bundle, naming nobody', { userId: null }]
+    ])(
+      'a tab of A leaves when A signs out in another tab (%s)',
+      async (_label, message) => {
+        const store = await storeOf(A);
+        stop = watchIdentityAcrossTabs(store);
+
+        otherTab.postMessage(message);
+        await until(() => foreign.mock.calls.length > 0);
+
+        expect(foreign).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('a tab of B stays when A signs out in another tab', async () => {
+      const store = await storeOf(B);
       stop = watchIdentityAcrossTabs(store);
 
-      otherTab.postMessage({ userId: null });
-      await until(() => foreign.mock.calls.length > 0);
+      otherTab.postMessage({ userId: null, signedOut: A });
+      await flush();
+      await flush();
 
-      expect(foreign).toHaveBeenCalledTimes(1);
+      expect(foreign).not.toHaveBeenCalled();
+      expect(store.getState().auth.user?.id).toBe(B);
     });
 
     it('a tab of A stays when A signs in again elsewhere, and a tab nobody is in stays', async () => {
@@ -376,7 +394,17 @@ describe('session identity', () => {
       await until(() => heard.length >= 2);
       store.dispatch(logout({ explicit: true }));
       await until(() => heard.length >= 3);
-      expect(heard).toEqual([{ userId: A }, { userId: A }, { userId: null }]);
+      store.dispatch(setUserFromApiResponse(user(A)));
+      await until(() => heard.length >= 4);
+      store.dispatch(logout({ explicit: true, ownSessionOnly: true }));
+      await until(() => heard.length >= 5);
+      expect(heard).toEqual([
+        { userId: A },
+        { userId: A },
+        { userId: null },
+        { userId: A },
+        { userId: null, signedOut: A }
+      ]);
     });
   });
 
@@ -480,6 +508,281 @@ describe('session identity', () => {
       const second = bindToSession();
       expect(second.signal.aborted).toBe(false);
       expect(second.ended()).toBe(false);
+    });
+  });
+
+  describe("A's sign-out ends A's session, not the one B signed in since", () => {
+    // One cookie jar for every tab, and a backend that, like LogoutHTTP,
+    // acts on the cookie's user ahead of the bearer and clears the cookie.
+    // A request sent with `credentials: 'omit'` carries no cookie and the
+    // browser ignores the Set-Cookie of its answer.
+    let jar: string | null;
+    let ended: string[];
+    let sessionChecks: number;
+    let tail: Promise<unknown>;
+    let lockRequests: number;
+
+    const installLocks = () => {
+      tail = Promise.resolve();
+      lockRequests = 0;
+      Object.defineProperty(navigator, 'locks', {
+        value: {
+          request: (_name: string, cb: () => Promise<unknown>) => {
+            lockRequests++;
+            const run = tail.then(() => cb());
+            tail = run.catch(() => undefined);
+            return run;
+          }
+        },
+        configurable: true
+      });
+    };
+    // Another tab's cookie writer, holding the same lock until `done`.
+    const anotherTabUnderLock = (done: Promise<void>, then: () => void) =>
+      navigator.locks.request('orkestra:auth-refresh', async () => {
+        await done;
+        then();
+      });
+
+    const bearerSubject = (request: Request) => {
+      const header = request.headers.get('Authorization');
+      return header ? tokenSubject(header.replace(/^Bearer /, '')) : null;
+    };
+
+    beforeEach(() => {
+      jar = A;
+      ended = [];
+      sessionChecks = 0;
+      server.use(
+        http.get('*/v1/auth/session', ({ request }) => {
+          sessionChecks++;
+          const owner = request.credentials === 'omit' ? null : jar;
+          if (!owner)
+            return HttpResponse.json({ authenticated: false, success: false });
+          return HttpResponse.json({
+            accessToken: jwtOf(owner),
+            tokenType: 'Bearer',
+            expiresIn: 900,
+            user: user(owner),
+            success: true
+          });
+        }),
+        http.post('*/v1/auth/operator/logout', ({ request }) => {
+          const withCookie = request.credentials !== 'omit';
+          const who = (withCookie && jar) || bearerSubject(request);
+          if (who) ended.push(who);
+          if (withCookie) jar = null;
+          return HttpResponse.json({ success: true });
+        })
+      );
+    });
+
+    const signOutAsA = (store: Awaited<ReturnType<typeof storeOf>>) =>
+      store.dispatch(authApi.endpoints.logout.initiate());
+
+    it('B signs in first, A clicks Logout while that sign-in holds the lock', async () => {
+      installLocks();
+      let finishSignIn: () => void = () => {};
+      const signingIn = new Promise<void>(r => {
+        finishSignIn = r;
+      });
+      const signIn = anotherTabUnderLock(signingIn, () => {
+        jar = B;
+      });
+      const store = await storeOf(A);
+      const out = signOutAsA(store);
+      for (let i = 0; i < 10; i++) await flush();
+      expect(ended).toEqual([]);
+
+      finishSignIn();
+      await signIn;
+      await out;
+      expect(jar).toBe(B);
+      expect(ended).toEqual([A]);
+      expect(store.getState().auth.isAuthenticated).toBe(false);
+    });
+
+    it('B has signed in already, and the announcement has not reached the tab of A', async () => {
+      installLocks();
+      jar = B;
+      const store = await storeOf(A);
+      await signOutAsA(store);
+      expect(jar).toBe(B);
+      expect(ended).toEqual([A]);
+      // B's token, read to learn whose cookie it is, is never kept.
+      expect(store.getState().auth.accessToken).not.toBe(jwtOf(B));
+    });
+
+    it.each([
+      [
+        "B's cookie, left to B: names A, so B's tabs stay",
+        B,
+        { userId: null, signedOut: A }
+      ],
+      [
+        "A's own cookie, cleared: names nobody, every tab leaves",
+        A,
+        { userId: null }
+      ]
+    ] as const)(
+      'the announcement of the sign-out — %s',
+      async (_label, owner, expected) => {
+        installLocks();
+        jar = owner;
+        const heard: unknown[] = [];
+        const otherTab = new BroadcastChannel(CHANNEL);
+        otherTab.onmessage = e => heard.push(e.data);
+        const store = await storeOf(A);
+        const stop = watchIdentityAcrossTabs(store);
+        try {
+          await signOutAsA(store);
+          for (let i = 0; i < 50 && heard.length === 0; i++) await flush();
+          expect(heard).toEqual([expected]);
+        } finally {
+          stop();
+          otherTab.close();
+        }
+      }
+    );
+
+    it('A signs out before B signs in: the cookie is cleared as before', async () => {
+      installLocks();
+      const store = await storeOf(A);
+      await signOutAsA(store);
+      expect(jar).toBeNull();
+      expect(ended).toEqual([A]);
+      expect(sessionChecks).toBe(1);
+
+      let finishSignIn: () => void = () => {};
+      const signIn = anotherTabUnderLock(
+        new Promise<void>(r => {
+          finishSignIn = r;
+        }),
+        () => {
+          jar = B;
+        }
+      );
+      finishSignIn();
+      await signIn;
+      expect(jar).toBe(B);
+      expect(ended).toEqual([A]);
+    });
+
+    it('a rotation of B in another tab holds the lock when A clicks Logout', async () => {
+      installLocks();
+      jar = B;
+      let finishRotation: () => void = () => {};
+      const rotation = anotherTabUnderLock(
+        new Promise<void>(r => {
+          finishRotation = r;
+        }),
+        () => {
+          jar = B;
+        }
+      );
+      const store = await storeOf(A);
+      const out = signOutAsA(store);
+      for (let i = 0; i < 10; i++) await flush();
+      expect(sessionChecks).toBe(0);
+      finishRotation();
+      await rotation;
+      await out;
+      expect(jar).toBe(B);
+      expect(ended).toEqual([A]);
+    });
+
+    it('without Web Locks the check still runs: B, already in, keeps the cookie', async () => {
+      jar = B;
+      const store = await storeOf(A);
+      await signOutAsA(store);
+      expect(jar).toBe(B);
+      expect(ended).toEqual([A]);
+    });
+
+    it('a session check that cannot answer: the sign-out goes out as before', async () => {
+      installLocks();
+      server.use(
+        http.get('*/v1/auth/session', () =>
+          HttpResponse.json({ code: 'unavailable' }, { status: 503 })
+        )
+      );
+      const store = await storeOf(A);
+      await signOutAsA(store);
+      expect(jar).toBeNull();
+      expect(ended).toEqual([A]);
+      expect(store.getState().auth.isAuthenticated).toBe(false);
+    });
+
+    it('a session check that stalls: after half the bound the sign-out goes out as before, still under the lock', async () => {
+      installLocks();
+      __setRefreshTimeoutForTests(300);
+      let release: () => void = () => {};
+      const stalled = new Promise<void>(r => {
+        release = r;
+      });
+      const order: string[] = [];
+      server.use(
+        http.get('*/v1/auth/session', async () => {
+          await stalled;
+          return HttpResponse.json({ authenticated: false, success: false });
+        }),
+        http.post('*/v1/auth/operator/logout', () => {
+          order.push('sign-out');
+          jar = null;
+          ended.push(A);
+          return HttpResponse.json({ success: true });
+        })
+      );
+      try {
+        const store = await storeOf(A);
+        const out = signOutAsA(store);
+        for (let i = 0; i < 20 && lockRequests < 1; i++) await flush();
+        expect(lockRequests).toBe(1);
+        // Another tab's cookie writer, queued behind the sign-out: it must
+        // run after the sign-out went out, i.e. the sign-out did not leave
+        // the lock first (the lock is held at most the whole bound).
+        const writer = navigator.locks.request(
+          'orkestra:auth-refresh',
+          async () => {
+            order.push('next writer');
+          }
+        );
+        await out;
+        await writer;
+        expect(order).toEqual(['sign-out', 'next writer']);
+        expect(jar).toBeNull();
+        expect(ended).toEqual([A]);
+      } finally {
+        release();
+        __setRefreshTimeoutForTests();
+      }
+    });
+
+    it('a tab that left while its sign-out waited does not send it', async () => {
+      installLocks();
+      jar = B;
+      let finishSignIn: () => void = () => {};
+      const signIn = anotherTabUnderLock(
+        new Promise<void>(r => {
+          finishSignIn = r;
+        }),
+        () => undefined
+      );
+      const store = await storeOf(A);
+      const out = signOutAsA(store);
+      for (let i = 0; i < 20 && lockRequests < 2; i++) await flush();
+      expect(lockRequests).toBe(2);
+      // B's announcement lands while the sign-out waits for the lock.
+      store.dispatch(logout());
+      finishSignIn();
+      await signIn;
+      await out;
+      // The aborted mutation answers at once; the lock is granted after.
+      await tail;
+      for (let i = 0; i < 10; i++) await flush();
+      expect(jar).toBe(B);
+      expect(ended).toEqual([]);
+      expect(sessionChecks).toBe(0);
     });
   });
 

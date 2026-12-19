@@ -151,16 +151,26 @@ signOutCleanup.startListening({
   }
 });
 
-// The user's own Logout: the other tabs of this user leave too. A session
-// that merely ended here (a refused rotation, another tab's user) is not
-// announced — the tab that ended it is not the one that decides.
+// The user's own Logout: the other tabs leave too. When the Logout left the
+// cookie to someone who signed in since (it went out without cookies,
+// baseApi's sendLogout), it names who signed out and only that user's tabs
+// leave: the other user's session is intact. Any other Logout cleared the
+// cookie, whoever it belonged to, and every tab with a user leaves. A
+// session that merely ended here (a refused rotation, another tab's user)
+// is not announced — the tab that ended it is not the one that decides.
 signOutCleanup.startListening({
   predicate: (_action, current, previous) =>
     authOf(previous)?.isAuthenticated === true &&
     authOf(current)?.isAuthenticated !== true &&
     authOf(current)?.signedOut === true,
-  effect: () => {
-    announceIdentity(null);
+  effect: (action, api) => {
+    const ownSessionOnly =
+      (action as { payload?: { ownSessionOnly?: boolean } }).payload
+        ?.ownSessionOnly === true;
+    announceIdentity(
+      null,
+      ownSessionOnly ? tabIdentity(api.getOriginalState()) : null
+    );
   }
 });
 
