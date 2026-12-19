@@ -276,8 +276,39 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	base := slugify(name)
 	var t *models.Tenant
 	collisions := 0
+	// Slugs the user's earlier rolled-back provisionings left behind, read a
+	// page at a time as the walk reaches it, are skipped without an insert.
+	// Every call of the user reads the same ones (a rollback landing between
+	// two reads is met by the insert below and skipped there), so the calls
+	// still meet on the same next free slug.
+	deadSlugs := map[string]bool{}
+	readUpTo := 0
+	var lastErr error
 	for attempt := 0; ; attempt++ {
+		if attempt >= personalSlugSequence {
+			if lastErr == nil {
+				lastErr = fmt.Errorf("%w: no free personal slug for this user", ErrSlugAlreadyInUse)
+			}
+			return nil, lastErr
+		}
+		if attempt == readUpTo {
+			page := make([]string, 0, personalSlugPage)
+			for i := attempt; i < attempt+personalSlugPage && i < personalSlugSequence; i++ {
+				page = append(page, personalTenantSlug(base, userUUID, i))
+			}
+			held, readErr := s.repo.SlugsHeldByDeletedTenants(ctx, page)
+			if readErr != nil {
+				return nil, readErr
+			}
+			for slug := range held {
+				deadSlugs[slug] = true
+			}
+			readUpTo = attempt + len(page)
+		}
 		slug := personalTenantSlug(base, userUUID, attempt)
+		if deadSlugs[slug] {
+			continue
+		}
 		var err error
 		// Inserted as self_serve, so a concurrent call of the same user
 		// that loses the slug race recognises the row below.
@@ -296,6 +327,7 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 		if !errors.Is(err, ErrSlugAlreadyInUse) {
 			return nil, err
 		}
+		lastErr = err
 		holder, holderErr := s.repo.GetTenantBySlug(ctx, slug)
 		if holderErr != nil && !errors.Is(holderErr, repository.ErrNotFound) {
 			// Unknown holder: moving on could create a second tenant.
@@ -337,9 +369,6 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 				return nil, err
 			}
 		}
-		if attempt+1 >= personalSlugAttempts {
-			return nil, err
-		}
 	}
 	// isCompany is omitempty on the model, so the insert leaves it out and
 	// the personal-tenant predicate (isCompany: false) would not match.
@@ -356,15 +385,18 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	return t, nil
 }
 
-// personalSlugAttempts bounds the slugs one call of EnsureTenantForUser
-// asks for, and personalSlugCollisions how many of them may be held by a
-// live row: another customer's, or an own row left half-made. The others
-// are slugs of provisionings that rolled back: the soft-deleted row keeps
-// its slug in the unique index, one per failed call, so a user whose
-// provisioning failed a dozen times (a KMS or authz outage the client
-// retried through) still gets a slug.
+// personalSlugSequence is how far a user's slug sequence goes, read
+// personalSlugPage slugs per query; personalSlugCollisions is how many of
+// its slugs may be held by a live row (another customer's, or an own row
+// left half-made) before a call gives up. The rest of the sequence is used
+// up by provisionings that rolled back: the soft-deleted row keeps its slug
+// in the unique index, one per failed call — and a client retrying through
+// a KMS or authz outage makes many. Those slugs cost no insert, only a read
+// per page, so a user is out of slugs only after about a thousand failed
+// provisionings.
 const (
-	personalSlugAttempts   = 32
+	personalSlugSequence   = 1024
+	personalSlugPage       = 64
 	personalSlugCollisions = 8
 )
 

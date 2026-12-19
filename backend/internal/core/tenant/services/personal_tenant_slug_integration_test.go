@@ -303,8 +303,10 @@ func TestEnsureTenantForUser_ConcurrentCallsAfterRollbacksCreateOneTenant(t *tes
 
 // A user whose provisioning kept failing — a KMS or authz outage the client
 // retried through — has used up a slug per failed call. The rolled-back
-// slugs are skipped without counting as collisions, so the first call that
-// can succeed still does.
+// slugs are skipped without counting as collisions, and without an insert
+// each, so the first call that can succeed still does: 70 failures go past
+// the first page of the sequence (64) and past what a fixed cap of tries
+// would allow.
 func TestEnsureTenantForUser_ManyRollbacksDoNotExhaustTheSlugs(t *testing.T) {
 	db, cleanup := newSetupTenantTestDB(t)
 	defer cleanup()
@@ -322,7 +324,7 @@ func TestEnsureTenantForUser_ManyRollbacksDoNotExhaustTheSlugs(t *testing.T) {
 	})
 	ctx := context.Background()
 	const user = "0193abcd-0005-7abc-8def-000000000005"
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 70; i++ {
 		if _, err := svc.EnsureTenantForUser(ctx, user); err == nil {
 			t.Fatalf("failing call %d created a tenant", i)
 		}
@@ -330,7 +332,7 @@ func TestEnsureTenantForUser_ManyRollbacksDoNotExhaustTheSlugs(t *testing.T) {
 	failing.Store(false)
 	tn, err := svc.EnsureTenantForUser(ctx, user)
 	if err != nil {
-		t.Fatalf("EnsureTenantForUser after 12 rollbacks: %v", err)
+		t.Fatalf("EnsureTenantForUser after 70 rollbacks: %v", err)
 	}
 	again, err := svc.EnsureTenantForUser(ctx, user)
 	if err != nil || again.UUID != tn.UUID {
