@@ -26,6 +26,7 @@ Durable, dated records of architectural decisions that shape Orkestra. One file 
 | [0022](0022-core-llm-module.md) | Core `llm` module: credentials, models, grants, budget and gateway for language models | Accepted | 2026-10-10 |
 | [0023](0023-core-retrieval-module.md) | Core `retrieval` module: hybrid search with local inference, principal-filtered visibility, durable erasure | Proposed | 2026-10-26 |
 | [0024](0024-core-jobs-module.md) | Core `jobs` module: scheduled background work with a cluster lease, durable retries, run log and operator workspace | Accepted | 2026-11-08 |
+| [0025](0025-refresh-token-cookie-only.md) | The refresh token leaves the server only in an HttpOnly `Set-Cookie`, for every client | Proposed | 2026-12-19 |
 
 ## Numbering across the fork chain
 
