@@ -154,7 +154,14 @@ func (h *AuthHandler) completeMobileAuth(ctx context.Context, provider models.OA
 	if deviceInfo != nil {
 		platform = deviceInfo.Platform
 	}
+	// Only a native client ID distinct from the web one: "" covers every
+	// other case (desktop or undeclared platform, native ID unset or equal
+	// to the web one) and is refused here, before the token is parsed.
+	// The log names no client ID, and the caller gets the same 401.
 	audience := h.oauthResolver.MobileAudience(ctx, provider, platform)
+	if audience == "" {
+		return nil, refuse("native_audience_unset")
+	}
 	// Signature, required exp, issuer, audience (an empty expected
 	// audience is an ERROR inside the validator, never a skip).
 	userInfo, err := prov.ValidateIDToken(ctx, &services.IDTokenValidationRequest{IDToken: idToken, Audience: audience})

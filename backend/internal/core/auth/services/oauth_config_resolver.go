@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/pkg/sdk/module"
@@ -125,25 +126,39 @@ func (r *OAuthConfigResolver) RedirectURL(ctx context.Context, p models.OAuthPro
 	return cfg.AdditionalConfig["redirect_url"]
 }
 
-// MobileAudience returns the platform-specific client ID used as the audience
-// claim when validating a mobile ID token. platform is "ios", "android", or "".
-// Empty platform falls back to the web ClientID.
+// MobileAudience returns the audience a mobile ID token must carry: the
+// native client ID of platform ("ios" or "android", as the device
+// middleware reports it). It answers "" — which the validator refuses —
+// for any other platform, an unconfigured provider, an unset native client
+// ID, or a native client ID equal to the web one. There is no fallback to
+// the web client ID: the mobile route answers a refresh token in the
+// body, and a page able to obtain a web ID token must not reach it. A native client ID equal
+// to the web one would reopen exactly that, so it counts as unset and is
+// WARNed by key name, never by value.
 func (r *OAuthConfigResolver) MobileAudience(ctx context.Context, p models.OAuthProvider, platform string) string {
 	cfg, ok := r.Get(ctx, p)
 	if !ok {
 		return ""
 	}
+	var field string
 	switch platform {
 	case "ios":
-		if v := cfg.AdditionalConfig["ios_client_id"]; v != "" {
-			return v
-		}
+		field = "ios_client_id"
 	case "android":
-		if v := cfg.AdditionalConfig["android_client_id"]; v != "" {
-			return v
-		}
+		field = "android_client_id"
+	default:
+		return ""
 	}
-	return cfg.ClientID
+	native := strings.TrimSpace(cfg.AdditionalConfig[field])
+	if native == "" {
+		return ""
+	}
+	if native == strings.TrimSpace(cfg.ClientID) {
+		r.log().Warn("mobile oauth: native client ID equals the web client ID, treated as unset",
+			slog.String("provider", string(p)), slog.String("platform", platform))
+		return ""
+	}
+	return native
 }
 
 // ConfiguredProviders returns only providers that currently have a client ID —
