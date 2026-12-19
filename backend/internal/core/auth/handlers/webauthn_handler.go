@@ -589,6 +589,11 @@ func (h *WebAuthnHandler) LoginFinish(ctx context.Context, req *webAuthnLoginFin
 	resp.Body.SessionID = tokens.SessionID
 	resp.Body.DeviceID = tokens.DeviceID
 	resp.Body.User = tokens.User
+	// Same rule as LoginVerify: the body carries the refresh token only for
+	// a challenge the mobile ID-token route opened.
+	if loginCh.NativeClient {
+		resp.Body.RefreshToken = tokens.RefreshToken
+	}
 	return resp, nil
 }
 

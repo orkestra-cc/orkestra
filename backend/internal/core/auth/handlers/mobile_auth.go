@@ -190,7 +190,10 @@ func (h *AuthHandler) completeMobileAuth(ctx context.Context, provider models.OA
 	}
 	// No provider tokens: the client-supplied access_token used to be
 	// stored unverified, and an ID-token sign-in has none to vouch for.
-	tokenResponse, err := h.authService.HandleOAuthCallbackWithLinking(ctx, provider, userInfoMap, nil, securityCtx, deviceInfo)
+	// The mobile variant: a second-factor challenge this route opens is
+	// completed by the same client, which renews from the body as it does
+	// after this route's own answer.
+	tokenResponse, err := h.authService.HandleMobileOAuthCallback(ctx, provider, userInfoMap, securityCtx, deviceInfo)
 	if err != nil {
 		logOAuthAuthenticationFailure(provider, oauthErrorResponseFor(err).outcome)
 		return nil, mapOAuthError(err)
