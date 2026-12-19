@@ -3,7 +3,7 @@
 # resilient to the badge-push race between sibling CI workflows.
 #
 # The backend and frontend-admin workflows each have a `coverage-badge` job that
-# pushes its own badge SVG to dev/main. A push that touches BOTH trees runs both
+# pushes its own badge SVG to dev. A push that touches BOTH trees runs both
 # workflows; their badge jobs race to push to the same branch and one is rejected
 # `! [rejected] (non-fast-forward)`, failing an otherwise-green run. Per-workflow
 # `concurrency` groups do not serialise across the two workflows.
