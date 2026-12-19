@@ -140,9 +140,12 @@ factor) and then:
    `{"refreshToken": "<value>"}` in the JSON body, sending no cookie, and
    takes the successor from that response's `Set-Cookie`, replacing the one
    it held;
-4. reads a refresh cookie with an empty value (the server sends one to clear
-   the cookie on a terminal refresh error and on logout) together with a `401`
-   as the end of the session.
+4. treats any `401` from the refresh endpoint as the end of the session and
+   deletes the stored token, whether or not the response carries an empty
+   refresh cookie: the server clears the cookie only on some terminal errors
+   (a session past its cap or inactive), not on an expired, revoked or
+   replayed token. A failure worth retrying answers `503`, never `401`.
+   Logout clears the cookie too.
 
 `mobile/README.md` carries the contract; the server sets exactly one
 non-empty refresh cookie per response that issues one.
