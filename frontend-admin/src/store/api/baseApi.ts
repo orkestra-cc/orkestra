@@ -282,8 +282,13 @@ async function refreshOnce(baseUrl: string): Promise<RefreshResult> {
   }
 }
 
-async function performRefresh(baseUrl: string): Promise<RefreshResult> {
-  const session = workspaceSession;
+// `session` is the caller's: a rotation is joined, and tagged, by the
+// session of the request that needs it, never by the counter at the time of
+// the call, which may already have moved on.
+async function performRefresh(
+  baseUrl: string,
+  session: number
+): Promise<RefreshResult> {
   if (inFlightRefresh && inFlightRefresh.session === session)
     return inFlightRefresh.result;
   let entry: typeof inFlightRefresh = null;
@@ -777,7 +782,7 @@ const baseQueryWithRetry: BaseQueryFn<
     !preflightUrl.includes('v1/auth/session') &&
     tokenNeedsRefresh(api.getState() as RootState)
   ) {
-    const refreshed = await performRefresh(runtimeConfig.apiUrl);
+    const refreshed = await performRefresh(runtimeConfig.apiUrl, session);
     // Signed out while the rotation ran: its token belongs to the user who
     // left. Stored, it would replace the next user's bearer, and the
     // re-check it starts would read the new session's counter and pass the
@@ -1056,7 +1061,7 @@ const baseQueryWithRetry: BaseQueryFn<
       if (!handlerNeverRan && !rotateWithoutReplay) {
         return result;
       }
-      const refreshResult = await performRefresh(runtimeConfig.apiUrl);
+      const refreshResult = await performRefresh(runtimeConfig.apiUrl, session);
       // As after the proactive rotation: a token minted for a session that
       // ended meanwhile is dropped, never stored or re-checked.
       if (session !== workspaceSession) return sessionEndedLocally();

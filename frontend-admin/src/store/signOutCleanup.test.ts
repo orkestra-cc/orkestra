@@ -130,6 +130,9 @@ describe('sign-out cleanup', () => {
 
     expect(store.getState().auth.isAuthenticated).toBe(false);
     expect(store.getState().auth.signedOut).toBe(true);
+    // The token of the user who left goes with them.
+    expect(store.getState().auth.accessToken).toBeNull();
+    expect(store.getState().auth.tokenExpiry).toBeNull();
     const { tenant } = store.getState();
     expect(tenant.currentOrgId).toBeNull();
     expect(tenant.memberships).toEqual([]);
