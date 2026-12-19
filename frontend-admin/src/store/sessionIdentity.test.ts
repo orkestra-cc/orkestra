@@ -9,7 +9,8 @@ import {
   bindToSession
 } from 'store/api/baseApi';
 import { setupApi } from 'store/api/setupApi';
-import { logout, setUserFromApiResponse } from 'store/slices/authSlice';
+import { login, logout, setUserFromApiResponse } from 'store/slices/authSlice';
+import { mfaApi } from 'store/api/mfaApi';
 import { startImpersonation } from 'store/slices/tenantSlice';
 import type { Membership } from 'store/slices/tenantSlice';
 import {
@@ -573,6 +574,41 @@ describe('session identity', () => {
         store.getState() as never
       ).data;
       expect(data?.user?.id).toBe(B);
+    });
+
+    it('a passkey sign-in over a live session keeps the session entry of the user who signed in', async () => {
+      server.use(
+        http.post('*/v1/auth/operator/mfa/webauthn/login/finish', () =>
+          HttpResponse.json({
+            success: true,
+            accessToken: jwtOf(B),
+            tokenType: 'Bearer',
+            expiresIn: 900,
+            user: user(B)
+          })
+        )
+      );
+      const store = await storeOf(A);
+      await store
+        .dispatch(
+          mfaApi.endpoints.webAuthnLoginFinish.initiate({
+            loginChallengeId: 'c',
+            webauthnChallengeId: 'w',
+            assertionResponse: {}
+          } as never)
+        )
+        .unwrap();
+      // MfaVerifyPanel signs B in with loginAction.
+      store.dispatch(login({ userData: user(B) }));
+      expect(
+        authApi.endpoints.getSession.select()(store.getState() as never)
+          .isUninitialized
+      ).toBe(false);
+      await flush();
+      expect(
+        authApi.endpoints.getSession.select()(store.getState() as never).data
+          ?.user?.id
+      ).toBe(B);
     });
 
     it('a tab that leaves does not take the shared workspace of the user who is in now', async () => {

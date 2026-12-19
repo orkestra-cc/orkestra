@@ -1,6 +1,6 @@
 import { createListenerMiddleware } from '@reduxjs/toolkit';
 import { baseApi, endWorkspaceSession } from './api/baseApi';
-import { authApi } from './api/authApi';
+import { authApi, type SessionResponse } from './api/authApi';
 import {
   impersonationOwner,
   markImpersonationOwner,
@@ -10,7 +10,7 @@ import {
 } from './slices/tenantSlice';
 import { completeStepUp } from './stepUp';
 import { completePasswordConfirm } from './passwordConfirm';
-import { announceIdentity, tabIdentity } from './sessionIdentity';
+import { announceIdentity, tabIdentity, tokenSubject } from './sessionIdentity';
 
 interface AuthView {
   auth?: {
@@ -21,6 +21,12 @@ interface AuthView {
 }
 
 const authOf = (state: unknown) => (state as AuthView).auth;
+
+interface AuthState {
+  accessToken?: string | null;
+  tokenExpiry?: string | null;
+  user?: SessionResponse['user'] | null;
+}
 
 /**
  * Whatever ends a session — the avatar menu's Logout, a refresh the server
@@ -76,19 +82,44 @@ signOutCleanup.startListening({
     completeStepUp(false);
     completePasswordConfirm(false);
     api.dispatch(resetTenantState());
-    // Replaced by B rather than signed out: the session entry the sign-in
-    // just seeded is B's own, and is put back in the same tick. Without it
-    // the session query renders once with no data and ProtectedRoute sends
-    // B to /login (see TENANT_SCOPED_TAGS in baseApi.ts), and its refetch
-    // would rotate the cookie the sign-in just set.
+    // Replaced by B rather than signed out: the session query must not
+    // render once with no data, which sends B to /login (see
+    // TENANT_SCOPED_TAGS in baseApi.ts), nor refetch and rotate the cookie
+    // the sign-in just set. Its entry is put back in the same tick: the
+    // one the sign-in seeded when it names B, otherwise one made of what
+    // the auth slice holds — the sign-in's seeding can land after this
+    // listener (it runs in the mutation's lifecycle, the user is set
+    // after its unwrap) — and only when the token there is B's own.
     const is = tabIdentity(api.getState());
-    const session = authApi.endpoints.getSession.select()(
+    const seeded = authApi.endpoints.getSession.select()(
       api.getState() as never
     ).data;
+    const auth = authOf(api.getState()) as AuthState | undefined;
     api.dispatch(baseApi.util.resetApiState());
-    if (is !== null && session?.user?.id === is) {
+    if (is === null) return;
+    let entry: SessionResponse | null = null;
+    if (seeded?.user?.id === is) {
+      entry = seeded;
+    } else if (
+      auth?.accessToken &&
+      auth.tokenExpiry &&
+      auth.user &&
+      tokenSubject(auth.accessToken) === is
+    ) {
+      entry = {
+        accessToken: auth.accessToken,
+        tokenType: 'Bearer',
+        expiresIn: Math.max(
+          1,
+          Math.floor((new Date(auth.tokenExpiry).getTime() - Date.now()) / 1000)
+        ),
+        user: auth.user,
+        success: true
+      } as SessionResponse;
+    }
+    if (entry) {
       (api.dispatch as (action: unknown) => unknown)(
-        authApi.util.upsertQueryData('getSession', undefined, session)
+        authApi.util.upsertQueryData('getSession', undefined, entry)
       );
     }
   }
