@@ -518,5 +518,5 @@ func mapPINError(err error) error {
 // family, the code is the same.
 func pinNotAllowed() error {
 	return errcode.Conflict(errcode.AuthPINNotAllowed,
-		"This user cannot have a PIN: privileged roles, service accounts and users without the auth.pin_login permission sign in with stronger methods.")
+		"This user cannot have a PIN: privileged roles, users who hold a second factor, service accounts and users without the auth.pin_login permission sign in with stronger methods.")
 }

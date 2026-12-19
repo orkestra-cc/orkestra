@@ -272,10 +272,13 @@ type LoginAttemptReserver interface {
 	// password was replaced or removed meanwhile (nothing counted);
 	// ErrUserNotFound for a missing or deleted row.
 	ReserveFailedLogin(ctx context.Context, userUUID, expectedHash string) (int, error)
-	// ReleaseFailedLogin takes back reservation number attempt of a
+	// ReleaseFailedLogin takes back the reservation attempt (> 0) of a
 	// password that verified: it decrements FailedLoginCount while the
-	// hash is still expectedHash and the count is at least attempt. A run
-	// that ended since (a success, a cleared lock) is left alone.
+	// hash is still expectedHash and the count is above zero. attempt is
+	// not a guard: the releases of a burst land in any order, so "count >=
+	// attempt" left a right password counted whenever an earlier
+	// reservation was released first. A count a success reset since is
+	// never taken below zero.
 	ReleaseFailedLogin(ctx context.Context, userUUID, expectedHash string, attempt int) error
 	// LockLogin sets LockedUntil while the hash is still expectedHash, the
 	// count is at least attempt and no lock is live: a failed attempt
@@ -1533,6 +1536,10 @@ type LoginTokens struct {
 //
 // `amr` is the RFC 8176 authentication-methods reference list
 // describing how the user proved identity (e.g. `["oidc"]`).
+//
+// It cannot ask a second factor, so it refuses a user who holds one
+// (TOTP or passkey) with core/auth's ErrSecondFactorRequired and mints
+// nothing: such a user completes the sign-in through the MFA challenge.
 type LoginTokenIssuer interface {
 	IssueLoginTokensExternal(ctx context.Context, user *User, deviceID, platform, ip string, amr []string) (*LoginTokens, error)
 }

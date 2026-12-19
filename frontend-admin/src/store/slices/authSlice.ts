@@ -89,6 +89,11 @@ const authSlice = createSlice({
       state.error = null;
       state.sessionExpiry = null;
       state.permissions = [];
+      // The token of the user who left: kept, it went out as the bearer of
+      // every request until the next sign-in, and started rotations with no
+      // session behind them.
+      state.accessToken = null;
+      state.tokenExpiry = null;
       state._isLoggingOut = false;
     },
 

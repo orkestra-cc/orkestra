@@ -665,12 +665,13 @@ func (m *AuthModule) ConfigSchema() []module.ConfigField {
 		// enrolled. Operators turn it on once a second factor is
 		// enrolled. For today, operators can:
 		//   - flip the master switch on/off at runtime (existing
-		//     enrollments stay intact; when off, users can still verify
-		//     voluntarily, but RoleRequiresMFA returns false)
+		//     enrollments stay intact; when off nobody is OBLIGED to hold
+		//     a factor, but a factor a user holds is still asked at every
+		//     sign-in — see services/login_factors.go)
 		//   - tune how long a freshly-promoted admin has to enroll
 		{
 			Key: "mfaEnabled", Label: "Require MFA for privileged users", Group: "mfa",
-			Description: "Master switch, OFF by default so a fresh install's first super_admin can configure the platform without being blocked by an MFA prompt they never enrolled. Turn this ON only after enrolling a second factor (TOTP/passkey) — otherwise privileged users hit the enrollment grace window on their next login. When off, RoleRequiresMFA returns false; existing enrollments are not deleted and users can still verify voluntarily.",
+			Description: "Obliges privileged users (the roles listed in \"Roles that require MFA\", or by default super_admin, administrator, org_owner and org_admin) to hold a second factor: one who has none gets the enrollment grace period at sign-in, then is refused. OFF by default, so a fresh install's first super_admin can finish setup before enrolling one; turn it ON once your privileged users have enrolled. Whatever this switch says, anyone who has enrolled a second factor (authenticator app or passkey) is asked for it at every sign-in (a password sign-in from a device they chose to remember skips it).",
 			Type:        module.FieldBool, Default: "false",
 		},
 		{
@@ -1107,7 +1108,10 @@ func (m *AuthModule) Init(deps *module.Dependencies) error {
 			slog.String("error", securityEventErr.Error()))
 	}
 
-	mfaIssuer := getEnvOrDefault("APP_NAME", "Orkestra")
+	// Distinct per environment and product (mfa_issuer.go): with one fixed
+	// name a person enrolled in several installations cannot tell the
+	// entries in the authenticator app apart.
+	mfaIssuer := resolveMFAIssuer(os.Getenv("APP_NAME"), cfg.Server.Environment, cfg.Server.FrontendURL)
 	geoResolver := geoip.FromEnv(logger)
 	velocityKmh := parseFloatEnv("AUTH_GEOIP_VELOCITY_THRESHOLD_KMH", services.DefaultImpossibleTravelVelocityKmh)
 

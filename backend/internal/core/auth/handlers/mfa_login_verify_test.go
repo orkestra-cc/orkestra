@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -315,4 +316,62 @@ func TestWebAuthnLoginFinish_PasswordPolicyRecheck(t *testing.T) {
 			t.Fatalf("want exactly one rescue event, got %v", issuer.breakGlass)
 		}
 	})
+}
+
+// A sign-in challenge completes with the refresh token in the HttpOnly
+// cookie only, never in the body, whatever platform its sign-in recorded:
+// that platform can be read from the User-Agent, so ios or android may
+// be a browser on a phone.
+func TestLoginCompletion_RefreshTokenOnlyInHttpOnlyCookie(t *testing.T) {
+	ctx := context.Background()
+	challengeFor := func(t *testing.T, svc services.MFAChallengeService, platform string) *services.MFAChallenge {
+		t.Helper()
+		ch, err := svc.BeginLogin(ctx, services.LoginChallengeInput{
+			UserUUID: "u-1", SessionID: "sid-1", SourceAMR: []string{"oauth"}, LoginMethod: "oauth",
+			Audience: "client", Platform: platform,
+		})
+		if err != nil {
+			t.Fatalf("BeginLogin: %v", err)
+		}
+		return ch
+	}
+	check := func(t *testing.T, body, cookie string) {
+		t.Helper()
+		if body != "" {
+			t.Fatalf("refresh token in the body = %q, want none", body)
+		}
+		if !strings.Contains(cookie, "cookie=rt") || !strings.Contains(cookie, "HttpOnly") {
+			t.Fatalf("Set-Cookie = %q, want the refresh token in an HttpOnly cookie", cookie)
+		}
+	}
+	policy := services.NewAuthPolicyServiceForTest(map[string]string{})
+	for _, platform := range []string{"ios", "Android", "web", ""} {
+		t.Run("mfa verify, platform "+platform, func(t *testing.T) {
+			svc := newChallengeService(t)
+			ch := challengeFor(t, svc, platform)
+			r := &MFALoginVerifyRequest{}
+			r.Body.ChallengeID = ch.ID
+			r.Body.Code = "123456"
+			resp, err := newCompletionMFAHandler(t, policy, svc, &completionIssuer{}).LoginVerify(ctx, r)
+			if err != nil {
+				t.Fatalf("LoginVerify: %v", err)
+			}
+			check(t, resp.Body.RefreshToken, resp.SetCookie)
+		})
+		t.Run("passkey finish, platform "+platform, func(t *testing.T) {
+			svc := newChallengeService(t)
+			ch := challengeFor(t, svc, platform)
+			r := &webAuthnLoginFinishRequest{}
+			r.Body.LoginChallengeID = ch.ID
+			r.Body.WebAuthnChallengeID = "wa-1"
+			r.Body.AssertionResponse = json.RawMessage(`{}`)
+			h := NewWebAuthnHandler(completionWebAuthn{}, svc, completionJWT{}, completionUsers{}, &completionIssuer{}, "cookie", "", false)
+			h.SetPolicy(policy)
+			resp, err := h.LoginFinish(ctx, r)
+			if err != nil {
+				t.Fatalf("LoginFinish: %v", err)
+			}
+			check(t, resp.Body.RefreshToken, resp.SetCookie)
+		})
+	}
 }

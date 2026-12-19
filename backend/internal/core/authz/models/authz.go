@@ -89,14 +89,21 @@ type RoleListResponse struct {
 	// runs (active, a tenant role, the cascade rule, and authz.binding.admin
 	// for a role that runs members and roles). The console offers only
 	// these, so an org_admin is not offered org_admin or org_owner.
-	GrantableRoleIDs []string `json:"grantableRoleIds,omitempty"`
+	//
+	// A pointer, so that an empty list and no list are two answers: a
+	// computed list that came out empty is sent as [] (the caller may grant
+	// nothing here, and is offered nothing); a plain slice with omitempty
+	// dropped it, and the console read the missing list as an older backend
+	// and offered every role.
+	GrantableRoleIDs *[]string `json:"grantableRoleIds,omitempty"`
 	// RevocableRoleIDs lists the roles whose bindings the caller may revoke
 	// from another member here (DELETE .../authz/bindings/{id}): the cascade
 	// rule read backwards, and authz.binding.admin for a role that runs
 	// members and roles. Unlike a grant it ignores whether the role is
-	// active. Both lists are omitted when they cannot be computed: the
-	// console then offers every role, as before the lists existed.
-	RevocableRoleIDs []string `json:"revocableRoleIds,omitempty"`
+	// active. Both lists are omitted only when they cannot be computed: the
+	// console then offers every role, as before the lists existed, and the
+	// server still refuses what the caller may not do.
+	RevocableRoleIDs *[]string `json:"revocableRoleIds,omitempty"`
 }
 
 type BindingListResponse struct {

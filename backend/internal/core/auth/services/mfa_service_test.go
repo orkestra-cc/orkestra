@@ -642,3 +642,33 @@ func TestRemoveFactor_RevokesDeviceTrustOnce(t *testing.T) {
 		t.Fatalf("reason = %q, want the admin-reset reason", trust.lastReason())
 	}
 }
+
+// The issuer is only the label of the entry in the authenticator app: a code
+// is checked against the secret alone. Entries enrolled under the old issuer
+// ("Orkestra") keep working after the issuer changes.
+func TestVerify_IndependentOfIssuer(t *testing.T) {
+	t.Setenv("MFA_SECRET_ENCRYPTION_KEY", hex32())
+
+	repo := newFakeFactorRepo()
+	challenges := NewMFAChallengeService(NewMemoryOAuthStateStore())
+	pw := NewPasswordService(slog.Default(), false)
+	before := NewMFAService(repo, challenges, pw, "Orkestra", slog.Default())
+
+	user := &testUser{UUID: "u-issuer", Email: "alice@example.com"}
+	begin, err := before.BeginEnrollment(context.Background(), user.toUser())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if !strings.Contains(begin.ProvisioningURI, "issuer=Orkestra") {
+		t.Fatalf("provisioning URI does not carry the issuer: %s", begin.ProvisioningURI)
+	}
+	code, _ := totp.GenerateCode(begin.SecretBase32, time.Now())
+	if _, _, err := before.ConfirmEnrollment(context.Background(), user.UUID, begin.ChallengeID, code); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+
+	after := NewMFAService(repo, challenges, pw, "Orkestra staging (staging.example.com)", slog.Default())
+	if err := after.Verify(context.Background(), user.UUID, code); err != nil {
+		t.Fatalf("a code of the entry enrolled under the old issuer was refused: %v", err)
+	}
+}

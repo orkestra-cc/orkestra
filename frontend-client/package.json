@@ -1,6 +1,6 @@
 {
   "name": "orkestra-client",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "private": true,
   "type": "module",
   "description": "Tier-2 (external client) demo SPA — consumes the ADR-0003 client API surface (api.orkestra.com in prod / client.localhost:3000 in dev)",
@@ -42,7 +42,7 @@
     "tailwindcss": "^4.0.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.16.0",
-    "vite": "^7.0.0",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12"
   }
 }

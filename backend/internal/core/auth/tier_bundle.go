@@ -306,10 +306,9 @@ type tierWebAuthnAvailability struct {
 	svc services.WebAuthnService
 }
 
-func (a tierWebAuthnAvailability) HasWebAuthnCredentials(ctx context.Context, userUUID string) bool {
+func (a tierWebAuthnAvailability) HasWebAuthnCredentials(ctx context.Context, userUUID string) (bool, error) {
 	if a.svc == nil {
-		return false
+		return false, nil
 	}
-	ok, _ := a.svc.HasCredentials(ctx, userUUID)
-	return ok
+	return a.svc.HasCredentials(ctx, userUUID)
 }

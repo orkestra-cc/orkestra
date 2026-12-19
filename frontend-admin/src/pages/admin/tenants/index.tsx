@@ -9,7 +9,7 @@ import {
   faLayerGroup
 } from '@fortawesome/free-solid-svg-icons';
 import { useTranslation } from 'react-i18next';
-import { useAuth } from 'hooks/auth/useAuthRTK';
+import { useTenantsAdmin } from 'hooks/useTenantsAdmin';
 import StatCard from 'components/common/StatCard';
 import SubtleBadge from 'components/common/SubtleBadge';
 import type { BadgeColor } from 'components/common/SubtleBadge';
@@ -75,11 +75,12 @@ const TenantManagementPage: React.FC<TenantAdminPageProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { hasPermission } = useAuth();
   // The purge route is gated by system.tenants.admin (+ MFA, which the
   // backend asks for on the request). The rows offer the purge only to
-  // whoever could make it.
-  const canPurge = hasPermission('system.tenants.admin');
+  // whoever could make it. useTenantsAdmin, not hasPermission: without a
+  // workspace the console cannot read an administrator's system keys, and
+  // the buttons disappeared for one.
+  const canPurge = useTenantsAdmin();
   // The plan change goes through the same platform route group.
   const canChangePlan = canPurge;
   const [includeDeleted, setIncludeDeleted] = useState(false);
