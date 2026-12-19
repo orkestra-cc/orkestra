@@ -801,7 +801,7 @@ export const authApi = baseApi.injectEndpoints({
 
         // The cookie names another user than the one this tab signed in
         // as (a sign-in in another tab since): nothing of theirs is
-        // stored here, and the tab leaves (B1, store/sessionIdentity.ts).
+        // stored here, and the tab leaves (store/sessionIdentity.ts).
         const state = api.getState();
         const mine = tabIdentity(state);
         if (

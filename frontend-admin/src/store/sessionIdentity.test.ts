@@ -131,7 +131,7 @@ describe('session identity', () => {
     expect(tokenSubject('a.%%%.c')).toBeNull();
   });
 
-  describe('B2 — a sign-in over a live session in the same tab', () => {
+  describe('a sign-in over a live session in the same tab', () => {
     it('drops the workspace, the impersonation and the cache of the user who was in', async () => {
       window.sessionStorage.setItem(
         'orkestra.impersonatedTenant',
@@ -238,7 +238,7 @@ describe('session identity', () => {
     });
   });
 
-  describe('B1 — the shared cookie now names another user', () => {
+  describe('the shared cookie now names another user', () => {
     const arm = (tokenFor: string) => {
       const seenAuth: Array<string | null> = [];
       server.use(
@@ -306,7 +306,7 @@ describe('session identity', () => {
     });
   });
 
-  describe('B1 — the other tabs', () => {
+  describe('the other tabs', () => {
     let stop: () => void = () => {};
     let otherTab: BroadcastChannel;
     let heard: unknown[];
@@ -380,7 +380,7 @@ describe('session identity', () => {
     });
   });
 
-  describe("B3 — a late rotation of A must not replace B's cookie", () => {
+  describe("a late rotation of A must not replace B's cookie", () => {
     // A FIFO lock with the Web Locks call shape baseApi uses.
     const installLocks = () => {
       let tail: Promise<unknown> = Promise.resolve();
@@ -467,7 +467,7 @@ describe('session identity', () => {
     });
   });
 
-  describe('B4 — a flow bound to the session', () => {
+  describe('a flow bound to the session', () => {
     it('is aborted and ended by a sign-out, and the next session is a new one', async () => {
       const store = await storeOf(A);
       const first = bindToSession();

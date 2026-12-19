@@ -10,7 +10,7 @@ import { DEFAULT_POST_LOGIN } from 'utils/returnTo';
  * changes user whenever any tab signs out and someone signs in. A tab that
  * keeps running still holds the previous user's page, cache and workspace,
  * and its next rotation returns the token of the user who signed in since:
- * it then shows A's data while sending B's bearer (B1). Two signals tell a
+ * it then shows A's data while sending B's bearer. Two signals tell a
  * tab that its user is gone:
  *
  *  - the token a rotation returns names another user (`sub` ≠ the user this

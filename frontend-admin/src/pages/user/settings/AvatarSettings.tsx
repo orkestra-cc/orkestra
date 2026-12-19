@@ -119,7 +119,7 @@ const AvatarSettings: React.FC = () => {
     }
 
     setUploading(true);
-    // The upload belongs to the user who started it (B4): a sign-out during
+    // The upload belongs to the user who started it: a sign-out during
     // the PUT aborts it, and nothing is committed for the next user.
     const session = bindToSession();
     try {

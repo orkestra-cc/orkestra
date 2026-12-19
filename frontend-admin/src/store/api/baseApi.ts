@@ -174,7 +174,7 @@ async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
 
 // The console's requests whose answer writes or clears the shared refresh
 // cookie, besides the rotation itself. They take the rotation's cross-tab
-// lock (B3): a rotation another tab started for the user who signed out
+// lock: a rotation another tab started for the user who signed out
 // would otherwise answer after the next user's sign-in, and its Set-Cookie —
 // that user's rotated cookie, or the clearing of a session that is over —
 // replaced the new user's cookie, sending them back to the login page. Under
@@ -553,7 +553,7 @@ export const endWorkspaceSession = (): void => {
 /**
  * A flow that spans awaits of its own — presign, a PUT straight to the
  * object store, then a commit — belongs to the session it started in, like
- * a request does (B4). baseQueryWithRetry can only fix the session of each
+ * a request does. baseQueryWithRetry can only fix the session of each
  * request when it is issued, and the commit is issued after the PUT: when
  * the user signed out during the PUT and someone else signed in, it went out
  * with the next user's bearer and the previous user's ids. So the flow takes
@@ -883,7 +883,7 @@ const baseQueryWithRetry: BaseQueryFn<
     // guard in revalidateWorkspace. So it is dropped before anything.
     if (session !== workspaceSession) return sessionEndedLocally();
     // The shared cookie now names another user: someone signed in in
-    // another tab after this tab's user left (B1). Nothing of theirs is
+    // another tab after this tab's user left. Nothing of theirs is
     // stored here; this tab leaves (sessionIdentity.ts).
     if (
       refreshed.ok &&
@@ -1172,7 +1172,7 @@ const baseQueryWithRetry: BaseQueryFn<
       // As after the proactive rotation: a token minted for a session that
       // ended meanwhile is dropped, never stored or re-checked.
       if (session !== workspaceSession) return sessionEndedLocally();
-      // As after the proactive rotation: another user's token (B1).
+      // As after the proactive rotation: another user's token.
       if (
         refreshResult.ok &&
         isAnotherUsersToken(api.getState(), refreshResult.accessToken)

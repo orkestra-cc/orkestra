@@ -89,7 +89,7 @@ export const store = configureStore({
 export const persistor = persistStore(store);
 
 // A tab whose user signed out or was replaced in another tab leaves the
-// session it shows (B1, sessionIdentity.ts).
+// session it shows (sessionIdentity.ts).
 watchIdentityAcrossTabs(store);
 
 export type RootState = ReturnType<typeof store.getState>;

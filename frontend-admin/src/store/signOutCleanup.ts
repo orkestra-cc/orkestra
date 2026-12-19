@@ -32,9 +32,9 @@ interface AuthState {
  * Whatever ends a session — the avatar menu's Logout, a refresh the server
  * refused (baseApi → navigateToLogin), a session check that finds no user —
  * or replaces its user with another one without passing through a sign-out
- * (a sign-in on /login over a live session, B2), the next person in this tab
+ * (a sign-in on /login over a live session), the next person in this tab
  * may be someone else. Nothing of the console of the user who left may reach
- * them (V1). The model is in frontend-admin/AGENTS.md, "Session identity":
+ * them. The model is in frontend-admin/AGENTS.md, "Session identity":
  *
  *  - the tenant state: the workspace they picked, their memberships and
  *    permissions, an impersonation, and the stored choices
@@ -53,7 +53,7 @@ interface AuthState {
  *    next session that joined it would store it;
  *  - the flows bound to the session (baseApi's bindToSession): an upload
  *    whose PUT is still running is aborted, and its commit never goes out
- *    with the next user's bearer and the previous user's ids (B4);
+ *    with the next user's bearer and the previous user's ids;
  *  - a step-up or password-confirm prompt still waiting: its modal leaves
  *    with the signed-in layout, and the next user's first step-up would
  *    join the old promise, which nothing resolves any more. It is closed
@@ -128,7 +128,7 @@ signOutCleanup.startListening({
 // A user is signed in in this tab (a sign-in, or the session check of a page
 // load). Two things follow:
 //  - the other tabs are told, so one still showing another user leaves it
-//    (B1, sessionIdentity.ts);
+//    (sessionIdentity.ts);
 //  - an impersonation rehydrated from sessionStorage is kept only if it was
 //    chosen by this user. sessionStorage outlives a reload, and a reload is
 //    also how a tab picks up a user who signed in in another tab: without
