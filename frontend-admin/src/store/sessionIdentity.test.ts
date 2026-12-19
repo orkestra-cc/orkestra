@@ -338,14 +338,32 @@ describe('session identity', () => {
       expect(store.getState().tenant.memberships).toEqual([]);
     });
 
-    it('a tab of A leaves when A signs out in another tab', async () => {
-      const store = await storeOf(A);
+    it.each([
+      ['naming A', { userId: null, signedOut: A }],
+      ['from an older bundle, naming nobody', { userId: null }]
+    ])(
+      'a tab of A leaves when A signs out in another tab (%s)',
+      async (_label, message) => {
+        const store = await storeOf(A);
+        stop = watchIdentityAcrossTabs(store);
+
+        otherTab.postMessage(message);
+        await until(() => foreign.mock.calls.length > 0);
+
+        expect(foreign).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('a tab of B stays when A signs out in another tab', async () => {
+      const store = await storeOf(B);
       stop = watchIdentityAcrossTabs(store);
 
-      otherTab.postMessage({ userId: null });
-      await until(() => foreign.mock.calls.length > 0);
+      otherTab.postMessage({ userId: null, signedOut: A });
+      await flush();
+      await flush();
 
-      expect(foreign).toHaveBeenCalledTimes(1);
+      expect(foreign).not.toHaveBeenCalled();
+      expect(store.getState().auth.user?.id).toBe(B);
     });
 
     it('a tab of A stays when A signs in again elsewhere, and a tab nobody is in stays', async () => {
@@ -376,7 +394,11 @@ describe('session identity', () => {
       await until(() => heard.length >= 2);
       store.dispatch(logout({ explicit: true }));
       await until(() => heard.length >= 3);
-      expect(heard).toEqual([{ userId: A }, { userId: A }, { userId: null }]);
+      expect(heard).toEqual([
+        { userId: A },
+        { userId: A },
+        { userId: null, signedOut: A }
+      ]);
     });
   });
 
@@ -653,22 +675,43 @@ describe('session identity', () => {
       expect(store.getState().auth.isAuthenticated).toBe(false);
     });
 
-    it('a session check that stalls: after half the bound the sign-out goes out as before', async () => {
+    it('a session check that stalls: after half the bound the sign-out goes out as before, still under the lock', async () => {
       installLocks();
-      __setRefreshTimeoutForTests(60);
+      __setRefreshTimeoutForTests(100);
       let release: () => void = () => {};
       const stalled = new Promise<void>(r => {
         release = r;
       });
+      const order: string[] = [];
       server.use(
         http.get('*/v1/auth/session', async () => {
           await stalled;
           return HttpResponse.json({ authenticated: false, success: false });
+        }),
+        http.post('*/v1/auth/operator/logout', () => {
+          order.push('sign-out');
+          jar = null;
+          ended.push(A);
+          return HttpResponse.json({ success: true });
         })
       );
       try {
         const store = await storeOf(A);
-        await signOutAsA(store);
+        const out = signOutAsA(store);
+        for (let i = 0; i < 20 && lockRequests < 1; i++) await flush();
+        expect(lockRequests).toBe(1);
+        // Another tab's cookie writer, queued behind the sign-out: it must
+        // run after the sign-out went out, i.e. the sign-out did not leave
+        // the lock first (the lock is held at most the whole bound).
+        const writer = navigator.locks.request(
+          'orkestra:auth-refresh',
+          async () => {
+            order.push('next writer');
+          }
+        );
+        await out;
+        await writer;
+        expect(order).toEqual(['sign-out', 'next writer']);
         expect(jar).toBeNull();
         expect(ended).toEqual([A]);
       } finally {

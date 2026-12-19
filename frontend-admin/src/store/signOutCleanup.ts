@@ -151,16 +151,17 @@ signOutCleanup.startListening({
   }
 });
 
-// The user's own Logout: the other tabs of this user leave too. A session
-// that merely ended here (a refused rotation, another tab's user) is not
-// announced — the tab that ended it is not the one that decides.
+// The user's own Logout: the other tabs of this user leave too, and only
+// they (the announcement names who signed out). A session that merely ended
+// here (a refused rotation, another tab's user) is not announced — the tab
+// that ended it is not the one that decides.
 signOutCleanup.startListening({
   predicate: (_action, current, previous) =>
     authOf(previous)?.isAuthenticated === true &&
     authOf(current)?.isAuthenticated !== true &&
     authOf(current)?.signedOut === true,
-  effect: () => {
-    announceIdentity(null);
+  effect: (_action, api) => {
+    announceIdentity(null, tabIdentity(api.getOriginalState()));
   }
 });
 

@@ -26,7 +26,10 @@ import { DEFAULT_POST_LOGIN } from 'utils/returnTo';
 
 const CHANNEL_NAME = 'orkestra:session-identity';
 
-type IdentityMessage = { userId: string | null };
+// `userId` is the user the tab signed in as, null for an explicit sign-out;
+// `signedOut` names who signed out. A message without it (an older bundle
+// still open) is read as before: every tab with a user leaves.
+type IdentityMessage = { userId: string | null; signedOut?: string };
 
 interface AuthView {
   auth?: { isAuthenticated?: boolean; user?: { id?: string } | null };
@@ -116,10 +119,19 @@ const restoreSharedWorkspace = (value: string | null) => {
 
 let channel: BroadcastChannel | null = null;
 
-/** Tell the other tabs who this tab signed in as, or that it signed out. */
-export const announceIdentity = (userId: string | null): void => {
+/**
+ * Tell the other tabs who this tab signed in as, or (null) that `signedOut`
+ * signed out.
+ */
+export const announceIdentity = (
+  userId: string | null,
+  signedOut?: string | null
+): void => {
+  const message: IdentityMessage = signedOut
+    ? { userId, signedOut }
+    : { userId };
   try {
-    channel?.postMessage({ userId } satisfies IdentityMessage);
+    channel?.postMessage(message);
   } catch {
     // A closed channel has nobody to tell.
   }
@@ -143,10 +155,15 @@ export const watchIdentityAcrossTabs = (store: WatchedStore): (() => void) => {
   (own as unknown as { unref?: () => void }).unref?.();
   own.onmessage = (event: MessageEvent<IdentityMessage>) => {
     const theirs = event.data?.userId ?? null;
+    const left = event.data?.signedOut ?? null;
     const mine = tabIdentity(store.getState());
     // A tab nobody is signed in to has nothing to lose; the same user
     // signing in elsewhere changes nothing here.
     if (mine === null || mine === theirs) return;
+    // Another user's sign-out: this tab's session, and the cookie, are not
+    // the ones that ended (a Logout of A that found B's cookie leaves it to
+    // B, baseApi's sendLogout). Reloading would only lose B's unsaved work.
+    if (theirs === null && left !== null && left !== mine) return;
     leaveForeignSession(store.dispatch);
   };
   channel = own;
