@@ -60,6 +60,8 @@ Implement only what you need. A pure service provider with no HTTP surface imple
 
 `Start` and `Stop` are called **per enable and disable**, not only at boot. A module toggled at `/admin/modules` starts or stops immediately, so both must be safe to call more than once over a process lifetime.
 
+The context `Start` receives lives as long as the module runs, at boot and on a hot-enable alike: it is not the context of the admin request that enabled the module, and it carries none of that request's values. A background worker can derive its own context from it. The registry cancels it once `Stop` has returned (on hot-disable and on host shutdown) or when `Start` fails, so `Stop` still has to stop and wait for what `Start` began. Start and stop of one module are serialised: two enable requests arriving together call `Start` once.
+
 ### Declarations
 
 | Interface | Method | Purpose |

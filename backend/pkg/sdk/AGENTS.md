@@ -69,6 +69,18 @@ The SDK is on the path to v1.0 publication. Until then:
   `Init`). New module capabilities go behind optional sub-interfaces in
   `module/module.go` — see the existing `HasConfigSchema`,
   `HasNavItems`, `Startable`, … pattern. Never widen `Module`.
+- **`Start`'s context lives as long as the module runs.** The registry
+  (`module/registry.go`) hands each module's `Start` a context of its own,
+  rooted in `context.Background()` — never the caller's, which at runtime is
+  the admin request that enabled the module and ends with its response — and
+  cancels it after the module's `Stop` returns (`StopModule`, `StopAll`) or
+  when `Start` fails. A worker may therefore derive its context from
+  `Start`'s; `Stop` must still stop and drain what `Start` began, since the
+  cancel comes after it, and a failed runtime `Stop` keeps the module and its
+  context running. That context carries no request values (principal,
+  logger attributes, trace span). Start and stop of the same module are
+  serialised, so concurrent enables call `Start` once. The `ctx` given to
+  `StartAll`/`StartModule` bounds only `Preflight` and the infra containers.
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as
