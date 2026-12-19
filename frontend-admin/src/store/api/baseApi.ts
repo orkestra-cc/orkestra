@@ -196,6 +196,36 @@ function writesRefreshCookie(url: string): boolean {
   return REFRESH_COOKIE_WRITERS.some(p => url.includes(p));
 }
 
+// Sends a cookie writer under the rotation lock, sent exactly once. The
+// lock is held at most REFRESH_FETCH_TIMEOUT_MS, as a rotation holds it:
+// a sign-in or a session check that stalls must not hold every tab's
+// rotations — and with them their requests — for as long as it stalls. Past
+// that the request goes on outside the lock. A lock that fails sends it
+// without one, unless it was already sent.
+async function underRefreshLock<T>(send: () => Promise<T>): Promise<T> {
+  let sent: Promise<T> | null = null;
+  const fire = () => {
+    if (!sent) sent = send();
+    return sent;
+  };
+  try {
+    await withRefreshLock(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const outlived = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, refreshFetchTimeoutMs);
+      });
+      try {
+        await Promise.race([fire().then(() => undefined), outlived]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  } catch {
+    // The lock itself failed: says nothing about the request.
+  }
+  return fire();
+}
+
 // models.TokenResponse, as far as this module cares about it.
 type RefreshBody = { accessToken?: string; expiresIn?: number };
 
@@ -891,9 +921,7 @@ const baseQueryWithRetry: BaseQueryFn<
 
   const sentUrl = typeof args === 'string' ? args : args.url;
   let result = writesRefreshCookie(sentUrl)
-    ? await withRefreshLock(async () =>
-        baseQuery(args, api, extraOptions)
-      ).catch(() => baseQuery(args, api, extraOptions))
+    ? await underRefreshLock(async () => baseQuery(args, api, extraOptions))
     : await baseQuery(args, api, extraOptions);
 
   // Handle authentication errors

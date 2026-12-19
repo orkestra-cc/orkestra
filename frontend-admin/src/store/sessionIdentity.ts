@@ -89,8 +89,29 @@ export function __setForeignSessionHandlerForTests(
  * runs on it) without announcing it, then reload.
  */
 export const leaveForeignSession = (dispatch: (action: unknown) => unknown) => {
+  // The sign-out cleanup drops the stored workspace, which is shared by
+  // every tab: here it is the choice of the user who is in now, not ours.
+  const workspace = readSharedWorkspace();
   dispatch(logout());
+  restoreSharedWorkspace(workspace);
   onForeignSession();
+};
+
+const WORKSPACE_KEY = 'orkestra.currentOrgId';
+const readSharedWorkspace = (): string | null => {
+  try {
+    return window.localStorage.getItem(WORKSPACE_KEY);
+  } catch {
+    return null;
+  }
+};
+const restoreSharedWorkspace = (value: string | null) => {
+  if (value === null) return;
+  try {
+    window.localStorage.setItem(WORKSPACE_KEY, value);
+  } catch {
+    // Storage unavailable: nothing was lost either.
+  }
 };
 
 let channel: BroadcastChannel | null = null;

@@ -3,7 +3,11 @@ import { http, HttpResponse } from 'msw';
 import { server } from 'test/server';
 import { setupStore } from 'test/render';
 import { authApi } from 'store/api/authApi';
-import { baseApi, bindToSession } from 'store/api/baseApi';
+import {
+  __setRefreshTimeoutForTests,
+  baseApi,
+  bindToSession
+} from 'store/api/baseApi';
 import { setupApi } from 'store/api/setupApi';
 import { logout, setUserFromApiResponse } from 'store/slices/authSlice';
 import { startImpersonation } from 'store/slices/tenantSlice';
@@ -475,6 +479,172 @@ describe('session identity', () => {
       const second = bindToSession();
       expect(second.signal.aborted).toBe(false);
       expect(second.ended()).toBe(false);
+    });
+  });
+
+  describe('found by the review', () => {
+    it('a session check whose answer names another user: not stored, the tab leaves', async () => {
+      server.use(
+        http.get('*/v1/auth/session', () =>
+          HttpResponse.json({
+            success: true,
+            authenticated: true,
+            accessToken: jwtOf(B),
+            tokenType: 'Bearer',
+            expiresIn: 900,
+            user: user(B)
+          })
+        )
+      );
+      const store = await storeOf(A);
+      await store.dispatch(
+        authApi.endpoints.getSession.initiate(undefined, { forceRefetch: true })
+      );
+      expect(store.getState().auth.accessToken).toBeNull();
+      expect(store.getState().auth.user).toBeNull();
+      expect(foreign).toHaveBeenCalledTimes(1);
+    });
+
+    it('the session check drops an impersonation the user did not choose before its answer lands', async () => {
+      window.sessionStorage.setItem(
+        'orkestra.impersonatedTenant',
+        JSON.stringify({ tenantId: 'tenant-t', tenantName: 'Tango', userId: A })
+      );
+      server.use(
+        http.get('*/v1/auth/session', () =>
+          HttpResponse.json({
+            success: true,
+            authenticated: true,
+            accessToken: jwtOf(B),
+            tokenType: 'Bearer',
+            expiresIn: 900,
+            user: user(B)
+          })
+        )
+      );
+      const store = setupStore({
+        tenant: {
+          memberships: [],
+          currentOrgId: null,
+          permissions: [],
+          features: [],
+          systemRole: '',
+          membershipsLoaded: false,
+          permissionsOrgId: null,
+          loading: false,
+          error: null,
+          impersonatedTenantId: 'tenant-t',
+          impersonatedTenantName: 'Tango'
+        }
+      } as never);
+      let seenWithData: string | null | undefined;
+      const unsubscribe = store.subscribe(() => {
+        const data = authApi.endpoints.getSession.select()(
+          store.getState() as never
+        ).data;
+        if (data && seenWithData === undefined)
+          seenWithData = store.getState().tenant.impersonatedTenantId;
+      });
+      await store.dispatch(authApi.endpoints.getSession.initiate());
+      unsubscribe();
+      expect(seenWithData).toBeNull();
+    });
+
+    it('a sign-in over a live session keeps the session entry of the user who signed in', async () => {
+      const store = await storeOf(A);
+      await store.dispatch(
+        authApi.util.upsertQueryData('getSession', undefined, {
+          accessToken: jwtOf(B),
+          tokenType: 'Bearer',
+          expiresIn: 900,
+          user: user(B),
+          success: true
+        } as never)
+      );
+      store.dispatch(setUserFromApiResponse(user(B)));
+      // Never "uninitialized" in between — that is the render that sent B
+      // to /login: pending (a loader) at once, then B's entry back.
+      expect(
+        authApi.endpoints.getSession.select()(store.getState() as never)
+          .isUninitialized
+      ).toBe(false);
+      await flush();
+      const data = authApi.endpoints.getSession.select()(
+        store.getState() as never
+      ).data;
+      expect(data?.user?.id).toBe(B);
+    });
+
+    it('a tab that leaves does not take the shared workspace of the user who is in now', async () => {
+      server.use(
+        http.post('*/v1/auth/operator/refresh-cookie', () =>
+          HttpResponse.json({ accessToken: jwtOf(B), expiresIn: 900 })
+        ),
+        http.get('*/v1/some/resource', () => HttpResponse.json({ ok: true }))
+      );
+      const store = await storeOf(A, { tokenExpiry: inMs(5_000) });
+      window.localStorage.setItem('orkestra.currentOrgId', 'tenant-of-b');
+      await store.dispatch(
+        probeApi.endpoints.identityProbe.initiate('/v1/some/resource')
+      );
+      expect(foreign).toHaveBeenCalledTimes(1);
+      expect(window.localStorage.getItem('orkestra.currentOrgId')).toBe(
+        'tenant-of-b'
+      );
+    });
+
+    it('a stalled sign-in releases the lock after the bound, and is sent once', async () => {
+      let tail: Promise<unknown> = Promise.resolve();
+      Object.defineProperty(navigator, 'locks', {
+        value: {
+          request: (_name: string, cb: () => Promise<unknown>) => {
+            const run = tail.then(() => cb());
+            tail = run.catch(() => undefined);
+            return run;
+          }
+        },
+        configurable: true
+      });
+      __setRefreshTimeoutForTests(50);
+      let release: () => void = () => {};
+      const stalled = new Promise<void>(r => {
+        release = r;
+      });
+      let logins = 0;
+      let rotations = 0;
+      server.use(
+        http.post('*/v1/auth/operator/login', async () => {
+          logins++;
+          await stalled;
+          return HttpResponse.json({ success: true });
+        }),
+        http.post('*/v1/auth/operator/refresh-cookie', () => {
+          rotations++;
+          return HttpResponse.json({ accessToken: jwtOf(A), expiresIn: 900 });
+        }),
+        http.get('*/v1/some/resource', () => HttpResponse.json({ ok: true }))
+      );
+      try {
+        const store = await storeOf(A, { tokenExpiry: inMs(5_000) });
+        const login = store.dispatch(
+          probeApi.endpoints.identityWriteProbe.initiate(
+            'v1/auth/operator/login'
+          )
+        );
+        await new Promise(r => setTimeout(r, 10));
+        // A rotation queued behind the stalled sign-in gets the lock once
+        // the bound has passed, while the sign-in is still unanswered.
+        await store.dispatch(
+          probeApi.endpoints.identityProbe.initiate('/v1/some/resource')
+        );
+        expect(rotations).toBe(1);
+        release();
+        await login;
+        expect(logins).toBe(1);
+      } finally {
+        release();
+        __setRefreshTimeoutForTests();
+      }
     });
   });
 });

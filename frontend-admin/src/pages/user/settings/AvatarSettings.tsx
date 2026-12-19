@@ -124,6 +124,7 @@ const AvatarSettings: React.FC = () => {
     const session = bindToSession();
     try {
       const blob = await cropAndResize(file);
+      if (session.ended()) return;
       if (blob.size > MAX_BYTES) {
         toast.error(t('settings.avatar.errors.tooLarge'));
         return;

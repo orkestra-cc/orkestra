@@ -1,5 +1,6 @@
 import { createListenerMiddleware } from '@reduxjs/toolkit';
 import { baseApi, endWorkspaceSession } from './api/baseApi';
+import { authApi } from './api/authApi';
 import {
   impersonationOwner,
   markImpersonationOwner,
@@ -75,7 +76,21 @@ signOutCleanup.startListening({
     completeStepUp(false);
     completePasswordConfirm(false);
     api.dispatch(resetTenantState());
+    // Replaced by B rather than signed out: the session entry the sign-in
+    // just seeded is B's own, and is put back in the same tick. Without it
+    // the session query renders once with no data and ProtectedRoute sends
+    // B to /login (see TENANT_SCOPED_TAGS in baseApi.ts), and its refetch
+    // would rotate the cookie the sign-in just set.
+    const is = tabIdentity(api.getState());
+    const session = authApi.endpoints.getSession.select()(
+      api.getState() as never
+    ).data;
     api.dispatch(baseApi.util.resetApiState());
+    if (is !== null && session?.user?.id === is) {
+      (api.dispatch as (action: unknown) => unknown)(
+        authApi.util.upsertQueryData('getSession', undefined, session)
+      );
+    }
   }
 });
 

@@ -1,6 +1,8 @@
 import { baseApi } from './baseApi';
 import type { PinMethodView } from './pinApi';
 import { setAccessToken, logout as logoutAction } from '../slices/authSlice';
+import { impersonationOwner, stopImpersonation } from '../slices/tenantSlice';
+import { leaveForeignSession, tabIdentity } from '../sessionIdentity';
 
 // Backend OAuth types matching the Go models
 export type OAuthProvider = 'google' | 'apple' | 'discord' | 'github';
@@ -795,6 +797,31 @@ export const authApi = baseApi.injectEndpoints({
         // 401 path produced before.
         if (sessionData && sessionData.authenticated === false) {
           return { data: null };
+        }
+
+        // The cookie names another user than the one this tab signed in
+        // as (a sign-in in another tab since): nothing of theirs is
+        // stored here, and the tab leaves (B1, store/sessionIdentity.ts).
+        const state = api.getState();
+        const mine = tabIdentity(state);
+        if (
+          mine !== null &&
+          sessionData?.user?.id &&
+          sessionData.user.id !== mine
+        ) {
+          leaveForeignSession(api.dispatch);
+          return { data: null };
+        }
+        // An impersonation rehydrated from sessionStorage that this user
+        // did not choose goes before the answer lands: the pages mount on
+        // it, ahead of the sign-out cleanup's own check.
+        if (
+          sessionData?.user?.id &&
+          (state as { tenant?: { impersonatedTenantId?: string | null } })
+            .tenant?.impersonatedTenantId &&
+          impersonationOwner() !== sessionData.user.id
+        ) {
+          api.dispatch(stopImpersonation());
         }
 
         if (sessionData && sessionData.user && sessionData.oauthProviders) {
