@@ -786,20 +786,21 @@ func (r *ModuleRegistry) RetryInit(name string) error {
 // calling its Stop, so IsStarted already reports false while the module
 // shuts down and a consumer (the jobs scheduler) stops using it. After Stop
 // it cancels the module's lifetime context (see moduleLifetime). From its
-// first line StartModule refuses, so no module starts behind it.
+// first line StartModule refuses, and a start already in flight is waited
+// for and then stopped, so no module is left running behind it.
 func (r *ModuleRegistry) StopAll(ctx context.Context) {
 	r.mu.Lock()
 	r.stopping = true
 	r.mu.Unlock()
 
+	// Every initialized module in reverse init order. Whether it is started
+	// is read under its lifecycle lock, not before: a StartModule already
+	// past its stopping check holds that lock until its Start returns, so a
+	// module whose start was in flight is seen started here and stopped.
 	r.mu.RLock()
-	// Build a list of started modules in init order, then reverse.
-	var toStop []Module
+	toStop := make([]Module, 0, len(r.initialized))
 	for i := len(r.initialized) - 1; i >= 0; i-- {
-		m := r.initialized[i]
-		if r.started[m.Name()] {
-			toStop = append(toStop, m)
-		}
+		toStop = append(toStop, r.initialized[i])
 	}
 	r.mu.RUnlock()
 
@@ -807,8 +808,13 @@ func (r *ModuleRegistry) StopAll(ctx context.Context) {
 		lock := r.lifecycleLock(m.Name())
 		lock.Lock()
 		r.mu.Lock()
+		wasStarted := r.started[m.Name()]
 		delete(r.started, m.Name())
 		r.mu.Unlock()
+		if !wasStarted {
+			lock.Unlock()
+			continue
+		}
 		if err := StopModule(ctx, m); err != nil {
 			r.logger.Error(fmt.Sprintf("Module %s stop failed", m.Name()),
 				slog.String("error", err.Error()))

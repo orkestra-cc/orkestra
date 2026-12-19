@@ -255,6 +255,41 @@ func TestStartModule_RefusesOnceStopAllBegan(t *testing.T) {
 	}
 }
 
+// A Start still running when StopAll begins is waited for, and the module is
+// then stopped: nothing it launched survives the shutdown.
+func TestStopAll_StopsAStartInFlight(t *testing.T) {
+	m := newWorkerModule("w")
+	m.gate = make(chan struct{})
+	r := registryWith(t, m)
+
+	startErr := make(chan error, 1)
+	go func() { startErr <- r.StartModule(context.Background(), "w") }()
+	for m.starts.Load() == 0 { // Start has been entered
+		time.Sleep(time.Millisecond)
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		r.StopAll(context.Background())
+		close(stopped)
+	}()
+	time.Sleep(50 * time.Millisecond) // StopAll is now waiting for the start
+	close(m.gate)
+
+	if err := <-startErr; err != nil {
+		t.Fatalf("the in-flight start: %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StopAll did not return")
+	}
+	m.waitExit(t)
+	if r.IsStarted("w") {
+		t.Fatal("the module is still marked started after StopAll")
+	}
+}
+
 // ctxProbeModule keeps the context its Start received.
 type ctxProbeModule struct {
 	name    string
