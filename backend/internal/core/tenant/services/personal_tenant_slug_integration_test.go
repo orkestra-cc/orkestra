@@ -17,7 +17,8 @@ import (
 // UUID, which for a UUIDv7 are its timestamp: every user created within the
 // same ~65 seconds shares them. From the third customer with the same name
 // created in that window the slug collided, the creation failed with
-// ErrSlugAlreadyInUse, and POST /v1/me/subscriptions answered 500.
+// ErrSlugAlreadyInUse, and the caller's first self-service request (e.g.
+// /v1/me/billing-identity) answered 500.
 func TestEnsureTenantForUser_SameNameSameMinuteGetsDistinctSlugs(t *testing.T) {
 	for _, name := range []string{"Mario Rossi", "李雷"} { // the second slugifies to ""
 		t.Run(name, func(t *testing.T) {

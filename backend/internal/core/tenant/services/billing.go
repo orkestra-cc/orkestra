@@ -233,8 +233,9 @@ func (s *Service) buildBillingParty(ctx context.Context, t *models.Tenant) *ifac
 //
 // Idempotent at the service level: a second call for the same user returns
 // the existing tenant. Two concurrent calls may both pass the lookup and
-// both attempt to create — the slug-uniqueness index breaks the tie, the
-// loser re-reads the personal-tenant predicate and returns the winner's row.
+// both attempt to create — the slug-uniqueness index breaks the tie, and the
+// loser waits for the winner to finish provisioning (awaitPersonalTenant)
+// and returns its row, or moves to the next slug if the winner rolled back.
 func (s *Service) EnsureTenantForUser(ctx context.Context, userUUID string) (*iface.Tenant, error) {
 	t, err := s.ensureTenantForUserModel(ctx, userUUID)
 	if err != nil {
