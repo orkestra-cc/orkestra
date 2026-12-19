@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -176,5 +177,45 @@ func TestEnsureTenantForUser_SkipsAnAbandonedHalfMadeTenant(t *testing.T) {
 	again, err := svc.EnsureTenantForUser(ctx, user)
 	if err != nil || again.UUID != tn.UUID {
 		t.Fatalf("second call = %v, %v; want tenant %s", again, err, tn.UUID)
+	}
+}
+
+// A call that waits for a concurrent provisioning of the same user must
+// report why the wait ended. A read that fails while it waits (here: the
+// request's context ends, so every Mongo read fails) used to be swallowed:
+// the call polled until the 5 s deadline and then answered the slug
+// conflict it had started from.
+func TestEnsureTenantForUser_WaitReportsAFailedRead(t *testing.T) {
+	db, cleanup := newSetupTenantTestDB(t)
+	defer cleanup()
+	_, svc, _, _ := newSetupTenantService(db)
+	svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+		return "Mario Rossi", "", nil
+	})
+	const user = "0193abcd-0004-7abc-8def-000000000004"
+	//tenantscope:allow system: test fixture, a personal tenant another call of the same user is still provisioning
+	if _, err := db.Collection(repository.CollTenants).InsertOne(context.Background(), bson.M{
+		"uuid": "01a00000-0000-7000-8000-00000000abce", "kind": "external", "status": "active",
+		"name": "Mario Rossi", "slug": "mario-rossi", "ownerUserUUID": user,
+		"signupChannel": "self_serve", "createdAt": time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := svc.EnsureTenantForUser(ctx, user)
+	if err == nil {
+		t.Fatal("EnsureTenantForUser succeeded with its context gone")
+	}
+	if errors.Is(err, ErrSlugAlreadyInUse) {
+		t.Fatalf("got the slug conflict (%v); want the error that ended the wait", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v; want it to wrap context.Canceled", err)
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Errorf("took %v: a failed read must end the wait at once", waited)
 	}
 }

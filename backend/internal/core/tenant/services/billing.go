@@ -308,14 +308,18 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 			return nil, ownErr
 		}
 		if own != nil && time.Since(own.CreatedAt) < personalTenantAbandonedAfter {
-			if winner, done := s.awaitPersonalTenant(ctx, slug, userUUID); done {
-				if winner != nil {
-					return winner, nil
-				}
-				// Rolled back: its slug stays taken; try the next one.
-			} else {
+			winner, done, waitErr := s.awaitPersonalTenant(ctx, slug, userUUID)
+			if waitErr != nil {
+				// A read failed, or ctx ended: say so, not the slug conflict.
+				return nil, waitErr
+			}
+			if !done {
 				return nil, err
 			}
+			if winner != nil {
+				return winner, nil
+			}
+			// Rolled back: its slug stays taken; try the next one.
 		}
 		// An older own row the predicate does not match was left half-made
 		// by an attempt that failed after the insert without rolling back:
@@ -409,22 +413,32 @@ const personalTenantWait = 5 * time.Second
 // awaitPersonalTenant waits for the concurrent call holding slug to finish.
 // done=true with the tenant once the personal-tenant predicate matches, or
 // with nil when the winner rolled back (no live row holds the slug any
-// more); done=false when the wait ran out or ctx ended.
-func (s *Service) awaitPersonalTenant(ctx context.Context, slug, userUUID string) (*models.Tenant, bool) {
+// more); done=false when the wait ran out. A read that fails, or ctx
+// ending, returns that error at once: it must not read as a slug conflict
+// at the end of the wait.
+func (s *Service) awaitPersonalTenant(ctx context.Context, slug, userUUID string) (*models.Tenant, bool, error) {
 	deadline := time.Now().Add(personalTenantWait)
 	for {
-		if t, err := s.findPersonalTenant(ctx, userUUID); err == nil && t != nil {
-			return t, true
+		t, err := s.findPersonalTenant(ctx, userUUID)
+		if err != nil {
+			return nil, false, err
 		}
-		if holder, err := s.repo.GetTenantBySlug(ctx, slug); errors.Is(err, repository.ErrNotFound) && holder == nil {
-			return nil, true
+		if t != nil {
+			return t, true, nil
+		}
+		_, err = s.repo.GetTenantBySlug(ctx, slug)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, true, nil
+		}
+		if err != nil {
+			return nil, false, err
 		}
 		if time.Now().After(deadline) {
-			return nil, false
+			return nil, false, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, false, ctx.Err()
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
