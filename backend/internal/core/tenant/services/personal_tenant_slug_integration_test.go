@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orkestra/backend/internal/core/tenant/repository"
 	"go.mongodb.org/mongo-driver/bson"
@@ -72,6 +73,18 @@ func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
 			svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
 				return "Mario Rossi", "", nil
 			})
+			// A slow last provisioning step keeps the winner's row half-made
+			// while the losers look at it: they must not return it until the
+			// winner is done.
+			var bindMu sync.Mutex
+			bound := map[string]bool{}
+			svc.SetOwnerRoleBinder(func(_ context.Context, _, tenantUUID, _ string) error {
+				time.Sleep(200 * time.Millisecond)
+				bindMu.Lock()
+				bound[tenantUUID] = true
+				bindMu.Unlock()
+				return nil
+			})
 			ctx := context.Background()
 			if nameTaken {
 				if _, err := svc.EnsureTenantForUser(ctx, "0193abcd-0001-7abc-8def-000000000001"); err != nil {
@@ -84,6 +97,7 @@ func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
 			var wg sync.WaitGroup
 			start := make(chan struct{})
 			got := make([]string, racers)
+			provisioned := make([]bool, racers)
 			errs := make([]error, racers)
 			for i := 0; i < racers; i++ {
 				wg.Add(1)
@@ -94,6 +108,9 @@ func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
 					errs[i] = err
 					if tn != nil {
 						got[i] = tn.UUID
+						bindMu.Lock()
+						provisioned[i] = bound[tn.UUID]
+						bindMu.Unlock()
 					}
 				}(i)
 			}
@@ -105,6 +122,9 @@ func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
 				}
 				if got[i] != got[0] {
 					t.Fatalf("racers got different tenants: %v", got)
+				}
+				if !provisioned[i] {
+					t.Fatalf("racer %d got tenant %s before its provisioning finished", i, got[i])
 				}
 			}
 			//tenantscope:allow system: test assertion counts every tenant the racing user owns
