@@ -79,9 +79,13 @@ The backend's mobile sign-in is a two-step flow (auth spec §4.10 D35). The in-t
 
 1. Generate a PKCE verifier (43–128 chars from `A-Z a-z 0-9 - . _ ~`) and keep it. `POST /v1/auth/{tier}/{google|apple}/mobile/begin` with `{"code_challenge": base64url(sha256(verifier))}` → `{"nonce"}`.
 2. Hand the nonce to the platform SDK: Google Sign-In takes it as is; Sign in with Apple takes `hex(sha256(nonce))`. The SDK returns an ID token carrying it.
-3. `POST /v1/auth/{tier}/{google|apple}/mobile` with `{"id_token", "code_verifier"}` → the Orkestra token pair.
+3. `POST /v1/auth/{tier}/{google|apple}/mobile` with `{"id_token", "code_verifier"}` and the header `X-Platform: ios` or `X-Platform: android` → the Orkestra token pair.
 
-The nonce is single-use and lives ten minutes. Any failure at step 3 — expired, replayed, wrong verifier, token from another app — is the same `401` and burns the nonce: start again from step 1. Do not send an `access_token`; the field is gone.
+The nonce is single-use and lives ten minutes. Any failure at step 3 — expired, replayed, wrong verifier, token from another app — is the same `401`: start again from step 1. A wrong verifier, provider or tier burns the nonce; a refused token or a missing verifier leaves it to expire. Do not send an `access_token`; the field is gone.
+
+The ID token's audience must be the **native** client ID of that platform, configured on the backend (`googleIOSClientId` / `googleAndroidClientId`, `appleIOSClientId` / `appleAndroidClientId`, distinct from the web client IDs). A token minted for the web client ID is refused, whatever platform you declare. So **Google Sign-In on Android is not supported by this route yet**: the Android SDK mints its ID token for the web (server) client ID. The same goes for Google Sign-In on iOS with `GIDServerClientID` set, and for Sign in with Apple on Android, which is a web flow under a Services ID. A planned change moves the refresh token out of the response body for every client; after it, that audience can be accepted.
+
+Renew with `POST /v1/auth/{tier}/refresh-cookie` and `{"refreshToken": "<token>"}` in the JSON body: the answer carries the successor in `refreshToken`, which replaces the one you hold. Two conditions: the request header must be exactly `Content-Type: application/json` (with `; charset=utf-8` the body is not read and the answer is `401`; Dart's `http` package adds it to a `String` body even when you set the header yourself, so set the header and send the body as bytes, `utf8.encode(jsonEncode(...))`), and the request must carry no refresh cookie (a cookie is tried first, and its successor goes back only as a cookie). Do not use `POST /v1/auth/{tier}/refresh`: it rotates the token you send but does not return the successor.
 
 ## Common commands
 

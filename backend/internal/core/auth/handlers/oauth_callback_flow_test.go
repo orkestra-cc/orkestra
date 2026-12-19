@@ -212,6 +212,9 @@ type fakeAuthService struct {
 	lastTokens *models.OAuthProviderTokens
 	linkErr    error
 	linkCalls  int
+	// Calls through the mobile ID-token entry point, the only one that
+	// opens a native-client challenge.
+	mobileCalls int
 }
 
 func (f *fakeAuthService) HandleOAuthCallbackWithLinking(_ context.Context, _ models.OAuthProvider, info map[string]interface{}, tokens *models.OAuthProviderTokens, _ *models.SecurityContext, _ *models.DeviceInfo) (*models.TokenResponse, error) {
@@ -219,6 +222,13 @@ func (f *fakeAuthService) HandleOAuthCallbackWithLinking(_ context.Context, _ mo
 	defer f.mu.Unlock()
 	f.lastTokens = tokens
 	f.calls++
+	f.lastInfo = info
+	return f.resp, f.err
+}
+func (f *fakeAuthService) HandleMobileOAuthCallback(_ context.Context, _ models.OAuthProvider, info map[string]interface{}, _ *models.SecurityContext, _ *models.DeviceInfo) (*models.TokenResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mobileCalls++
 	f.lastInfo = info
 	return f.resp, f.err
 }
@@ -508,6 +518,12 @@ func TestCallback_OperatorTierCompletesInline(t *testing.T) {
 	}
 	if hx.opAuth.calls != 1 || hx.clAuth.calls != 0 {
 		t.Fatalf("operator=%d client=%d", hx.opAuth.calls, hx.clAuth.calls)
+	}
+	// The web callback never takes the mobile entry point: only that one
+	// opens a native-client challenge. (Which device a request claims is
+	// covered at the service, TestOAuthChallenge_NativeClientOnlyFromTheMobileRoute.)
+	if hx.opAuth.mobileCalls != 0 || hx.clAuth.mobileCalls != 0 {
+		t.Fatal("the web OAuth callback went through the mobile entry point")
 	}
 	if hx.opAuth.lastInfo["email_verified"] != true || hx.opAuth.lastInfo["provider_id"] != "g-1" {
 		t.Fatalf("userinfo map = %v", hx.opAuth.lastInfo)

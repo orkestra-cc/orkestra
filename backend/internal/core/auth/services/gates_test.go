@@ -913,7 +913,7 @@ func (f *fakeMFAChallenge) BeginLogin(_ context.Context, in LoginChallengeInput)
 	c := &MFAChallenge{
 		ID: id, UserUUID: in.UserUUID, Purpose: MFAPurposeLogin,
 		SessionID: in.SessionID, DeviceID: in.DeviceID, Platform: in.Platform, IPAddress: in.IPAddress,
-		Fingerprint: in.Fingerprint, SourceAMR: in.SourceAMR,
+		Fingerprint: in.Fingerprint, SourceAMR: in.SourceAMR, NativeClient: in.NativeClient,
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute),
 	}
 	f.ch[id] = c

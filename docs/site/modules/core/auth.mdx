@@ -461,6 +461,15 @@ SPA origin and the cookie's whole purpose is to keep that credential out of
 script's reach. Only a caller that sent `{"refreshToken"}` in the request body
 (no cookie to mint) receives the successor in the body.
 
+The same rule holds when a sign-in completes its second factor
+(`/v1/auth/{tier}/mfa/login/verify`, the passkey login finish): the refresh
+token goes into the HttpOnly cookie, and into the body only when the challenge
+was opened by the mobile ID-token sign-in (`/v1/auth/{tier}/{google,apple}/mobile`),
+which already answers its own tokens in the body to the native apps it serves.
+The server records
+that on the challenge when the mobile route opens it; it is never read from the
+platform or the User-Agent of the request, which a browser on a phone sends too.
+
 The bootstrap endpoint `GET /v1/auth/session` is covered end to end too. Its
 cookie-classification step answers 503, and so does the read-only mint it
 performs afterwards (`MintAccessTokenFromRefresh`) — its own token lookup, its
