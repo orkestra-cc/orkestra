@@ -134,11 +134,11 @@ func (m *AuthModule) Start(ctx context.Context) error {
 		}
 	}
 
-	// WithoutCancel: the caller's context may be request-scoped — the
-	// admin enable/disable endpoint hands StartModule the HTTP request
-	// context — and a maintenance loop that dies the moment that
-	// response is written would be a silent no-op. Stop owns the loop's
-	// lifetime instead.
+	// WithoutCancel: the registry hands Start a context that lives as
+	// long as the module runs, but the loop does not depend on that —
+	// a caller that passed a request-scoped context would otherwise
+	// make it a silent no-op the moment the response is written. Stop
+	// owns the loop's lifetime.
 	sweepCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	m.sweepCancel = cancel

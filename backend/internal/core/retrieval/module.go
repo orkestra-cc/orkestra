@@ -598,10 +598,11 @@ func (m *Module) Start(ctx context.Context) error {
 			return nil
 		}
 	}
-	// WithoutCancel: the caller's context may be request-scoped (the admin
-	// enable endpoint hands StartModule the HTTP request context), and a
-	// worker that died with that response would silently stop indexing.
-	// Stop owns the jobs' lifetime (precedent: auth's maintenance loop).
+	// WithoutCancel: the registry hands Start a context that lives as long
+	// as the module runs, but the workers do not depend on that — one that
+	// died with a request-scoped caller context would silently stop
+	// indexing. Stop owns the jobs' lifetime (precedent: auth's maintenance
+	// loop).
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	var wg sync.WaitGroup

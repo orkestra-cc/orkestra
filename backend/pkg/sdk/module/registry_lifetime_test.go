@@ -214,13 +214,57 @@ func TestStartModule_FailedStartCancelsItsContext(t *testing.T) {
 	}
 }
 
+// A runtime Stop that fails leaves the module running (the admin handler
+// restores enabled=true), so its lifetime context must stay alive; StopAll,
+// on the other hand, ends it even after a failed Stop.
+func TestStopModule_FailedStopKeepsTheLifetime(t *testing.T) {
+	m := &ctxProbeModule{name: "s", stopErr: context.Canceled}
+	r := registryWith(t, m)
+
+	if err := r.StartModule(context.Background(), "s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopModule(context.Background(), "s"); err == nil {
+		t.Fatal("StopModule = nil, want the Stop error")
+	}
+	if m.ctx.Err() != nil {
+		t.Fatal("a failed runtime Stop cancelled the module's lifetime")
+	}
+	if !r.IsStarted("s") {
+		t.Fatal("a module whose Stop failed is no longer marked started")
+	}
+
+	r.StopAll(context.Background())
+	if m.ctx.Err() == nil {
+		t.Fatal("StopAll left the lifetime of a module whose Stop failed running")
+	}
+}
+
+// Once StopAll has begun, an enable request starts nothing: a module started
+// then would get a lifetime nothing cancels.
+func TestStartModule_RefusesOnceStopAllBegan(t *testing.T) {
+	m := newWorkerModule("w")
+	r := registryWith(t, m)
+
+	r.StopAll(context.Background())
+	if err := r.StartModule(context.Background(), "w"); err == nil {
+		t.Fatal("StartModule after StopAll = nil, want a refusal")
+	}
+	if m.starts.Load() != 0 || r.IsStarted("w") {
+		t.Fatal("a module was started after StopAll")
+	}
+}
+
 // ctxProbeModule keeps the context its Start received.
 type ctxProbeModule struct {
-	name string
-	fail bool
-	seen func(context.Context)
-	ctx  context.Context
+	name    string
+	fail    bool
+	stopErr error
+	seen    func(context.Context)
+	ctx     context.Context
 }
+
+func (m *ctxProbeModule) Stop(_ context.Context) error { return m.stopErr }
 
 func (m *ctxProbeModule) Name() string               { return m.name }
 func (m *ctxProbeModule) Category() ModuleCategory   { return CategoryToggleable }

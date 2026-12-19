@@ -78,9 +78,13 @@ The SDK is on the path to v1.0 publication. Until then:
   `Start`'s; `Stop` must still stop and drain what `Start` began, since the
   cancel comes after it, and a failed runtime `Stop` keeps the module and its
   context running. That context carries no request values (principal,
-  logger attributes, trace span). Start and stop of the same module are
-  serialised, so concurrent enables call `Start` once. The `ctx` given to
-  `StartAll`/`StartModule` bounds only `Preflight` and the infra containers.
+  logger attributes, trace span) and is never done while the module runs, so
+  a wait inside `Start` needs its own timeout: start and stop of the same
+  module are serialised (concurrent enables call `Start` once), and a `Start`
+  that never returns would hold up that module's `Stop` and `StopAll`. Once
+  `StopAll` has begun, `StartModule` refuses. The `ctx` given to
+  `StartAll`/`StartModule` is used by `Preflight` and the infra-container
+  rollback only.
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as

@@ -366,13 +366,12 @@ func reconcileBackoff(attempts int) time.Duration {
 //
 // The context handed to the loop is detached from the caller's cancellation
 // (context.WithoutCancel, the same idiom the auth module's maintenance sweep
-// uses). A module Start can arrive on an HTTP REQUEST context — the admin
-// enable/disable endpoint calls StartModule with the request's own ctx — and
-// a background ticker that dies when that request completes would be a
-// reconciler that silently never runs. This module is always-on so today no
-// caller can actually trip it, but Start/Stop here is the shape a fork's
-// module copies, and the version worth copying is the one that survives its
-// caller. Stop, not the caller's context, is what ends the loop.
+// uses). The module registry hands a module's Start a context that lives as
+// long as the module runs, but this service is started by whoever owns it,
+// and a background ticker that died with a request-scoped caller context
+// would be a reconciler that silently never runs. The version worth copying
+// is the one that survives its caller. Stop, not the caller's context, is
+// what ends the loop.
 func (r *OptoutReconciler) Start(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	for {
