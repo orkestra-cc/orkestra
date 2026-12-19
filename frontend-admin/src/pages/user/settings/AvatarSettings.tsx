@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import OrkestraCardHeader from 'components/common/OrkestraCardHeader';
 import UserAvatar from 'components/common/UserAvatar';
+import { bindToSession } from 'store/api/baseApi';
 import {
   AvatarSource,
   OAuthProvider,
@@ -118,8 +119,12 @@ const AvatarSettings: React.FC = () => {
     }
 
     setUploading(true);
+    // The upload belongs to the user who started it: a sign-out during
+    // the PUT aborts it, and nothing is committed for the next user.
+    const session = bindToSession();
     try {
       const blob = await cropAndResize(file);
+      if (session.ended()) return;
       if (blob.size > MAX_BYTES) {
         toast.error(t('settings.avatar.errors.tooLarge'));
         return;
@@ -135,8 +140,10 @@ const AvatarSettings: React.FC = () => {
         method: 'PUT',
         headers: presignResult.headers,
         body: blob,
-        credentials: 'omit'
+        credentials: 'omit',
+        signal: session.signal
       });
+      if (session.ended()) return;
       if (!putResponse.ok) {
         toast.error(t('settings.avatar.errors.uploadFailed'));
         return;
@@ -145,6 +152,7 @@ const AvatarSettings: React.FC = () => {
       await commit({ key: presignResult.key }).unwrap();
       toast.success(t('settings.avatar.toasts.uploaded'));
     } catch (err) {
+      if (session.ended()) return;
       const code =
         (err as { data?: { detail?: string } })?.data?.detail ??
         t('settings.avatar.errors.uploadFailed');

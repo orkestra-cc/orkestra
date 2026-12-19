@@ -16,6 +16,7 @@ import kanbanReducer from './slices/kanbanSlice';
 import tenantReducer from './slices/tenantSlice';
 import { baseApi } from './api/baseApi';
 import { signOutCleanup } from './signOutCleanup';
+import { watchIdentityAcrossTabs } from './sessionIdentity';
 
 const authPersistConfig = {
   key: 'orkestra-auth-storage',
@@ -86,6 +87,10 @@ export const store = configureStore({
 });
 
 export const persistor = persistStore(store);
+
+// A tab whose user signed out or was replaced in another tab leaves the
+// session it shows (sessionIdentity.ts).
+watchIdentityAcrossTabs(store);
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

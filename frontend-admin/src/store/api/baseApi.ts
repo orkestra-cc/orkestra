@@ -15,6 +15,7 @@ import { requestStepUp } from '../stepUp';
 import { requestPasswordConfirm } from '../passwordConfirm';
 import { DEFAULT_POST_LOGIN, sanitizeReturnTo } from 'utils/returnTo';
 import runtimeConfig from 'config/environment';
+import { isAnotherUsersToken, leaveForeignSession } from '../sessionIdentity';
 
 // Navigation helper - will be set by the auth provider
 let navigateToLogin: ((location?: string) => void) | null = null;
@@ -169,6 +170,60 @@ async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
   // LockGrantedCallback<T> is declared as returning T, so T infers here as
   // Promise<RefreshResult>; the await unwraps both layers.
   return await locks.request(REFRESH_LOCK_NAME, run);
+}
+
+// The console's requests whose answer writes or clears the shared refresh
+// cookie, besides the rotation itself. They take the rotation's cross-tab
+// lock: a rotation another tab started for the user who signed out
+// would otherwise answer after the next user's sign-in, and its Set-Cookie —
+// that user's rotated cookie, or the clearing of a session that is over —
+// replaced the new user's cookie, sending them back to the login page. Under
+// the lock the sign-in waits for the rotation to land (at most
+// REFRESH_FETCH_TIMEOUT_MS per attempt), and its own cookie comes last. The
+// sign-out waits too, so it revokes the session with the cookie the rotation
+// left, and the session check cannot clear a cookie written meanwhile.
+// /refresh is the native-client rotation the console never calls. The
+// OAuth callback writes the cookie on a browser redirect, out of reach.
+const REFRESH_COOKIE_WRITERS = [
+  'v1/auth/operator/login',
+  'v1/auth/operator/logout',
+  'v1/auth/operator/mfa/login/verify',
+  'v1/auth/operator/mfa/webauthn/login/finish',
+  'v1/auth/session'
+];
+
+function writesRefreshCookie(url: string): boolean {
+  return REFRESH_COOKIE_WRITERS.some(p => url.includes(p));
+}
+
+// Sends a cookie writer under the rotation lock, sent exactly once. The
+// lock is held at most REFRESH_FETCH_TIMEOUT_MS, as a rotation holds it:
+// a sign-in or a session check that stalls must not hold every tab's
+// rotations — and with them their requests — for as long as it stalls. Past
+// that the request goes on outside the lock. A lock that fails sends it
+// without one, unless it was already sent.
+async function underRefreshLock<T>(send: () => Promise<T>): Promise<T> {
+  let sent: Promise<T> | null = null;
+  const fire = () => {
+    if (!sent) sent = send();
+    return sent;
+  };
+  try {
+    await withRefreshLock(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const outlived = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, refreshFetchTimeoutMs);
+      });
+      try {
+        await Promise.race([fire().then(() => undefined), outlived]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  } catch {
+    // The lock itself failed: says nothing about the request.
+  }
+  return fire();
 }
 
 // models.TokenResponse, as far as this module cares about it.
@@ -484,10 +539,49 @@ let workspaceCheck: {
 // every sign-out goes through.
 let workspaceSession = 0;
 
+// Aborted when the session ends: the signal of bindToSession below.
+let sessionAbort = new AbortController();
+
 export const endWorkspaceSession = (): void => {
   workspaceSession += 1;
   workspaceCheck = null;
   inFlightRefresh = null;
+  sessionAbort.abort();
+  sessionAbort = new AbortController();
+};
+
+/**
+ * A flow that spans awaits of its own — presign, a PUT straight to the
+ * object store, then a commit — belongs to the session it started in, like
+ * a request does. baseQueryWithRetry can only fix the session of each
+ * request when it is issued, and the commit is issued after the PUT: when
+ * the user signed out during the PUT and someone else signed in, it went out
+ * with the next user's bearer and the previous user's ids. So the flow takes
+ * its binding first, passes `signal` to the requests RTK Query does not
+ * send (the PUT), and asks `ended()` before each step it issues; once the
+ * session is over it stops, silently: the user who asked is gone.
+ */
+export interface SessionBinding {
+  signal: AbortSignal;
+  ended: () => boolean;
+}
+
+/**
+ * What `unwrap()` throws for a request dropped because its session ended;
+ * a session-bound flow that stops throws the same, so its callers see one
+ * shape whichever step noticed.
+ */
+export const sessionEndedError = (): FetchBaseQueryError => ({
+  status: 'CUSTOM_ERROR',
+  error: 'session ended'
+});
+
+export const bindToSession = (): SessionBinding => {
+  const session = workspaceSession;
+  return {
+    signal: sessionAbort.signal,
+    ended: () => session !== workspaceSession
+  };
 };
 
 export const __resetWorkspaceCheckForTests = (): void => {
@@ -674,7 +768,7 @@ function localizeGateRefusal(error: FetchBaseQueryError): FetchBaseQueryError {
 // and maybe a sign-in since): it is dropped without a round trip. Not an
 // HTTP status, so no toast — the user who asked for it is gone.
 const sessionEndedLocally = (): { error: FetchBaseQueryError } => ({
-  error: { status: 'CUSTOM_ERROR', error: 'session ended' }
+  error: sessionEndedError()
 });
 
 const notMemberLocally = (): { error: FetchBaseQueryError } => ({
@@ -788,6 +882,16 @@ const baseQueryWithRetry: BaseQueryFn<
     // re-check it starts would read the new session's counter and pass the
     // guard in revalidateWorkspace. So it is dropped before anything.
     if (session !== workspaceSession) return sessionEndedLocally();
+    // The shared cookie now names another user: someone signed in in
+    // another tab after this tab's user left. Nothing of theirs is
+    // stored here; this tab leaves (sessionIdentity.ts).
+    if (
+      refreshed.ok &&
+      isAnotherUsersToken(api.getState(), refreshed.accessToken)
+    ) {
+      leaveForeignSession(api.dispatch);
+      return sessionEndedLocally();
+    }
     if (refreshed.ok) {
       api.dispatch(
         setAccessToken({
@@ -815,7 +919,10 @@ const baseQueryWithRetry: BaseQueryFn<
   if (session !== workspaceSession) return sessionEndedLocally();
   const sentBearer = liveBearer(api.getState() as RootState);
 
-  let result = await baseQuery(args, api, extraOptions);
+  const sentUrl = typeof args === 'string' ? args : args.url;
+  let result = writesRefreshCookie(sentUrl)
+    ? await underRefreshLock(async () => baseQuery(args, api, extraOptions))
+    : await baseQuery(args, api, extraOptions);
 
   // Handle authentication errors
   if (result.error && result.error.status === 401) {
@@ -1065,6 +1172,14 @@ const baseQueryWithRetry: BaseQueryFn<
       // As after the proactive rotation: a token minted for a session that
       // ended meanwhile is dropped, never stored or re-checked.
       if (session !== workspaceSession) return sessionEndedLocally();
+      // As after the proactive rotation: another user's token.
+      if (
+        refreshResult.ok &&
+        isAnotherUsersToken(api.getState(), refreshResult.accessToken)
+      ) {
+        leaveForeignSession(api.dispatch);
+        return sessionEndedLocally();
+      }
       if (refreshResult.ok) {
         api.dispatch(
           setAccessToken({

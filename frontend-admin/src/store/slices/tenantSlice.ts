@@ -91,6 +91,41 @@ const rehydrateImpersonation = (): {
   }
 };
 
+/**
+ * The user who chose the impersonation stored in sessionStorage, or null when
+ * the record names none (written before the owner was kept, or absent).
+ * sessionStorage survives a reload, and a reload is also how a tab picks up a
+ * user who signed in in another tab: the sign-out cleanup keeps a rehydrated
+ * impersonation only for the user who chose it.
+ */
+export const impersonationOwner = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(IMPERSONATION_STORAGE_KEY);
+    if (!raw) return null;
+    const userId = (JSON.parse(raw) as { userId?: unknown }).userId;
+    return typeof userId === 'string' && userId ? userId : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Records who chose the impersonation stored in sessionStorage. */
+export const markImpersonationOwner = (userId: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(IMPERSONATION_STORAGE_KEY);
+    if (!raw) return;
+    const record = JSON.parse(raw) as Record<string, unknown>;
+    window.sessionStorage.setItem(
+      IMPERSONATION_STORAGE_KEY,
+      JSON.stringify({ ...record, userId })
+    );
+  } catch {
+    // An unreadable record is dropped by the next rehydration anyway.
+  }
+};
+
 const initialState: TenantState = {
   memberships: [],
   currentOrgId: null,
