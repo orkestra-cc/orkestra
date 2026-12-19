@@ -211,10 +211,10 @@ const (
 	ServiceIdentityScimAdminHandler ServiceKey = "identity.scim_admin_handler"
 
 	// ServiceSubscriptionService is the concrete *subscriptions/services.
-	// SubscriptionService — compliance wires the audit sink into it so
-	// subscription lifecycle events (created, cancelled, reactivated,
-	// self-subscribed) land on the audit trail alongside the module's
-	// own subscriptions_activity log.
+	// SubscriptionService. Nothing pushes an audit sink into it: a
+	// subscriptions module resolves ServiceAuditSink itself, so lifecycle
+	// events (created, cancelled, reactivated, self-subscribed) land on the
+	// audit trail alongside its own subscriptions_activity log.
 	ServiceSubscriptionService ServiceKey = "subscriptions.service"
 
 	// ServiceUserPreferenceRegistry is the boot-time catalog of per-user

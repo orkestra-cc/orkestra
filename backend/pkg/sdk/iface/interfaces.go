@@ -1359,7 +1359,18 @@ type CheckoutSessionResult struct {
 // Reverse-direction interface: the subscriptions module implements it so
 // the payments module can update invoice/subscription state when Stripe
 // fires webhook events. Keeps the two modules free of direct imports.
+//
+// Every method must be safe to call again with the same arguments: the
+// caller answers a failure by asking the gateway to deliver the event
+// again. An error therefore means "try again later", except when it wraps
+// ErrReconcileTargetNotFound.
 // ---------------------------------------------------------------------------
+
+// ErrReconcileTargetNotFound is wrapped by a SubscriptionReconciler method
+// when the invoice or subscription the event names does not exist. A later
+// delivery cannot change that, so the caller acknowledges the event instead
+// of asking the gateway to retry it.
+var ErrReconcileTargetNotFound = errors.New("reconcile: invoice or subscription not found")
 
 type SubscriptionReconciler interface {
 	MarkInvoicePaid(ctx context.Context, invoiceUUID, providerTxID string, paidAt time.Time) error
