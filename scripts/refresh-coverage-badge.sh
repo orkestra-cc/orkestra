@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refresh a coverage badge SVG under .github/badges/ from the project's
-# raw coverage artifact. Called by GitHub Actions on push to dev/main.
+# raw coverage artifact. Called by GitHub Actions on push to dev.
 #
 # Usage:
 #   scripts/refresh-coverage-badge.sh <project>
