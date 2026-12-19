@@ -567,12 +567,19 @@ export const authApi = baseApi.injectEndpoints({
       onQueryStarted: async (_, { dispatch, queryFulfilled }) => {
         try {
           // Wait for logout to complete
-          await queryFulfilled;
+          const { meta } = await queryFulfilled;
 
           // Signed out, by the user's own choice: the auth slice says so at
           // once, and the sign-out cleanup (store/signOutCleanup.ts) drops
-          // the tenant state and the API cache.
-          dispatch(logoutAction({ explicit: true }));
+          // the tenant state and the API cache. Sent without cookies,
+          // it ended this session only and left the cookie to another user
+          // (baseApi's sendLogout).
+          dispatch(
+            logoutAction({
+              explicit: true,
+              ownSessionOnly: meta?.request?.credentials === 'omit'
+            })
+          );
 
           // Clear all RTK Query cache
           dispatch(baseApi.util.resetApiState());

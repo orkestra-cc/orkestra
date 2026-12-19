@@ -79,7 +79,11 @@ const authSlice = createSlice({
 
     logout: (
       state,
-      action: PayloadAction<{ explicit?: boolean } | undefined>
+      // ownSessionOnly: the sign-out left the refresh cookie to the user
+      // who signed in since (baseApi's sendLogout); see signOutCleanup.
+      action: PayloadAction<
+        { explicit?: boolean; ownSessionOnly?: boolean } | undefined
+      >
     ) => {
       state.signedOut = action.payload?.explicit === true;
       state._isLoggingOut = true;

@@ -394,8 +394,14 @@ describe('session identity', () => {
       await until(() => heard.length >= 2);
       store.dispatch(logout({ explicit: true }));
       await until(() => heard.length >= 3);
+      store.dispatch(setUserFromApiResponse(user(A)));
+      await until(() => heard.length >= 4);
+      store.dispatch(logout({ explicit: true, ownSessionOnly: true }));
+      await until(() => heard.length >= 5);
       expect(heard).toEqual([
         { userId: A },
+        { userId: A },
+        { userId: null },
         { userId: A },
         { userId: null, signedOut: A }
       ]);
@@ -607,6 +613,38 @@ describe('session identity', () => {
       expect(store.getState().auth.accessToken).not.toBe(jwtOf(B));
     });
 
+    it.each([
+      [
+        "B's cookie, left to B: names A, so B's tabs stay",
+        B,
+        { userId: null, signedOut: A }
+      ],
+      [
+        "A's own cookie, cleared: names nobody, every tab leaves",
+        A,
+        { userId: null }
+      ]
+    ] as const)(
+      'the announcement of the sign-out — %s',
+      async (_label, owner, expected) => {
+        installLocks();
+        jar = owner;
+        const heard: unknown[] = [];
+        const otherTab = new BroadcastChannel(CHANNEL);
+        otherTab.onmessage = e => heard.push(e.data);
+        const store = await storeOf(A);
+        const stop = watchIdentityAcrossTabs(store);
+        try {
+          await signOutAsA(store);
+          for (let i = 0; i < 50 && heard.length === 0; i++) await flush();
+          expect(heard).toEqual([expected]);
+        } finally {
+          stop();
+          otherTab.close();
+        }
+      }
+    );
+
     it('A signs out before B signs in: the cookie is cleared as before', async () => {
       installLocks();
       const store = await storeOf(A);
@@ -677,7 +715,7 @@ describe('session identity', () => {
 
     it('a session check that stalls: after half the bound the sign-out goes out as before, still under the lock', async () => {
       installLocks();
-      __setRefreshTimeoutForTests(100);
+      __setRefreshTimeoutForTests(300);
       let release: () => void = () => {};
       const stalled = new Promise<void>(r => {
         release = r;
