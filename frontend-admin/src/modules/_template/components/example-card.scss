@@ -8,7 +8,8 @@
 // every class with the module name, so it collides with no core or other
 // module class.
 .widgets-example-card {
-  border-left: 4px solid var(--orkestra-primary);
+  // A logical property: rtlcss does not process this file (see AGENTS.md).
+  border-inline-start: 4px solid var(--orkestra-primary);
 
   @media (min-width: 992px) {
     min-height: 10rem;

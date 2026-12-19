@@ -4,14 +4,14 @@ This directory holds **scaffolds and conventions** for adding new feature module
 
 ## Why this directory exists
 
-The actual feature code lives in three places under `src/`:
+The actual feature code lives in four places under `src/`:
 
 - `src/pages/<name>/` — page components, organized by backend module name (`billing`, `sales`, `company`, ...)
 - `src/store/api/<name>Api.ts` — RTK Query slice for the module
 - `src/types/<name>.ts` — shared type definitions
 - `src/pages/<name>/**/<feature>.scss` — the module's own styles, imported by the components that use them; never in the theme under `src/assets/scss/` (see `frontend-admin/AGENTS.md`, «An addon's styles live in its own tree»)
 
-That layout is **already aligned** with the backend addon structure in `backend/internal/addons/<name>/`. Adding a new module means creating those three things plus a route registration in `src/routes/index.tsx`.
+That layout is **already aligned** with the backend addon structure in `backend/internal/addons/<name>/`. Adding a new module means creating those things plus a route registration in `src/routes/index.tsx`.
 
 `src/modules/_template/` is a **copy-paste scaffold** that demonstrates the full pattern in one place, so an LLM agent or a new contributor can read one directory and understand the whole convention without spelunking through five different folders.
 
