@@ -1,0 +1,16 @@
+// Example of a module's own stylesheet: copy it next to the component that
+// renders its classes and import it from that component. Vite ships it in the
+// CSS of the page's lazy chunk, loaded after the theme.
+//
+// It is compiled on its own, outside the theme (src/assets/scss/theme.scss),
+// so no SCSS variable or mixin of the theme is visible here: use the CSS
+// variables the theme publishes and write breakpoints out (lg = 992px). Start
+// every class with the module name, so it collides with no core or other
+// module class.
+.widgets-example-card {
+  border-left: 4px solid var(--orkestra-primary);
+
+  @media (min-width: 992px) {
+    min-height: 10rem;
+  }
+}

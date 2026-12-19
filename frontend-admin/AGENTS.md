@@ -262,6 +262,14 @@ The `tsc` step in `build` enforces strict mode — TypeScript errors fail the bu
 
 Two rules follow. **Commit those files exactly as the compiler emits them** — if the committed bytes differ from `sass` + `rtlcss` output, the watcher recreates the diff forever, which is what happened while prettier was allowed to reformat them. And **never let a formatter near `public/css/`**: it is excluded from every pre-commit hook for this reason. To regenerate by hand, boot the dev server, or run `sass.compileAsync` + `rtlcss` with the plugin's options and append the trailing newline the plugin adds.
 
+**An addon's styles live in its own tree, never in the theme.** A rule that only one addon's pages use goes in a `.scss` file next to the component that renders the classes (`src/pages/<name>/**/<feature>.scss`), imported by that component (`import './<feature>.scss';`), and in every component that renders them when they are not loaded together. Vite ships it in the CSS of the page's lazy chunk, which the browser receives after the theme: `AppProvider` renders nothing until `theme.css` has loaded. An addon therefore touches neither `theme.scss`, its partials nor the compiled `public/css/`, which were the first conflict of every fork-chain sync. Three consequences:
+
+- The file is compiled on its own, so the theme's SCSS variables and mixins are not visible in it. Use the CSS variables the theme publishes (`var(--orkestra-primary)`, `var(--orkestra-top-nav-height)`) and write the rest out as the theme compiles it (`@media (min-width: 992px)` for `media-breakpoint-up(lg)`, `@media (max-width: 575.98px)` for `media-breakpoint-down(sm)`).
+- Never import it from the manifest `src/modules/<name>.tsx`: the manifests are loaded eagerly, so the rules would land in the entry CSS, which `index.html` loads _before_ the theme, and lose every tie against it.
+- `rtlcss` does not process it: the RTL theme (`isRTL`, which no control in the console sets) does not mirror an addon's rules.
+
+A rule that the core or a second addon also uses stays in the theme; a utility class with a generic name (`.text-*`) belongs to the theme's helpers even when one addon uses it, because a definition shipped in a lazy chunk exists only once that chunk has loaded.
+
 ## Testing
 
 Vitest + React Testing Library + happy-dom + MSW. The infra lives in `src/test/`:
