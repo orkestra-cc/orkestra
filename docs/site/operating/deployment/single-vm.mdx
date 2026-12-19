@@ -120,6 +120,8 @@ sudo iptables -I DOCKER-USER -i eth0 -p tcp -m multiport --dports 3000,8080,9100
 
 `./scripts/env-validate.sh` warns when a production `.env` leaves either bind address at `0.0.0.0`.
 
+Inside its container the backend listens on `:$PORT` (`3000`), every interface of the container, and has no setting for a listen address: none is needed, because what the network reaches is decided by the port mappings above. The same holds for the console's Nginx. Only a backend binary run by hand on a host, outside Compose, would listen on every interface of that host; keep it behind the host firewall.
+
 ## Step 5 — systemd unit for auto-restart on reboot
 
 The repo ships the unit at `scripts/systemd/orkestra.service`. Its `WorkingDirectory`, `User` and `Group` are placeholders — change them to your checkout path and deploy user before installing:
