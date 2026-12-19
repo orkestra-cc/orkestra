@@ -589,11 +589,6 @@ func (h *WebAuthnHandler) LoginFinish(ctx context.Context, req *webAuthnLoginFin
 	resp.Body.SessionID = tokens.SessionID
 	resp.Body.DeviceID = tokens.DeviceID
 	resp.Body.User = tokens.User
-	// As in MFAHandler.LoginVerify: a challenge a native app opened
-	// completes with the refresh token in the body for it.
-	if isNativePlatform(loginCh.Platform) {
-		resp.Body.RefreshToken = tokens.RefreshToken
-	}
 	return resp, nil
 }
 
