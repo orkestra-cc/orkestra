@@ -1,6 +1,6 @@
 ---
 title: ADR-0025 — The refresh token leaves the server only in an HttpOnly Set-Cookie, for every client
-status: proposed
+status: accepted
 public: true
 ---
 
@@ -8,7 +8,7 @@ public: true
 
 | Field | Value |
 |---|---|
-| **Status** | 📝 Proposed |
+| **Status** | ✅ Accepted — adopted 2026-12-19 by @salvatore.balestrino (BDFL); the decisions taken on acceptance are at the end |
 | **Date** | 2026-12-19 |
 | **Authors** | @salvatore.balestrino |
 | **Supersedes** | — |
@@ -170,8 +170,7 @@ other route.
 
 The flag on the second-factor challenge (`MFAChallenge.NativeClient`) no
 longer puts the token in the body. Delivery is its only reader today, so after
-D1 nothing reads it: it is removed in 0.14.0, unless the person accepting this
-ADR wants it kept for the log (question 2).
+D1 nothing reads it: it is removed in 0.14.0 (decided on acceptance).
 
 ### D5 — `/refresh` is corrected, then removed
 
@@ -180,8 +179,7 @@ for a body-sourced token too, so no caller loses its session on the first
 renewal. The route is announced as deprecated in the docs and the release
 notes (it is not in the OpenAPI contract); nothing in-tree calls it, and
 `/refresh-cookie` does everything it does. It is removed in the next minor
-release after 0.14.0, unless the person accepting this ADR decides otherwise
-(question 1).
+release after 0.14.0 (decided on acceptance).
 
 ### D6 — Dead code goes with the change
 
@@ -230,8 +228,8 @@ returning its successor.
   give a page nothing the web sign-in does not, so Google Sign-In on Android
   (and on iOS with `GIDServerClientID`) and Sign in with Apple on Android could
   be supported as the providers document them. That reverses part of the
-  0.13.2 fix and is a separate decision for a person, after the login-CSRF
-  check below. Rule A′ stays either way.
+  0.13.2 fix and is not adopted (decided on acceptance). Rule A′ stays either
+  way.
 
 ## Contract change and migration to 0.14.0
 
@@ -250,8 +248,7 @@ returning its successor.
    order of step 2. A period with body *and* cookie would keep the PIN route
    open to any page for its whole length, and after A′ it would buy nothing on
    `/mobile`, which no in-tree app calls.
-4. **The minor after 0.14.0:** `/refresh` is removed (D5), unless decided
-   otherwise.
+4. **The minor after 0.14.0:** `/refresh` is removed (D5).
 
 ## Alternatives considered
 
@@ -317,12 +314,16 @@ none of these were checked with a token minted by Google or Apple.
   of the responses scripts see was read through MDN's statement above, not in
   the Standard's own text.
 
-## Questions for the person accepting this ADR
+## Decided on acceptance
 
-1. D5: remove `/refresh` in the minor after 0.14.0, or keep it corrected?
-2. D4: remove `NativeClient` in 0.14.0, or keep it on the challenge for the
-   log?
-3. Is the possibility at the end of Consequences wanted (accepting the web
-   audience on `/mobile` after 0.14.0, so Google on Android and Apple on
-   Android work), to be decided in its own ADR or amendment after the
-   login-CSRF check?
+Accepted on 2026-12-19 by @salvatore.balestrino (BDFL), with these answers to
+the questions the proposal left open:
+
+1. D5: `/refresh` is removed in the minor release after 0.14.0; it is not kept
+   corrected.
+2. D4: `NativeClient` is removed in 0.14.0.
+3. Accepting the web client ID as an audience on `/mobile` after 0.14.0 is not
+   adopted now. It may come back in an ADR of its own when an app needs it,
+   after the login-CSRF check above.
+4. The 0.13.2 fix does not refuse an Android client ID configured for Sign in
+   with Apple: that case stays documented as unsupported on the mobile route.
