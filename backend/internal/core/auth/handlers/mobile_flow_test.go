@@ -23,6 +23,7 @@ import (
 	"github.com/orkestra/backend/internal/core/auth/services"
 	"github.com/orkestra/backend/internal/shared/types"
 	"github.com/orkestra/backend/internal/shared/utils"
+	"github.com/orkestra/backend/pkg/sdk/iface"
 )
 
 const testVerifier = "v-0123456789012345678901234567890123456789012"
@@ -298,5 +299,37 @@ func TestMobileRecordKeyFor_AppleClaimIsCaseInsensitive(t *testing.T) {
 	}
 	if got := mobileRecordKeyFor(models.OAuthProviderApple, claim); got != key {
 		t.Fatalf("lower-case claim → %q, want %q", got, key)
+	}
+}
+
+// No native audience for the caller's platform (MobileAudience answers ""
+// for a web-only setup, an undeclared or desktop platform, or a native
+// client ID equal to the web one): the route refuses with the one opaque
+// 401 before any sign-in, so a page holding a web ID token neither gets a
+// token pair nor opens a second-factor challenge whose completion would
+// answer one in the body.
+func TestMobileFlow_NoNativeAudienceIsRefusedBeforeAnySignIn(t *testing.T) {
+	for _, provider := range []models.OAuthProvider{models.OAuthProviderGoogle, models.OAuthProviderApple} {
+		for _, mfa := range []bool{false, true} {
+			hx := newCallbackHarness(t)
+			if mfa {
+				hx.opAuth.resp = &models.TokenResponse{RequiresMFA: true, MFAToken: "challenge-1",
+					User: &iface.UserManagementResponse{ID: "u-1", Email: "u@example.com"}}
+			}
+			hx.resolver.audience = ""
+			nonce := beginMobile(t, hx.operator, provider, challengeOf(testVerifier))
+			for _, platform := range []string{"", "ios", "android", "macos", "windows", "linux"} {
+				_, err := completeMobileWith(hx.operator, provider, platform, idTokenWithNonce(hx, nonce), testVerifier)
+				if mobileStatusOf(err) != http.StatusUnauthorized {
+					t.Fatalf("%s mfa=%v platform %q: status %d, want 401", provider, mfa, platform, mobileStatusOf(err))
+				}
+				if err.Error() != huma.Error401Unauthorized(mobileRefusal, nil).Error() {
+					t.Fatalf("%s platform %q: answer %q, want the one opaque refusal", provider, platform, err.Error())
+				}
+			}
+			if hx.opAuth.mobileCalls != 0 || hx.opAuth.calls != 0 {
+				t.Fatalf("%s mfa=%v: %d mobile and %d web sign-ins, want none", provider, mfa, hx.opAuth.mobileCalls, hx.opAuth.calls)
+			}
+		}
 	}
 }

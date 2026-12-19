@@ -944,3 +944,32 @@ func (r *Repository) ListPurgedTenantUUIDs(ctx context.Context) ([]string, error
 	}
 	return out, nil
 }
+
+// SlugsHeldByDeletedTenants returns which of slugs are held by a
+// soft-deleted tenant row. The unique slug index covers deleted rows too, so
+// none of those slugs can be taken again; EnsureTenantForUser skips them
+// (the rows a rolled-back personal-tenant provisioning leaves behind).
+func (r *Repository) SlugsHeldByDeletedTenants(ctx context.Context, slugs []string) (map[string]bool, error) {
+	held := make(map[string]bool)
+	if len(slugs) == 0 {
+		return held, nil
+	}
+	//tenantscope:allow tenant registry — which slugs a deleted row still holds in the global unique slug index is cross-tenant by definition (mirrors GetTenantBySlug)
+	cur, err := r.db.Collection(CollTenants).Find(ctx,
+		bson.M{"slug": bson.M{"$in": slugs}, "deletedAt": bson.M{"$ne": nil}},
+		options.Find().SetProjection(bson.M{"slug": 1, "_id": 0}))
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	for cur.Next(ctx) {
+		var row struct {
+			Slug string `bson:"slug"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			return nil, err
+		}
+		held[row.Slug] = true
+	}
+	return held, cur.Err()
+}

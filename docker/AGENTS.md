@@ -647,7 +647,7 @@ ${BACKEND_PORT:-3000}  → backend:3000
 ${FRONTEND_PORT:-8080} → frontend-admin:80   # Nginx static
 ```
 
-`HOST_BIND_ADDRESS` defaults to `0.0.0.0` in dev (the compose default) and to `127.0.0.1` in prod: a production stack publishes nothing unless `docker/.env` says where. `scripts/env-validate.sh` warns when a production `.env` leaves either bind address at `0.0.0.0`.
+`HOST_BIND_ADDRESS` defaults to `0.0.0.0` in dev (the compose default) and to `127.0.0.1` in prod: a production stack publishes nothing unless `docker/.env` says where. `scripts/env-validate.sh` warns when a production `.env` leaves either bind address at `0.0.0.0`. Inside the container the backend listens on `:$PORT`, every interface, by design (`cmd/server/main.go`: `Addr: fmt.Sprintf(":%s", cfg.Server.Port)`; no listen-address variable): exposure is the port mapping's job, not the process's. Do not add a bind-address setting to the backend to "close" it.
 
 The observability overlay publishes its own block (Grafana, Prometheus, Loki, Tempo, OTel) — see the [observability section](#self-hosted-otel-stack-docker-composeobservabilityyml).
 

@@ -9,6 +9,7 @@ import { Card } from 'react-bootstrap';
 import SubtleBadge from 'components/common/SubtleBadge';
 import { Link } from 'react-router';
 import type { Widget } from '../types';
+import './example-card.scss';
 
 interface Props {
   widget: Widget;
@@ -16,7 +17,7 @@ interface Props {
 
 const ExampleCard: React.FC<Props> = ({ widget }) => {
   return (
-    <Card className="h-100">
+    <Card className="h-100 widgets-example-card">
       <Card.Body>
         <Card.Title className="d-flex justify-content-between align-items-start">
           <span>{widget.name}</span>

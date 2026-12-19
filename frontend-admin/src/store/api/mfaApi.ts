@@ -324,6 +324,22 @@ export const mfaApi = baseApi.injectEndpoints({
               })
             );
           }
+          // Seed the session cache as the TOTP verify above does. Over a
+          // live session of another user (a sign-in on /login over it) the
+          // sign-out cleanup keeps this entry only when it names the user
+          // who just signed in; without it ProtectedRoute sent them back
+          // to /login.
+          if (data?.user && data?.accessToken) {
+            dispatch(
+              authApi.util.upsertQueryData('getSession', undefined, {
+                accessToken: data.accessToken,
+                tokenType: data.tokenType ?? 'Bearer',
+                expiresIn: data.expiresIn ?? 0,
+                user: data.user,
+                success: true
+              } as SessionResponse)
+            );
+          }
         } catch {
           // handled by the mutation consumer
         }

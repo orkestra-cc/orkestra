@@ -78,7 +78,11 @@ See [`backend/internal/core/auth/AGENTS.md`](https://github.com/orkestra-cc/orke
 2. Select **iOS** or **Android** as the application type.
 3. For iOS: enter your Bundle ID.
 4. For Android: enter your Package name and your SHA-1 certificate fingerprint.
-5. Save the configuration.
+5. Save the configuration. For iOS, paste the client ID into `/admin/modules/auth` as **iOS Client ID** (`googleIOSClientId`, seed env `OAUTH_GOOGLE_IOS_CLIENT_ID`). Leave **Android Client ID** (`googleAndroidClientId`) empty for now: Google Sign-In on Android mints its ID token for the web client ID, so the Android client has no effect on this route (below).
+
+The mobile sign-in route (`/v1/auth/{tier}/google/mobile`) accepts only an ID token minted for that native client ID. It never accepts the web client ID, and a native client ID equal to the web one counts as unset. Google Sign-In on Android mints its ID token for the web (server) client ID, so it is **not supported by this route yet**: a planned change moves the refresh token out of the response body for every client, after which it can be. The same rule applies to Apple with `appleIOSClientId` / `appleAndroidClientId`.
+
+**Never put a web-type client in these fields.** Each must be the platform's own client: a Google client of type iOS or Android, and for Apple the App ID (bundle) of the iOS app. A second Google *Web application* client, or an Apple *Services ID*, can mint ID tokens for scripts on the origins or domains registered for it, which is exactly what this route refuses to trust. Two consequences until the planned change: Google Sign-In on iOS with `GIDServerClientID` set (the token then carries the web client ID) is refused like Android, and Sign in with Apple on Android, which is a web flow under a Services ID, is not supported by this route; leave `appleAndroidClientId` empty.
 
 ## Apple Sign In setup
 

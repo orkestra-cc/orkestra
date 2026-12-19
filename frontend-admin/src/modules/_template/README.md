@@ -75,6 +75,10 @@ Create `frontend/src/pages/widgets/list/index.tsx` and `frontend/src/pages/widge
 
 If you need a richer page (calendar, kanban, chat, email client), look at `src/reference/app-examples/` first — they are full Orkestra template implementations you can copy and adapt.
 
+### 5.5. Put the module's styles in its tree
+
+When Bootstrap's utilities and `components/common/` are not enough, write the rules in a `.scss` file next to the component that uses them and import it from that component (`components/example-card.scss`, imported by `components/ExampleCard.tsx`). Never add a partial to `src/assets/scss/` or a rule to the compiled `public/css/theme.css` for a module, and never import the file from the manifest (eager: its rules would load before the theme). The file is compiled outside the theme: use the theme's CSS variables (`var(--orkestra-*)`) and write breakpoints out. Start the classes with the module name. Rules and reasons: `frontend-admin/AGENTS.md`, «An addon's styles live in its own tree».
+
 ### 6. Create a module manifest
 
 Create `frontend/src/modules/widgets.tsx`:
@@ -256,16 +260,17 @@ Run `npm run typecheck` and `npm run build` from `frontend/`. Boot the backend w
 
 ## Files in this scaffold
 
-| File                         | Purpose                                                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `api.ts`                     | Example RTK Query slice extending `baseApi` — copy to `src/store/api/<name>Api.ts`                                      |
-| `locales/{en,it}.json`       | Example translation bundles for the addon's i18next namespace — copy to `src/pages/<name>/locales/` (ADR-0007)          |
-| `i18n.d.ts`                  | Example type augmentation for the namespace — copy to `src/pages/<name>/i18n.d.ts`, rename `widgets`                    |
-| `parity.example.ts`          | Example EN/IT parity test — copy to `src/pages/<name>/locales/parity.test.ts`                                           |
-| `pages/ExamplePage.tsx`      | Example page component using `react-bootstrap` and `components/common` — copy to `src/pages/<name>/<feature>/index.tsx` |
-| `components/ExampleCard.tsx` | Example sub-component — co-locate in the page directory after copying                                                   |
-| `routes.example.tsx`         | Example lazy-route definitions — pattern for the manifest file                                                          |
-| `types.ts`                   | Example shared types — copy to `src/types/<name>.ts`                                                                    |
-| `README.md`                  | This file                                                                                                               |
+| File                           | Purpose                                                                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `api.ts`                       | Example RTK Query slice extending `baseApi` — copy to `src/store/api/<name>Api.ts`                                         |
+| `locales/{en,it}.json`         | Example translation bundles for the addon's i18next namespace — copy to `src/pages/<name>/locales/` (ADR-0007)             |
+| `i18n.d.ts`                    | Example type augmentation for the namespace — copy to `src/pages/<name>/i18n.d.ts`, rename `widgets`                       |
+| `parity.example.ts`            | Example EN/IT parity test — copy to `src/pages/<name>/locales/parity.test.ts`                                              |
+| `pages/ExamplePage.tsx`        | Example page component using `react-bootstrap` and `components/common` — copy to `src/pages/<name>/<feature>/index.tsx`    |
+| `components/ExampleCard.tsx`   | Example sub-component — co-locate in the page directory after copying                                                      |
+| `components/example-card.scss` | Example of the module's own stylesheet, imported by `ExampleCard.tsx` — copy next to the component that uses it (step 5.5) |
+| `routes.example.tsx`           | Example lazy-route definitions — pattern for the manifest file                                                             |
+| `types.ts`                     | Example shared types — copy to `src/types/<name>.ts`                                                                       |
+| `README.md`                    | This file                                                                                                                  |
 
 Nothing in `_template` is imported by the running app. Vite ignores files that no `import` statement references, so this directory has zero runtime cost.

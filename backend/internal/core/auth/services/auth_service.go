@@ -346,6 +346,14 @@ type AuthService interface {
 
 	// Enhanced OAuth callback handling with account linking
 	HandleOAuthCallbackWithLinking(ctx context.Context, provider models.OAuthProvider, userInfo map[string]interface{}, oauthTokens *models.OAuthProviderTokens, securityCtx *models.SecurityContext, deviceInfo *models.DeviceInfo) (*models.TokenResponse, error)
+	// HandleMobileOAuthCallback is HandleOAuthCallbackWithLinking for the
+	// mobile ID-token route (/v1/auth/{tier}/{google,apple}/mobile). That
+	// route already answers its tokens in the body, refresh token included,
+	// to whoever completed its ID-token + PKCE flow; a second-factor
+	// challenge it opens is marked NativeClient so its completion does the
+	// same, instead of a cookie such a client may not keep. No other route
+	// may call it.
+	HandleMobileOAuthCallback(ctx context.Context, provider models.OAuthProvider, userInfo map[string]interface{}, securityCtx *models.SecurityContext, deviceInfo *models.DeviceInfo) (*models.TokenResponse, error)
 }
 
 // AuthConfig holds configuration for the auth service
@@ -1685,6 +1693,13 @@ func (s *authService) revokeSessionInternal(ctx context.Context, sessionUUID, re
 }
 
 func (s *authService) GenerateEnhancedTokenPair(ctx context.Context, user *iface.User, deviceInfo *models.DeviceInfo, securityCtx *models.SecurityContext) (*models.TokenResponse, error) {
+	return s.generateEnhancedTokenPair(ctx, user, deviceInfo, securityCtx, false)
+}
+
+// generateEnhancedTokenPair: nativeClient says the caller is the mobile
+// ID-token route (HandleMobileOAuthCallback), and only that; it reaches the
+// MFA challenge as LoginChallengeInput.NativeClient.
+func (s *authService) generateEnhancedTokenPair(ctx context.Context, user *iface.User, deviceInfo *models.DeviceInfo, securityCtx *models.SecurityContext, nativeClient bool) (*models.TokenResponse, error) {
 	if err := ValidateTokenEligibleUser(user); err != nil {
 		return nil, err
 	}
@@ -1698,7 +1713,7 @@ func (s *authService) GenerateEnhancedTokenPair(ctx context.Context, user *iface
 	// any user who holds a factor receives a partial response and must call
 	// /v1/auth/mfa/login/verify, whatever the MFA policy says; a user the
 	// policy obliges to hold one and who holds none gets the grace window.
-	if resp, handled, err := s.evaluateMFAForOAuth(ctx, user, deviceInfo, securityCtx); handled {
+	if resp, handled, err := s.evaluateMFAForOAuth(ctx, user, deviceInfo, securityCtx, nativeClient); handled {
 		return resp, err
 	}
 
@@ -2887,6 +2902,14 @@ func (s *authService) repairEmbeddedOAuthLink(ctx context.Context, user *iface.U
 }
 
 func (s *authService) HandleOAuthCallbackWithLinking(ctx context.Context, provider models.OAuthProvider, userInfo map[string]interface{}, oauthTokens *models.OAuthProviderTokens, securityCtx *models.SecurityContext, deviceInfo *models.DeviceInfo) (*models.TokenResponse, error) {
+	return s.handleOAuthCallback(ctx, provider, userInfo, oauthTokens, securityCtx, deviceInfo, false)
+}
+
+func (s *authService) HandleMobileOAuthCallback(ctx context.Context, provider models.OAuthProvider, userInfo map[string]interface{}, securityCtx *models.SecurityContext, deviceInfo *models.DeviceInfo) (*models.TokenResponse, error) {
+	return s.handleOAuthCallback(ctx, provider, userInfo, nil, securityCtx, deviceInfo, true)
+}
+
+func (s *authService) handleOAuthCallback(ctx context.Context, provider models.OAuthProvider, userInfo map[string]interface{}, oauthTokens *models.OAuthProviderTokens, securityCtx *models.SecurityContext, deviceInfo *models.DeviceInfo, nativeClient bool) (*models.TokenResponse, error) {
 	// Before any lookup: a degraded identity store (migration 0010 not run
 	// here) must not run the ownership flow without its constraint.
 	if s.oauthStoreGate != nil && s.oauthStoreGate() {
@@ -3223,7 +3246,7 @@ func (s *authService) HandleOAuthCallbackWithLinking(ctx context.Context, provid
 		}
 	}
 
-	tokenResponse, err := s.GenerateEnhancedTokenPair(ctx, user, deviceInfo, securityCtx)
+	tokenResponse, err := s.generateEnhancedTokenPair(ctx, user, deviceInfo, securityCtx, nativeClient)
 	if err != nil {
 		return nil, err
 	}
@@ -3283,7 +3306,7 @@ func convertUserResponseToAuthModel(userResponse *iface.UserManagementResponse) 
 // A factor the user holds is asked whatever their role and the mfaEnabled
 // switch (see loginFactors); a failed factor read is handled with an error
 // wrapping ErrAuthPolicyUnavailable, never with a full token.
-func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User, deviceInfo *models.DeviceInfo, securityCtx *models.SecurityContext) (*models.TokenResponse, bool, error) {
+func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User, deviceInfo *models.DeviceInfo, securityCtx *models.SecurityContext, nativeClient bool) (*models.TokenResponse, bool, error) {
 	if user == nil {
 		return nil, false, nil
 	}
@@ -3310,6 +3333,8 @@ func (s *authService) evaluateMFAForOAuth(ctx context.Context, user *iface.User,
 			// completion re-check skips OAuth-sourced challenges, and
 			// an OAuth login is never break-glass.
 			Audience: string(s.audience),
+			// Declared by the route, never read from deviceInfo below.
+			NativeClient: nativeClient,
 		}
 		if deviceInfo != nil {
 			in.DeviceID = deviceInfo.DeviceID
