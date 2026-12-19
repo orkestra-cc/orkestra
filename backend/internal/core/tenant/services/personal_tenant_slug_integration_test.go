@@ -138,3 +138,42 @@ func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
 		})
 	}
 }
+
+// A provisioning step that fails after the insert without rolling back
+// (a membership write, a crash) leaves a live self_serve row the
+// personal-tenant predicate never matches. Waiting on it would fail every
+// later call of that user: once it is old enough it is skipped.
+func TestEnsureTenantForUser_SkipsAnAbandonedHalfMadeTenant(t *testing.T) {
+	db, cleanup := newSetupTenantTestDB(t)
+	defer cleanup()
+	_, svc, _, _ := newSetupTenantService(db)
+	svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+		return "Mario Rossi", "", nil
+	})
+	ctx := context.Background()
+	const user = "0193abcd-0003-7abc-8def-000000000003"
+	//tenantscope:allow system: test fixture, a half-provisioned personal tenant left by a failed attempt
+	if _, err := db.Collection(repository.CollTenants).InsertOne(ctx, bson.M{
+		"uuid": "01a00000-0000-7000-8000-00000000abcd", "kind": "external", "status": "active",
+		"name": "Mario Rossi", "slug": "mario-rossi", "ownerUserUUID": user,
+		"signupChannel": "self_serve", "createdAt": time.Now().UTC().Add(-10 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	start := time.Now()
+	tn, err := svc.EnsureTenantForUser(ctx, user)
+	if err != nil {
+		t.Fatalf("EnsureTenantForUser: %v", err)
+	}
+	if tn.Slug == "mario-rossi" {
+		t.Fatalf("got the abandoned row back")
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Errorf("took %v: an abandoned row must not be waited on", waited)
+	}
+	again, err := svc.EnsureTenantForUser(ctx, user)
+	if err != nil || again.UUID != tn.UUID {
+		t.Fatalf("second call = %v, %v; want tenant %s", again, err, tn.UUID)
+	}
+}

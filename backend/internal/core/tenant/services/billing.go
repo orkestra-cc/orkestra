@@ -301,7 +301,12 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 		// deterministic: wait for it to finish rather than move on and
 		// create a second personal tenant — or return a row its own
 		// rollback may still soft-delete.
-		if s.isOwnPersonalSlug(ctx, slug, userUUID) {
+		own, ownErr := s.ownPersonalSlugHolder(ctx, slug, userUUID)
+		if ownErr != nil {
+			// Unknown holder: moving on could create a second tenant.
+			return nil, ownErr
+		}
+		if own != nil && time.Since(own.CreatedAt) < personalTenantAbandonedAfter {
 			if winner, done := s.awaitPersonalTenant(ctx, slug, userUUID); done {
 				if winner != nil {
 					return winner, nil
@@ -311,6 +316,9 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 				return nil, err
 			}
 		}
+		// An older own row the predicate does not match was left half-made
+		// by an attempt that failed after the insert without rolling back:
+		// nobody is finishing it, so its slug is skipped like any other.
 		if attempt+1 >= personalSlugAttempts {
 			return nil, err
 		}
@@ -368,14 +376,29 @@ func personalTenantSlug(base, userUUID string, attempt int) string {
 	return base + "-" + hex.EncodeToString(sum[:4])
 }
 
-// isOwnPersonalSlug reports whether the live tenant holding slug is a
-// personal tenant of userUUID — inserted as self_serve by a concurrent
-// EnsureTenantForUser of the same user.
-func (s *Service) isOwnPersonalSlug(ctx context.Context, slug, userUUID string) bool {
-	holder, _ := s.repo.GetTenantBySlug(ctx, slug)
-	return holder != nil && holder.OwnerUserUUID == userUUID && holder.Kind == models.TenantKindExternal &&
-		holder.SignupChannel == models.SignupChannelSelfServe && !holder.IsCompany
+// ownPersonalSlugHolder returns the live tenant holding slug when it is a
+// personal tenant of userUUID — inserted as self_serve by an
+// EnsureTenantForUser of the same user — and nil when the slug is held by
+// someone else or by no live row.
+func (s *Service) ownPersonalSlugHolder(ctx context.Context, slug, userUUID string) (*models.Tenant, error) {
+	holder, err := s.repo.GetTenantBySlug(ctx, slug)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if holder.OwnerUserUUID == userUUID && holder.Kind == models.TenantKindExternal &&
+		holder.SignupChannel == models.SignupChannelSelfServe && !holder.IsCompany {
+		return holder, nil
+	}
+	return nil, nil
 }
+
+// personalTenantAbandonedAfter is how old an own half-made row must be to
+// be taken as abandoned rather than still being provisioned: provisioning
+// takes well under personalTenantWait.
+const personalTenantAbandonedAfter = time.Minute
 
 // personalTenantWait bounds how long a call that lost the slug race waits
 // for the winner to finish provisioning (KMS key, closure row, membership,
