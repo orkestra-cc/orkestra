@@ -104,7 +104,15 @@ function isAuthEndpoint(url: string): boolean {
 type RefreshResult =
   | { ok: true; accessToken: string; expiresIn: number }
   | { ok: false; retry?: boolean; raced?: boolean };
-let inFlightRefresh: Promise<RefreshResult> | null = null;
+// The rotation in flight, and the session that started it. Only a caller
+// of that same session joins it: refreshOnce's fetch has its own abort, so
+// a sign-out does not stop it, and its answer is the token of the user who
+// left. A caller of the next session that joined it would pass its own
+// session check and store that token. endWorkspaceSession detaches it.
+let inFlightRefresh: {
+  session: number;
+  result: Promise<RefreshResult>;
+} | null = null;
 
 const REFRESH_LOCK_NAME = 'orkestra:auth-refresh';
 
@@ -275,8 +283,11 @@ async function refreshOnce(baseUrl: string): Promise<RefreshResult> {
 }
 
 async function performRefresh(baseUrl: string): Promise<RefreshResult> {
-  if (inFlightRefresh) return inFlightRefresh;
-  inFlightRefresh = (async () => {
+  const session = workspaceSession;
+  if (inFlightRefresh && inFlightRefresh.session === session)
+    return inFlightRefresh.result;
+  let entry: typeof inFlightRefresh = null;
+  const result = (async (): Promise<RefreshResult> => {
     try {
       // refreshOnce never throws, but the lock itself can (an aborted or
       // rejected request). Keep the original contract that performRefresh
@@ -301,12 +312,16 @@ async function performRefresh(baseUrl: string): Promise<RefreshResult> {
     } finally {
       // Clear after the current microtask so concurrent awaiters all see
       // the same result, but a future 401 can kick off a fresh attempt.
+      // Only this rotation's own entry: after a sign-out the slot may
+      // already hold the next session's.
       setTimeout(() => {
-        inFlightRefresh = null;
+        if (inFlightRefresh === entry) inFlightRefresh = null;
       }, 0);
     }
   })();
-  return inFlightRefresh;
+  entry = { session, result };
+  inFlightRefresh = entry;
+  return result;
 }
 
 // Access tokens are rotated BEFORE they expire, not after. The backend's
@@ -467,6 +482,7 @@ let workspaceSession = 0;
 export const endWorkspaceSession = (): void => {
   workspaceSession += 1;
   workspaceCheck = null;
+  inFlightRefresh = null;
 };
 
 export const __resetWorkspaceCheckForTests = (): void => {
