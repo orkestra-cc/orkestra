@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,5 +218,122 @@ func TestEnsureTenantForUser_WaitReportsAFailedRead(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > 2*time.Second {
 		t.Errorf("took %v: a failed read must end the wait at once", waited)
+	}
+}
+
+// A provisioning that rolls back soft-deletes its row, and the unique slug
+// index keeps the slug: five failed first calls of a user leave every slug
+// of the hashed sequence's first five attempts taken. Two first calls that
+// then start together must still ask for the same slugs past those, so the
+// index lets one create the tenant and the other return it. With random
+// slugs past the fifth attempt each call asked for its own, both inserted,
+// and the user owned two personal tenants.
+func TestEnsureTenantForUser_ConcurrentCallsAfterRollbacksCreateOneTenant(t *testing.T) {
+	db, cleanup := newSetupTenantTestDB(t)
+	defer cleanup()
+	_, svc, _, _ := newSetupTenantService(db)
+	svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+		return "Mario Rossi", "", nil
+	})
+	var failing atomic.Bool
+	failing.Store(true)
+	svc.SetOwnerRoleBinder(func(context.Context, string, string, string) error {
+		if failing.Load() {
+			return errors.New("binder down")
+		}
+		// Slow enough that the racers below are all in flight together.
+		time.Sleep(200 * time.Millisecond)
+		return nil
+	})
+	ctx := context.Background()
+	const user = "0193abcd-0004-7abc-8def-000000000004"
+
+	for i := 0; i < 5; i++ {
+		if _, err := svc.EnsureTenantForUser(ctx, user); err == nil {
+			t.Fatalf("failing call %d created a tenant", i)
+		}
+	}
+	//tenantscope:allow system: test assertion counts the rows the rolled-back calls left
+	rolledBack, err := db.Collection(repository.CollTenants).CountDocuments(ctx, bson.M{
+		"ownerUserUUID": user, "deletedAt": bson.M{"$ne": nil},
+	})
+	if err != nil || rolledBack != 5 {
+		t.Fatalf("rolled-back rows = %d, %v; want 5", rolledBack, err)
+	}
+	failing.Store(false)
+
+	const racers = 6
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	got := make([]string, racers)
+	errs := make([]error, racers)
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			tn, err := svc.EnsureTenantForUser(ctx, user)
+			errs[i] = err
+			if tn != nil {
+				got[i] = tn.UUID
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	//tenantscope:allow system: test assertion counts every live tenant the racing user owns
+	owned, err := db.Collection(repository.CollTenants).CountDocuments(ctx, bson.M{
+		"ownerUserUUID": user, "deletedAt": nil,
+	})
+	if err != nil {
+		t.Fatalf("count tenants: %v", err)
+	}
+	if owned != 1 {
+		t.Fatalf("user owns %d live tenants, want 1 (racers got %v)", owned, got)
+	}
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("racer %d: %v", i, err)
+		}
+		if got[i] != got[0] {
+			t.Fatalf("racers got different tenants: %v", got)
+		}
+	}
+}
+
+// A user whose provisioning kept failing — a KMS or authz outage the client
+// retried through — has used up a slug per failed call. The rolled-back
+// slugs are skipped without counting as collisions, so the first call that
+// can succeed still does.
+func TestEnsureTenantForUser_ManyRollbacksDoNotExhaustTheSlugs(t *testing.T) {
+	db, cleanup := newSetupTenantTestDB(t)
+	defer cleanup()
+	_, svc, _, _ := newSetupTenantService(db)
+	svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+		return "Mario Rossi", "", nil
+	})
+	var failing atomic.Bool
+	failing.Store(true)
+	svc.SetOwnerRoleBinder(func(context.Context, string, string, string) error {
+		if failing.Load() {
+			return errors.New("binder down")
+		}
+		return nil
+	})
+	ctx := context.Background()
+	const user = "0193abcd-0005-7abc-8def-000000000005"
+	for i := 0; i < 12; i++ {
+		if _, err := svc.EnsureTenantForUser(ctx, user); err == nil {
+			t.Fatalf("failing call %d created a tenant", i)
+		}
+	}
+	failing.Store(false)
+	tn, err := svc.EnsureTenantForUser(ctx, user)
+	if err != nil {
+		t.Fatalf("EnsureTenantForUser after 12 rollbacks: %v", err)
+	}
+	again, err := svc.EnsureTenantForUser(ctx, user)
+	if err != nil || again.UUID != tn.UUID {
+		t.Fatalf("second call = %v, %v; want tenant %s", again, err, tn.UUID)
 	}
 }

@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -276,6 +275,7 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	// (personalTenantSlug) instead of surfacing the slug error to the caller.
 	base := slugify(name)
 	var t *models.Tenant
+	collisions := 0
 	for attempt := 0; ; attempt++ {
 		slug := personalTenantSlug(base, userUUID, attempt)
 		var err error
@@ -296,18 +296,25 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 		if !errors.Is(err, ErrSlugAlreadyInUse) {
 			return nil, err
 		}
-		// The predicate above misses a winner still being provisioned (its
-		// isCompany=false is written last, below). Its slug is the one this
-		// call asked for, because the first slugs of a user are
-		// deterministic: wait for it to finish rather than move on and
-		// create a second personal tenant — or return a row its own
-		// rollback may still soft-delete.
-		own, ownErr := s.ownPersonalSlugHolder(ctx, slug, userUUID)
-		if ownErr != nil {
+		holder, holderErr := s.repo.GetTenantBySlug(ctx, slug)
+		if holderErr != nil && !errors.Is(holderErr, repository.ErrNotFound) {
 			// Unknown holder: moving on could create a second tenant.
-			return nil, ownErr
+			return nil, holderErr
 		}
-		if own != nil && time.Since(own.CreatedAt) < personalTenantAbandonedAfter {
+		switch {
+		case holder == nil:
+			// No live row holds the slug: a provisioning that rolled back
+			// soft-deleted its row, and the unique index keeps the slug.
+			// Every call of this user meets the same ones in the same
+			// order, so they are skipped together and not counted as
+			// collisions.
+		case isOwnPersonalRow(holder, userUUID) && time.Since(holder.CreatedAt) < personalTenantAbandonedAfter:
+			// The predicate above misses a winner still being provisioned
+			// (its isCompany=false is written last, below). Its slug is the
+			// one this call asked for, because a user's slugs are
+			// deterministic: wait for it to finish rather than move on and
+			// create a second personal tenant — or return a row its own
+			// rollback may still soft-delete.
 			winner, done, waitErr := s.awaitPersonalTenant(ctx, slug, userUUID)
 			if waitErr != nil {
 				// A read failed, or ctx ended: say so, not the slug conflict.
@@ -319,11 +326,17 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 			if winner != nil {
 				return winner, nil
 			}
-			// Rolled back: its slug stays taken; try the next one.
+			// Rolled back: its slug stays taken, like the case above.
+		default:
+			// Another customer's slug, or an older own row the predicate does
+			// not match, left half-made by an attempt that failed after the
+			// insert without rolling back: nobody is finishing it, so its
+			// slug is skipped like any other.
+			collisions++
+			if collisions >= personalSlugCollisions {
+				return nil, err
+			}
 		}
-		// An older own row the predicate does not match was left half-made
-		// by an attempt that failed after the insert without rolling back:
-		// nobody is finishing it, so its slug is skipped like any other.
 		if attempt+1 >= personalSlugAttempts {
 			return nil, err
 		}
@@ -343,28 +356,31 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	return t, nil
 }
 
-// personalSlugAttempts bounds the slug retries of a personal tenant, and
-// personalSlugDeterministic is how many of them are hashed from the user.
-// The rest are random: a provisioning rollback soft-deletes its row but
-// the unique index still holds the slug, so a user whose first slugs were
-// all used up that way would otherwise be stuck.
+// personalSlugAttempts bounds the slugs one call of EnsureTenantForUser
+// asks for, and personalSlugCollisions how many of them may be held by a
+// live row: another customer's, or an own row left half-made. The others
+// are slugs of provisionings that rolled back: the soft-deleted row keeps
+// its slug in the unique index, one per failed call, so a user whose
+// provisioning failed a dozen times (a KMS or authz outage the client
+// retried through) still gets a slug.
 const (
-	personalSlugAttempts      = 8
-	personalSlugDeterministic = 5
+	personalSlugAttempts   = 32
+	personalSlugCollisions = 8
 )
 
 // personalTenantSlug is the slug the attempt-th try at creating userUUID's
 // personal tenant asks for: the plain name first, then the name with a
-// suffix hashed from (userUUID, attempt), then with a random one. A name
-// with nothing to slugify becomes "personal-<suffix>".
+// suffix hashed from (userUUID, attempt). A name with nothing to slugify
+// becomes "personal-<suffix>".
 //
 // The suffix is not the user's UUID prefix: the leading characters of a
 // UUIDv7 are its timestamp, shared by every user created in the same ~65
 // seconds, and that fallback made the third same-name customer of the
-// window fail with a 500. The first ones are not random: two concurrent
-// calls for the same user must ask for the same slugs, so the unique slug
-// index lets one win and the other wait for the winner's row, instead of
-// both creating a tenant.
+// window fail with a 500. It is not random either, at any attempt: two
+// concurrent calls for the same user must ask for the same slugs, so the
+// unique slug index lets one win and the other wait for the winner's row,
+// instead of both creating a tenant. Random suffixes past the fifth attempt
+// did exactly that once earlier rollbacks had used up the first five slugs.
 func personalTenantSlug(base, userUUID string, attempt int) string {
 	if attempt == 0 && base != "" {
 		return base
@@ -372,32 +388,16 @@ func personalTenantSlug(base, userUUID string, attempt int) string {
 	if base == "" {
 		base = "personal"
 	}
-	if attempt >= personalSlugDeterministic {
-		suffix := make([]byte, 4)
-		_, _ = rand.Read(suffix) // crypto/rand.Read does not fail on supported platforms
-		return base + "-" + hex.EncodeToString(suffix)
-	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", userUUID, attempt)))
 	return base + "-" + hex.EncodeToString(sum[:4])
 }
 
-// ownPersonalSlugHolder returns the live tenant holding slug when it is a
-// personal tenant of userUUID — inserted as self_serve by an
-// EnsureTenantForUser of the same user — and nil when the slug is held by
-// someone else or by no live row.
-func (s *Service) ownPersonalSlugHolder(ctx context.Context, slug, userUUID string) (*models.Tenant, error) {
-	holder, err := s.repo.GetTenantBySlug(ctx, slug)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if holder.OwnerUserUUID == userUUID && holder.Kind == models.TenantKindExternal &&
-		holder.SignupChannel == models.SignupChannelSelfServe && !holder.IsCompany {
-		return holder, nil
-	}
-	return nil, nil
+// isOwnPersonalRow reports whether t was inserted as userUUID's personal
+// tenant by an EnsureTenantForUser of the same user (self_serve), whether
+// or not its provisioning has finished.
+func isOwnPersonalRow(t *models.Tenant, userUUID string) bool {
+	return t.OwnerUserUUID == userUUID && t.Kind == models.TenantKindExternal &&
+		t.SignupChannel == models.SignupChannelSelfServe && !t.IsCompany
 }
 
 // personalTenantAbandonedAfter is how old an own half-made row must be to
