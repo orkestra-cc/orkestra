@@ -1337,9 +1337,9 @@ And a public endpoint that completes a login after a partial response:
 
 | Method | Path | Gate | Purpose |
 |---|---|---|---|
-| POST | `/v1/auth/{tier}/mfa/login/verify` | none (uses `challengeId`) | Complete a login by validating TOTP/backup; mints full token pair with `amr:[source,otp]`. Re-checks the password policy first — see the completion re-check below. Refresh token as cookie, and in the body when the challenge was opened from `ios`/`android` (the platform its sign-in recorded) |
+| POST | `/v1/auth/{tier}/mfa/login/verify` | none (uses `challengeId`) | Complete a login by validating TOTP/backup; mints full token pair with `amr:[source,otp]`. Re-checks the password policy first — see the completion re-check below |
 | POST | `/v1/auth/{tier}/mfa/webauthn/login/begin` | none (uses `loginChallengeId`) | Begin a passkey assertion to satisfy a paused login |
-| POST | `/v1/auth/{tier}/mfa/webauthn/login/finish` | none (uses both challenge ids) | Finish a passkey assertion; mints full token pair with `amr:[source, otp, webauthn]`. Same completion re-check, and the same refresh-token rule |
+| POST | `/v1/auth/{tier}/mfa/webauthn/login/finish` | none (uses both challenge ids) | Finish a passkey assertion; mints full token pair with `amr:[source, otp, webauthn]`. Same completion re-check |
 
 **Completion re-check (both endpoints).** A login paused for MFA must still be an *allowed* login when its second factor lands — otherwise turning `passwordLoginEnabled{Admin,Client}` off leaves every in-flight password login able to complete for the next five minutes. `MFAChallenge` therefore carries `Audience` (`"operator"`/`"client"`, stamped by both producers) and `BreakGlassUsed` (whether the *initial* check was rescued by the operator break-glass — audit context only, never a standing permission), and `recheckPasswordChallenge` (`handlers/mfa_handler.go`, shared by `LoginVerify` and `LoginFinish`) re-evaluates `PasswordLoginDecision` **before** the factor is verified — so a disabled login can neither burn attempt budget nor probe factor state:
 

@@ -975,12 +975,6 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 	resp.Body.SessionID = tokens.SessionID
 	resp.Body.DeviceID = tokens.DeviceID
 	resp.Body.User = tokens.User
-	// A challenge opened by a native app (the mobile ID-token sign-in, for
-	// one) completes for that app: it renews from the body, as the sign-in
-	// it continues would have.
-	if isNativePlatform(ch.Platform) {
-		resp.Body.RefreshToken = tokens.RefreshToken
-	}
 	return resp, nil
 }
 
