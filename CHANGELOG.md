@@ -4,6 +4,53 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.13.1] - 2026-12-19
+
+### Bug fixes
+
+- **(console)** A sign-out drops the access token of the user who left ([0ddadde](https://github.com/orkestra-cc/orkestra/commit/0ddadde3fc3f65147dbacca802d53c7b6f3d471f))
+- **(console)** A token rotation and a held prompt belong to the session that started them ([e15a3d9](https://github.com/orkestra-cc/orkestra/commit/e15a3d970d1b24db603a1194034ef4462c026714))
+- **(auth)** A native app that completes a sign-in challenge gets its refresh token ([4ce5ccf](https://github.com/orkestra-cc/orkestra/commit/4ce5ccf6d6378041bfdb83f3f28cbeacafbb7d24))
+- **(auth)** Name the TOTP issuer after the environment and the host ([56e8787](https://github.com/orkestra-cc/orkestra/commit/56e87874dcbadd5ed50e558792048534dd9b068f))
+- **(auth)** Close the last paths that could skip a held second factor ([42dc4f4](https://github.com/orkestra-cc/orkestra/commit/42dc4f42130d5ba29e4c78a4919f44bcf01e11a6))
+- **(auth)** A user who holds a second factor cannot sign in with a PIN ([737d060](https://github.com/orkestra-cc/orkestra/commit/737d060e74ba696fb3c05143fd348d9fb2e7a5f5))
+- **(console)** Security summary follows factor changes, MFA texts say what sign-in does ([a9f29c9](https://github.com/orkestra-cc/orkestra/commit/a9f29c9ac389b0c0bfc0ef54c4bbb1f1243a5e9b))
+- **(auth)** Ask an enrolled second factor at every sign-in ([ca4c0a7](https://github.com/orkestra-cc/orkestra/commit/ca4c0a72b093625c768ed55bffca4420bd431b9e))
+- **(deps)** Bump ws, cross-spawn and react-router in both frontends ([2eb6fda](https://github.com/orkestra-cc/orkestra/commit/2eb6fdaccca891dde27f49a895048e773c1e5294))
+- **(authz)** Cedar denies when the system role cannot be read ([8848d4d](https://github.com/orkestra-cc/orkestra/commit/8848d4d0f8f820cb4e3e11dd323ec8b43f996e43))
+- **(console)** Read 'v1/auth/…' as tenant-agnostic, so Logout never waits on the re-check ([9a25e5a](https://github.com/orkestra-cc/orkestra/commit/9a25e5a491aa5f105f4c9673502665edaa81df6f))
+- **(console)** Offer the tenant purge and plan change to an administrator with no workspace ([00df9e9](https://github.com/orkestra-cc/orkestra/commit/00df9e9b6ac31481305ee04d97cda1aba6816680))
+- **(console)** Give the workspace re-check a deadline, and hold only tenant requests ([32092ee](https://github.com/orkestra-cc/orkestra/commit/32092ee4d602bfcc426db2513317452b3a517e53))
+- **(authz)** Accept a platform administrator's invite under Cedar enforce ([0f8311c](https://github.com/orkestra-cc/orkestra/commit/0f8311ca74043f344bf29d58ee9a0b8f50ba9602))
+- **(authz)** Refuse, uncached, when the system role cannot be read ([5c10d81](https://github.com/orkestra-cc/orkestra/commit/5c10d810886d365e8f20bb82900a4747448f0ea9))
+- **(console)** Drop a token rotation that lands after the sign-out ([68f72d0](https://github.com/orkestra-cc/orkestra/commit/68f72d0d67944a5bb68257412e300051284c7efb))
+- **(console)** Bind the workspace re-check to the session that started it ([524d333](https://github.com/orkestra-cc/orkestra/commit/524d3330c0af5688e76b36e6fef5979ba0e5b9dd))
+- **(console)** Send a held request to the tenant it was issued for, or not at all ([70abb60](https://github.com/orkestra-cc/orkestra/commit/70abb601d32d98d6e758554fd9f5c93bb2967aa5))
+- **(auth)** Release every reservation of a right password, in any order ([fc6034c](https://github.com/orkestra-cc/orkestra/commit/fc6034c5a8f93ca096c56b5156cabc69bd17b08c))
+- **(authz)** Send an empty grantable/revocable role list as [] ([c1aaabe](https://github.com/orkestra-cc/orkestra/commit/c1aaabe5d37fce36335b8a1897b3516170169322))
+
+### Reverts
+
+- **(auth)** A native app that completes a sign-in challenge gets its refresh token ([9c54af7](https://github.com/orkestra-cc/orkestra/commit/9c54af7458f81e1bfbcc1f963d48398c95efc678))
+
+### Documentation
+
+- **(auth)** Comments follow the held-factor rule ([b8f1d86](https://github.com/orkestra-cc/orkestra/commit/b8f1d861f57ea35f1f8cc8053feaaeec86beb4a7))
+
+### Tests
+
+- **(auth)** A sign-in challenge completes with the refresh token only in the HttpOnly cookie ([a3fdaba](https://github.com/orkestra-cc/orkestra/commit/a3fdaba0635d5d409530e9b72820d4527c0f0da2))
+- **(console)** An answer that lands after the sign-out never ends the next session ([41deea3](https://github.com/orkestra-cc/orkestra/commit/41deea31ca74d5fae24d4e4fea64c6dbaba5d1c4))
+- **(console)** The plan change is offered to an administrator with no workspace ([3aa9178](https://github.com/orkestra-cc/orkestra/commit/3aa91783271ab1b0b5e7292cc0a901dfa1bbceb3))
+
+### Build
+
+- **(deps)** Bump vite to 7.3.8 in frontend-client ([ab563ac](https://github.com/orkestra-cc/orkestra/commit/ab563ac8fb99221d42f25c061cf2742edc493c89))
+
+### Chores
+
+- **(sync)** Absorb main after the v0.13.0 promotion ([af14e78](https://github.com/orkestra-cc/orkestra/commit/af14e789b385d36e8102a56f0b3164835601aff2))
+
 ## [0.13.0] - 2026-12-18
 
 ### ⚠️ Breaking Changes
