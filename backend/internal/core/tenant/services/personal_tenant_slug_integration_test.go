@@ -1,0 +1,120 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/orkestra/backend/internal/core/tenant/repository"
+	"go.mongodb.org/mongo-driver/bson"
+)
+
+// Personal tenants take their slug from the customer's name, and names
+// repeat. The fallback used to append the first 8 characters of the user's
+// UUID, which for a UUIDv7 are its timestamp: every user created within the
+// same ~65 seconds shares them. From the third customer with the same name
+// created in that window the slug collided, the creation failed with
+// ErrSlugAlreadyInUse, and POST /v1/me/subscriptions answered 500.
+func TestEnsureTenantForUser_SameNameSameMinuteGetsDistinctSlugs(t *testing.T) {
+	for _, name := range []string{"Mario Rossi", "李雷"} { // the second slugifies to ""
+		t.Run(name, func(t *testing.T) {
+			db, cleanup := newSetupTenantTestDB(t)
+			defer cleanup()
+			_, svc, _, _ := newSetupTenantService(db)
+			svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+				return name, "", nil
+			})
+			ctx := context.Background()
+
+			// UUIDv7s minted in the same minute: same first 8 characters.
+			slugs := map[string]string{}
+			for i := 1; i <= 4; i++ {
+				userUUID := fmt.Sprintf("0193abcd-%04x-7abc-8def-%012x", i, i)
+				tn, err := svc.EnsureTenantForUser(ctx, userUUID)
+				if err != nil {
+					t.Fatalf("user %d: EnsureTenantForUser: %v", i, err)
+				}
+				if prev, dup := slugs[tn.Slug]; dup {
+					t.Fatalf("user %d got slug %q, already given to %s", i, tn.Slug, prev)
+				}
+				slugs[tn.Slug] = userUUID
+				if strings.Contains(tn.Slug, "0193abcd") {
+					t.Errorf("user %d: slug %q carries the UUID's timestamp", i, tn.Slug)
+				}
+
+				// Idempotent: the same user gets the same tenant back.
+				again, err := svc.EnsureTenantForUser(ctx, userUUID)
+				if err != nil || again.UUID != tn.UUID {
+					t.Fatalf("user %d: second call = %v, %v; want tenant %s", i, again, err, tn.UUID)
+				}
+			}
+			if name == "Mario Rossi" {
+				if _, ok := slugs["mario-rossi"]; !ok {
+					t.Errorf("slugs = %v, want the first customer to keep the plain name", slugs)
+				}
+			}
+		})
+	}
+}
+
+// Two first requests of the same user race, with the plain slug free or
+// already taken by another customer. Both must ask for the same slugs, so
+// the unique index lets one create the tenant and the other return it —
+// not two tenants, and not an error.
+func TestEnsureTenantForUser_ConcurrentCallsCreateOneTenant(t *testing.T) {
+	for _, nameTaken := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nameTaken=%v", nameTaken), func(t *testing.T) {
+			db, cleanup := newSetupTenantTestDB(t)
+			defer cleanup()
+			_, svc, _, _ := newSetupTenantService(db)
+			svc.SetUserDisplayResolver(func(context.Context, string) (string, string, error) {
+				return "Mario Rossi", "", nil
+			})
+			ctx := context.Background()
+			if nameTaken {
+				if _, err := svc.EnsureTenantForUser(ctx, "0193abcd-0001-7abc-8def-000000000001"); err != nil {
+					t.Fatalf("first customer: %v", err)
+				}
+			}
+
+			const user = "0193abcd-0002-7abc-8def-000000000002"
+			const racers = 6
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			got := make([]string, racers)
+			errs := make([]error, racers)
+			for i := 0; i < racers; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					<-start
+					tn, err := svc.EnsureTenantForUser(ctx, user)
+					errs[i] = err
+					if tn != nil {
+						got[i] = tn.UUID
+					}
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("racer %d: %v", i, err)
+				}
+				if got[i] != got[0] {
+					t.Fatalf("racers got different tenants: %v", got)
+				}
+			}
+			//tenantscope:allow system: test assertion counts every tenant the racing user owns
+			owned, err := db.Collection(repository.CollTenants).CountDocuments(ctx, bson.M{"ownerUserUUID": user})
+			if err != nil {
+				t.Fatalf("count tenants: %v", err)
+			}
+			if owned != 1 {
+				t.Fatalf("user owns %d tenants, want 1", owned)
+			}
+		})
+	}
+}

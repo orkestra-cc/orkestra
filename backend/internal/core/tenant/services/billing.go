@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -266,34 +268,47 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	if name == "" {
 		name = "Personal Workspace"
 	}
-	slug := slugify(name)
-	if slug == "" {
-		slug = "personal-" + uuid.Must(uuid.NewV7()).String()[:8]
-	}
-	// Reserve a unique slug — personal-tenant names collide constantly
-	// (every "Mario Rossi" produces the same slug), so we fall through
-	// to a userUUID-suffixed variant on first conflict instead of
-	// surfacing the slug error to the caller.
-	if existing, _ := s.repo.GetTenantBySlug(ctx, slug); existing != nil {
-		slug = slug + "-" + userUUID[:8]
-	}
-
-	input := models.CreateTenantInput{
-		Name: name,
-		Slug: slug,
-		Kind: models.TenantKindExternal,
-	}
-	t, err := s.CreateTenant(ctx, userUUID, input)
-	if err != nil {
+	// Personal-tenant names collide constantly (every "Mario Rossi"
+	// produces the same slug), so a taken slug is retried with a suffix
+	// (personalTenantSlug) instead of surfacing the slug error to the caller.
+	base := slugify(name)
+	var t *models.Tenant
+	for attempt := 0; ; attempt++ {
+		slug := personalTenantSlug(base, userUUID, attempt)
+		var err error
+		// Inserted as self_serve, so a concurrent call of the same user
+		// that loses the slug race recognises the row below.
+		t, err = s.provisionTenant(ctx, userUUID, uuid.Must(uuid.NewV7()).String(), models.CreateTenantInput{
+			Name: name,
+			Slug: slug,
+			Kind: models.TenantKindExternal,
+		}, models.SignupChannelSelfServe)
+		if err == nil {
+			break
+		}
 		// Concurrent caller may have raced past us; re-read the predicate.
 		if existing, lookupErr := s.findPersonalTenant(ctx, userUUID); lookupErr == nil && existing != nil {
 			return existing, nil
 		}
-		return nil, err
+		if !errors.Is(err, ErrSlugAlreadyInUse) {
+			return nil, err
+		}
+		// The predicate above misses a winner still being provisioned (its
+		// isCompany=false is written below). Its slug is the one this call
+		// asked for, because the slugs of a user are deterministic: return
+		// it rather than move on and create a second personal tenant.
+		if holder, _ := s.repo.GetTenantBySlug(ctx, slug); holder != nil &&
+			holder.OwnerUserUUID == userUUID && holder.Kind == models.TenantKindExternal &&
+			holder.SignupChannel == models.SignupChannelSelfServe && !holder.IsCompany {
+			return holder, nil
+		}
+		if attempt+1 >= personalSlugAttempts {
+			return nil, err
+		}
 	}
-	// CreateTenant stamped SignupChannel=sales_assisted (the default for
-	// kind=external). Personal tenants are self-serve — overwrite both
-	// fields so the personal-tenant predicate matches on subsequent
+	// isCompany is omitempty on the model, so the insert leaves it out and
+	// the personal-tenant predicate (isCompany: false) would not match.
+	// Write both fields explicitly so it matches on subsequent
 	// EnsureTenantForUser calls.
 	if err := s.repo.UpdateTenant(ctx, t.UUID, bson.M{
 		"signupChannel": models.SignupChannelSelfServe,
@@ -304,6 +319,34 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	t.SignupChannel = models.SignupChannelSelfServe
 	t.IsCompany = false
 	return t, nil
+}
+
+// personalSlugAttempts bounds the slug retries of a personal tenant: a
+// collision on 32 hashed bits is already rare, so a run of them means
+// something other than chance is wrong.
+const personalSlugAttempts = 5
+
+// personalTenantSlug is the slug the attempt-th try at creating userUUID's
+// personal tenant asks for: the plain name first, then the name with a
+// suffix hashed from (userUUID, attempt). A name with nothing to slugify
+// becomes "personal-<suffix>".
+//
+// The suffix is not the user's UUID prefix: the leading characters of a
+// UUIDv7 are its timestamp, shared by every user created in the same ~65
+// seconds, and that fallback made the third same-name customer of the
+// window fail with a 500. It is not random either: two concurrent calls
+// for the same user must ask for the same slugs, so the unique slug index
+// lets one win and the other re-read the winner's row, instead of both
+// creating a tenant.
+func personalTenantSlug(base, userUUID string, attempt int) string {
+	if attempt == 0 && base != "" {
+		return base
+	}
+	if base == "" {
+		base = "personal"
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", userUUID, attempt)))
+	return base + "-" + hex.EncodeToString(sum[:4])
 }
 
 // findPersonalTenant returns the tenant matching the canonical personal-tenant

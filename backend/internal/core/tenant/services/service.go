@@ -685,6 +685,15 @@ func (s *Service) CreateTenant(ctx context.Context, ownerUUID string, input mode
 }
 
 func (s *Service) createTenantWithUUID(ctx context.Context, ownerUUID, tenantUUID string, input models.CreateTenantInput) (*models.Tenant, error) {
+	return s.provisionTenant(ctx, ownerUUID, tenantUUID, input, "")
+}
+
+// provisionTenant is createTenantWithUUID with the signup channel the row is
+// inserted with: empty means the kind's default. EnsureTenantForUser passes
+// self_serve so the personal-tenant predicate matches from the insert on,
+// and a concurrent call that loses the slug race finds the winner's row
+// instead of creating a second one.
+func (s *Service) provisionTenant(ctx context.Context, ownerUUID, tenantUUID string, input models.CreateTenantInput, signupChannel string) (*models.Tenant, error) {
 	slug := slugify(input.Slug)
 	if slug == "" {
 		slug = slugify(input.Name)
@@ -741,6 +750,9 @@ func (s *Service) createTenantWithUUID(ctx context.Context, ownerUUID, tenantUUI
 	sigChan := models.SignupChannelSeeded
 	if kind == models.TenantKindExternal {
 		sigChan = models.SignupChannelSalesAssisted
+	}
+	if signupChannel != "" {
+		sigChan = signupChannel
 	}
 
 	t := &models.Tenant{
