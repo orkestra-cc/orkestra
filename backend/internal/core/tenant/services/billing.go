@@ -2,9 +2,13 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/orkestra/backend/internal/core/tenant/models"
@@ -229,8 +233,9 @@ func (s *Service) buildBillingParty(ctx context.Context, t *models.Tenant) *ifac
 //
 // Idempotent at the service level: a second call for the same user returns
 // the existing tenant. Two concurrent calls may both pass the lookup and
-// both attempt to create — the slug-uniqueness index breaks the tie, the
-// loser re-reads the personal-tenant predicate and returns the winner's row.
+// both attempt to create — the slug-uniqueness index breaks the tie, and the
+// loser waits for the winner to finish provisioning (awaitPersonalTenant)
+// and returns its row, or moves to the next slug if the winner rolled back.
 func (s *Service) EnsureTenantForUser(ctx context.Context, userUUID string) (*iface.Tenant, error) {
 	t, err := s.ensureTenantForUserModel(ctx, userUUID)
 	if err != nil {
@@ -266,34 +271,66 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	if name == "" {
 		name = "Personal Workspace"
 	}
-	slug := slugify(name)
-	if slug == "" {
-		slug = "personal-" + uuid.Must(uuid.NewV7()).String()[:8]
-	}
-	// Reserve a unique slug — personal-tenant names collide constantly
-	// (every "Mario Rossi" produces the same slug), so we fall through
-	// to a userUUID-suffixed variant on first conflict instead of
-	// surfacing the slug error to the caller.
-	if existing, _ := s.repo.GetTenantBySlug(ctx, slug); existing != nil {
-		slug = slug + "-" + userUUID[:8]
-	}
-
-	input := models.CreateTenantInput{
-		Name: name,
-		Slug: slug,
-		Kind: models.TenantKindExternal,
-	}
-	t, err := s.CreateTenant(ctx, userUUID, input)
-	if err != nil {
+	// Personal-tenant names collide constantly (every "Mario Rossi"
+	// produces the same slug), so a taken slug is retried with a suffix
+	// (personalTenantSlug) instead of surfacing the slug error to the caller.
+	base := slugify(name)
+	var t *models.Tenant
+	for attempt := 0; ; attempt++ {
+		slug := personalTenantSlug(base, userUUID, attempt)
+		var err error
+		// Inserted as self_serve, so a concurrent call of the same user
+		// that loses the slug race recognises the row below.
+		t, err = s.provisionTenant(ctx, userUUID, uuid.Must(uuid.NewV7()).String(), models.CreateTenantInput{
+			Name: name,
+			Slug: slug,
+			Kind: models.TenantKindExternal,
+		}, models.SignupChannelSelfServe)
+		if err == nil {
+			break
+		}
 		// Concurrent caller may have raced past us; re-read the predicate.
 		if existing, lookupErr := s.findPersonalTenant(ctx, userUUID); lookupErr == nil && existing != nil {
 			return existing, nil
 		}
-		return nil, err
+		if !errors.Is(err, ErrSlugAlreadyInUse) {
+			return nil, err
+		}
+		// The predicate above misses a winner still being provisioned (its
+		// isCompany=false is written last, below). Its slug is the one this
+		// call asked for, because the first slugs of a user are
+		// deterministic: wait for it to finish rather than move on and
+		// create a second personal tenant — or return a row its own
+		// rollback may still soft-delete.
+		own, ownErr := s.ownPersonalSlugHolder(ctx, slug, userUUID)
+		if ownErr != nil {
+			// Unknown holder: moving on could create a second tenant.
+			return nil, ownErr
+		}
+		if own != nil && time.Since(own.CreatedAt) < personalTenantAbandonedAfter {
+			winner, done, waitErr := s.awaitPersonalTenant(ctx, slug, userUUID)
+			if waitErr != nil {
+				// A read failed, or ctx ended: say so, not the slug conflict.
+				return nil, waitErr
+			}
+			if !done {
+				return nil, err
+			}
+			if winner != nil {
+				return winner, nil
+			}
+			// Rolled back: its slug stays taken; try the next one.
+		}
+		// An older own row the predicate does not match was left half-made
+		// by an attempt that failed after the insert without rolling back:
+		// nobody is finishing it, so its slug is skipped like any other.
+		if attempt+1 >= personalSlugAttempts {
+			return nil, err
+		}
 	}
-	// CreateTenant stamped SignupChannel=sales_assisted (the default for
-	// kind=external). Personal tenants are self-serve — overwrite both
-	// fields so the personal-tenant predicate matches on subsequent
+	// isCompany is omitempty on the model, so the insert leaves it out and
+	// the personal-tenant predicate (isCompany: false) would not match.
+	// Write both fields explicitly so it matches on subsequent
 	// EnsureTenantForUser calls.
 	if err := s.repo.UpdateTenant(ctx, t.UUID, bson.M{
 		"signupChannel": models.SignupChannelSelfServe,
@@ -304,6 +341,107 @@ func (s *Service) ensureTenantForUserModel(ctx context.Context, userUUID string)
 	t.SignupChannel = models.SignupChannelSelfServe
 	t.IsCompany = false
 	return t, nil
+}
+
+// personalSlugAttempts bounds the slug retries of a personal tenant, and
+// personalSlugDeterministic is how many of them are hashed from the user.
+// The rest are random: a provisioning rollback soft-deletes its row but
+// the unique index still holds the slug, so a user whose first slugs were
+// all used up that way would otherwise be stuck.
+const (
+	personalSlugAttempts      = 8
+	personalSlugDeterministic = 5
+)
+
+// personalTenantSlug is the slug the attempt-th try at creating userUUID's
+// personal tenant asks for: the plain name first, then the name with a
+// suffix hashed from (userUUID, attempt), then with a random one. A name
+// with nothing to slugify becomes "personal-<suffix>".
+//
+// The suffix is not the user's UUID prefix: the leading characters of a
+// UUIDv7 are its timestamp, shared by every user created in the same ~65
+// seconds, and that fallback made the third same-name customer of the
+// window fail with a 500. The first ones are not random: two concurrent
+// calls for the same user must ask for the same slugs, so the unique slug
+// index lets one win and the other wait for the winner's row, instead of
+// both creating a tenant.
+func personalTenantSlug(base, userUUID string, attempt int) string {
+	if attempt == 0 && base != "" {
+		return base
+	}
+	if base == "" {
+		base = "personal"
+	}
+	if attempt >= personalSlugDeterministic {
+		suffix := make([]byte, 4)
+		_, _ = rand.Read(suffix) // crypto/rand.Read does not fail on supported platforms
+		return base + "-" + hex.EncodeToString(suffix)
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", userUUID, attempt)))
+	return base + "-" + hex.EncodeToString(sum[:4])
+}
+
+// ownPersonalSlugHolder returns the live tenant holding slug when it is a
+// personal tenant of userUUID — inserted as self_serve by an
+// EnsureTenantForUser of the same user — and nil when the slug is held by
+// someone else or by no live row.
+func (s *Service) ownPersonalSlugHolder(ctx context.Context, slug, userUUID string) (*models.Tenant, error) {
+	holder, err := s.repo.GetTenantBySlug(ctx, slug)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if holder.OwnerUserUUID == userUUID && holder.Kind == models.TenantKindExternal &&
+		holder.SignupChannel == models.SignupChannelSelfServe && !holder.IsCompany {
+		return holder, nil
+	}
+	return nil, nil
+}
+
+// personalTenantAbandonedAfter is how old an own half-made row must be to
+// be taken as abandoned rather than still being provisioned: provisioning
+// takes well under personalTenantWait.
+const personalTenantAbandonedAfter = time.Minute
+
+// personalTenantWait bounds how long a call that lost the slug race waits
+// for the winner to finish provisioning (KMS key, closure row, membership,
+// owner binding).
+const personalTenantWait = 5 * time.Second
+
+// awaitPersonalTenant waits for the concurrent call holding slug to finish.
+// done=true with the tenant once the personal-tenant predicate matches, or
+// with nil when the winner rolled back (no live row holds the slug any
+// more); done=false when the wait ran out. A read that fails, or ctx
+// ending, returns that error at once: it must not read as a slug conflict
+// at the end of the wait.
+func (s *Service) awaitPersonalTenant(ctx context.Context, slug, userUUID string) (*models.Tenant, bool, error) {
+	deadline := time.Now().Add(personalTenantWait)
+	for {
+		t, err := s.findPersonalTenant(ctx, userUUID)
+		if err != nil {
+			return nil, false, err
+		}
+		if t != nil {
+			return t, true, nil
+		}
+		_, err = s.repo.GetTenantBySlug(ctx, slug)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if time.Now().After(deadline) {
+			return nil, false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // findPersonalTenant returns the tenant matching the canonical personal-tenant

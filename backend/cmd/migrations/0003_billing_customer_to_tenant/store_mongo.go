@@ -348,11 +348,14 @@ func fatturaPABSON(p *migrator.FatturaPAProfile) bson.M {
 	return doc
 }
 
-// shortID returns the first 8 chars of a UUID-like string for slug purposes,
-// or the whole string when shorter than 8 chars.
+// shortID returns the last 12 chars of a UUID-like string for slug
+// purposes, or the whole string when shorter. The tail of a UUIDv7 is
+// random; its head is the timestamp, shared by every tenant minted in the
+// same ~65 seconds, which made the second customer of a run collide on the
+// unique slug index.
 func shortID(s string) string {
-	if len(s) <= 8 {
+	if len(s) <= 12 {
 		return s
 	}
-	return s[:8]
+	return s[len(s)-12:]
 }
