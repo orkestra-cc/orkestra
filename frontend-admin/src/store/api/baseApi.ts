@@ -235,7 +235,7 @@ async function underRefreshLock<T>(send: () => Promise<T>): Promise<T> {
 // on the cookie's user ahead of the bearer and clears the cookie. The cookie
 // is whoever signed in last, in any tab: when B signs in while A's Logout
 // waits for the lock — or before it, and B's announcement has not reached
-// A's tab yet — A's sign-out would end B's session and clear B's cookie (B5).
+// A's tab yet — A's sign-out would end B's session and clear B's cookie.
 // So the sign-out asks, under the lock it is sent under, whose cookie it is:
 // GET /v1/auth/session reads it without rotating it. Someone else's: the
 // sign-out goes without cookies (`credentials: 'omit'`, so the clearing

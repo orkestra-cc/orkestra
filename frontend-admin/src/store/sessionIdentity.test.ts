@@ -511,7 +511,7 @@ describe('session identity', () => {
     });
   });
 
-  describe("B5 — A's sign-out ends A's session, not the one B signed in since", () => {
+  describe("A's sign-out ends A's session, not the one B signed in since", () => {
     // One cookie jar for every tab, and a backend that, like LogoutHTTP,
     // acts on the cookie's user ahead of the bearer and clears the cookie.
     // A request sent with `credentials: 'omit'` carries no cookie and the
