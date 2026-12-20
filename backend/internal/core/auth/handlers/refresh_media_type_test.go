@@ -215,9 +215,9 @@ func (s *logoutRecordingService) TerminateCurrentSession(context.Context, string
 }
 
 // allDevices is honoured only from a parsed application/json body. Any other
-// body is ignored — not refused with an error: both consoles log out with no
-// body (the client console with no Content-Type at all), and logout stays
-// idempotent. Ignoring it is what keeps a cross-site text/plain form from
+// body is ignored — not refused with an error: the consoles' ordinary logout
+// sends no body (the client console no Content-Type at all), and logout
+// stays idempotent. Ignoring it is what keeps a cross-site text/plain form from
 // signing a victim out of every device.
 func TestLogoutBody_AllDevicesOnlyFromAJSONMediaType(t *testing.T) {
 	cases := []struct {

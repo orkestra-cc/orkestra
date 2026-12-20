@@ -1431,9 +1431,10 @@ func (h *AuthHandler) LogoutHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Logout options come from a JSON body only (requestBodyIsJSON, ADR-0025
-	// D2). Any other body is ignored rather than refused: both consoles log
-	// out with no body, and a cross-site text/plain form must not be able to
-	// ask for allDevices.
+	// D2). Any other body is ignored rather than refused: the consoles'
+	// ordinary logout sends no body (the operator console's all-devices
+	// logout sends JSON), and a cross-site text/plain form must not be able
+	// to ask for allDevices.
 	var req LogoutRequest
 	if requestBodyIsJSON(r) {
 		_ = json.NewDecoder(r.Body).Decode(&req) // Ignore errors, use defaults

@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/services"
@@ -189,6 +190,14 @@ func TestRefreshTokenChannel_EveryIssuingRoute(t *testing.T) {
 				if rec.Code != http.StatusOK {
 					t.Fatalf("status %d (%s)", rec.Code, rec.Body.String())
 				}
+				// The same attributes the web callback writes for this tier.
+				for _, c := range rec.Result().Cookies() {
+					if c.Name == "orkestra_cookie" && c.Value != "" {
+						if c.Domain != "console.example" || !c.Secure || c.Path != "/" || c.MaxAge != int((7*24*time.Hour).Seconds()) {
+							t.Fatalf("mobile refresh cookie = %+v, want the operator tier's domain, Secure, Path=/ and refresh TTL", c)
+						}
+					}
+				}
 				return issuedFromRecorder(rec)
 			},
 		})
@@ -339,7 +348,35 @@ func funcName(fd *ast.FuncDecl) string {
 // and how a logout names the session. Nothing else may.
 var refreshTokenFieldAllowed = map[string]bool{
 	"RefreshTokenRequest": true, // POST /refresh-cookie, /refresh body
-	"LogoutRequest":       true, // deprecated Huma logout, mounted nowhere
+	"LogoutRequest":       true, // logout options; LogoutHTTP reads allDevices from it
+}
+
+// tokenCarrierTypes are service-side types that hold a refresh token. A wire
+// struct may not embed or reference one: TokenResponse's own JSON tag would
+// put the token back in the body (the /refresh-cookie bug ADR-0025 closes).
+var tokenCarrierTypes = map[string]bool{"TokenResponse": true, "TokenPair": true}
+
+// refersToTokenCarrier reports whether a field type expression names one of
+// tokenCarrierTypes (bare, qualified, pointer, slice or map element).
+func refersToTokenCarrier(expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Ident:
+			if tokenCarrierTypes[x.Name] {
+				found = true
+			}
+		case *ast.SelectorExpr:
+			if tokenCarrierTypes[x.Sel.Name] {
+				found = true
+			}
+			return false
+		case *ast.StructType:
+			return false // a nested struct is scanned on its own
+		}
+		return !found
+	})
+	return found
 }
 
 func TestRefreshTokenChannel_NoWireTypeCarriesARefreshToken(t *testing.T) {
@@ -363,17 +400,33 @@ func TestRefreshTokenChannel_NoWireTypeCarriesARefreshToken(t *testing.T) {
 					}
 					return false
 				case *ast.StructType:
+					if refreshTokenFieldAllowed[owner] {
+						return true
+					}
 					for _, f := range x.Fields.List {
-						if f.Tag == nil {
+						if refersToTokenCarrier(f.Type) {
+							offences = append(offences, fset.Position(f.Pos()).String()+" in "+owner+" (references a token-carrying type)")
 							continue
 						}
-						tag, err := strconv.Unquote(f.Tag.Value)
-						if err != nil {
-							continue
+						// The wire name: the json tag's when set, else the Go
+						// name encoding/json falls back to.
+						var names []string
+						for _, id := range f.Names {
+							names = append(names, id.Name)
 						}
-						name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
-						if isRefreshTokenKey(name) && !refreshTokenFieldAllowed[owner] {
-							offences = append(offences, fset.Position(f.Pos()).String()+" in "+owner)
+						if f.Tag != nil {
+							if tag, err := strconv.Unquote(f.Tag.Value); err == nil {
+								if jsonName, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ","); jsonName != "" && jsonName != "-" {
+									names = []string{jsonName}
+								} else if jsonName == "-" {
+									names = nil
+								}
+							}
+						}
+						for _, name := range names {
+							if isRefreshTokenKey(name) {
+								offences = append(offences, fset.Position(f.Pos()).String()+" in "+owner)
+							}
 						}
 					}
 				}
@@ -424,7 +477,12 @@ func TestRefreshTokenChannel_EveryCookieIssuerIsWalked(t *testing.T) {
 				case *ast.SelectorExpr:
 					callee = fn.Sel.Name
 				}
-				if callee == "buildRefreshCookie" || callee == "SetRefreshTokenCookie" {
+				// Every cookie writer of the two packages: a refresh cookie
+				// written through SetSecureCookie or http.SetCookie must be
+				// in the walk too. (The OAuth state cookie goes through
+				// Header().Add, and is not a refresh token.)
+				switch callee {
+				case "buildRefreshCookie", "SetRefreshTokenCookie", "SetSecureCookie", "SetCookie":
 					found[funcName(fd)] = true
 				}
 				return true
