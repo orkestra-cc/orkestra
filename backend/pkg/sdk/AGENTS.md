@@ -83,8 +83,9 @@ The SDK is on the path to v1.0 publication. Until then:
   module are serialised (concurrent enables call `Start` once), and a `Start`
   that never returns would hold up that module's `Stop` and `StopAll`. Once
   `StopAll` has begun, `StartModule` refuses. The `ctx` given to
-  `StartAll`/`StartModule` is used by `Preflight` and the infra-container
-  rollback only.
+  `StartAll`/`StartModule` is used only by `Preflight` and the infra
+  containers (their start detaches from it; `StartModule` also rolls them
+  back with it when `Start` fails).
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as

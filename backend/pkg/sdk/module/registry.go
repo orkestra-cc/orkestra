@@ -489,8 +489,8 @@ func (r *ModuleRegistry) RegisterAllRoutes(ri *RouteInfo) {
 // StartAll starts background jobs for modules in the startSet.
 // Modules not in the startSet are skipped. Non-core modules that fail Start
 // are logged and tracked in the failed map rather than being fatal.
-// ctx is used by Preflight and the infra-container rollback (container start
-// detaches from it); each module's Start receives its own lifetime context
+// ctx is used by Preflight and the infra-container start (which detaches
+// from it); each module's Start receives its own lifetime context
 // instead (see moduleLifetime).
 func (r *ModuleRegistry) StartAll(ctx context.Context, startSet map[string]bool) error {
 	for _, m := range r.initialized {
