@@ -160,6 +160,10 @@ what keeps a cross-site page from posting a body token with a simple request
 today (D1 and D5 make a body-sourced call set a cookie, see "What remains to
 verify"), so the parser must not widen it.
 
+Every sign-in request must carry the same parsed `application/json` type:
+the Huma sign-in routes that set the refresh cookie answer `415` otherwise
+(added on 2026-12-20, see the dated note under "What remains to verify").
+
 ### D3 — No client-declared platform decides delivery
 
 The password sign-in does not gain a `platform` field. The PIN route keeps
@@ -200,7 +204,9 @@ returning its successor.
   token from a body.
 - **Native apps: a contract change, and an order to respect.** An app that
   reads the refresh token from the body of `/mobile`, `/login/pin`, the
-  second-factor finishes or `/refresh-cookie` must read `Set-Cookie` instead.
+  second-factor finishes or `/refresh-cookie` must read `Set-Cookie` instead,
+  and must send its sign-in requests with a JSON `Content-Type` (`415`
+  otherwise, D2).
   An app that is not updated loses more than a feature: at its first renewal
   after the upgrade the server rotates the token, the app finds no successor,
   and its next attempt with the old token is a replay, which revokes the
@@ -247,8 +253,8 @@ returning its successor.
    media-type parsing of D2, the PIN schema description of D3, the docs
    (`backend/internal/core/auth/AGENTS.md`, `docs/site/modules/core/auth.mdx`,
    `docs/site/architecture/authentication-flow.mdx`, `mobile/README.md`) and a
-   release note under **Breaking changes** that names each route and the
-   order of step 2. A period with body *and* cookie would keep the PIN route
+   release note under **Breaking changes** that names each route, the `415`
+   of the sign-in routes (D2) and the order of step 2. A period with body *and* cookie would keep the PIN route
    open to any page for its whole length, and after A′ it would buy nothing on
    `/mobile`, which no in-tree app calls.
 4. **The minor after 0.14.0:** `/refresh` is removed (D5).
@@ -316,6 +322,25 @@ none of these were checked with a token minted by Google or Apple.
 - The Fetch Standard sentence that filters forbidden response-header names out
   of the responses scripts see was read through MDN's statement above, not in
   the Standard's own text.
+
+**2026-12-20, login-CSRF verified.** Both shapes are refused: the real CORS
+middleware answers a foreign-origin preflight without
+`Access-Control-Allow-Origin`, and a cross-site form (text/plain, urlencoded,
+multipart) rotates nothing, consumes nothing and sets no cookie on
+`/refresh-cookie`, `/refresh` and `/mobile`. The check found a third shape: a
+Huma route reads a body with **no** `Content-Type` as JSON, which a cross-site
+no-cors fetch with an untyped body can send, so `/mobile` — like `/login`,
+`/login/pin`, the second-factor finishes and `/v1/setup/admin` — answered it
+with the refresh cookie, and only the browser's `SameSite=Lax` rule kept it
+from being stored (not at all for a same-site page on a sibling subdomain).
+Maintainer decision, 2026-12-20: the server refuses it. The Huma sign-in
+routes that set the refresh cookie (password, PIN, `/{google,apple}/mobile`,
+`mfa/login/verify`, `mfa/webauthn/login/finish`, `/v1/setup/admin`) answer
+`415` before reading a body whose parsed media type is not
+`application/json`, by the D2 rule (`internal/shared/jsonbody`). The raw
+refresh routes keep D2 as written (the body is left unread, `401`), and the
+web OAuth callbacks (GET, or Apple's `form_post` from the identity provider)
+rely on the signed state and the state-cookie binding instead. No `Sec-Fetch-Site` check is added.
 
 ## Decided on acceptance
 

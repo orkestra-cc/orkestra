@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	authModels "github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/services"
 	"github.com/orkestra/backend/internal/shared/errcode"
+	"github.com/orkestra/backend/internal/shared/jsonbody"
 	"github.com/orkestra/backend/internal/shared/middleware"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 	"github.com/orkestra/backend/pkg/sdk/iface"
@@ -308,6 +310,7 @@ func (h *PINHandler) RegisterPublicRoutes(api huma.API, mount RouteMount) {
 		Summary:     "Sign in with username and PIN",
 		Description: "Weak, opt-in method (auth.pinLoginEnabled{Admin,Client}). The session carries amr [\"pin\"]: it never satisfies MFA or step-up and cannot manage credentials. With auth.pinRequiresTrustedDevice on, deviceId and deviceSecret of an enrolled device are required.",
 		Tags:        []string{"Authentication"},
+		Middlewares: huma.Middlewares{jsonbody.Require(api)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.Login)
 	huma.Register(api, huma.Operation{
 		OperationID: mount.OpIDPrefix + "pin-device-enroll",

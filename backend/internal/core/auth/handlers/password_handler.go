@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	authModels "github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/services"
 	"github.com/orkestra/backend/internal/shared/errcode"
+	"github.com/orkestra/backend/internal/shared/jsonbody"
 	"github.com/orkestra/backend/internal/shared/utils"
 )
 
@@ -451,21 +453,21 @@ func currentSessionSecurity(ctx context.Context) (*authModels.DeviceInfo, *authM
 		ip = claims.IPAddress
 	}
 	return &authModels.DeviceInfo{
-			DeviceID:    claims.DeviceID,
-			Fingerprint: claims.Fingerprint,
-		}, &authModels.SecurityContext{
-			SessionID:   claims.SessionID,
-			IPAddress:   ip,
-			RiskScore:   claims.RiskScore,
-			Fingerprint: claims.Fingerprint,
-			Timestamp:   time.Now(),
-			// Carried from the caller's token. Every re-mint fed by this
-			// seam — the MFA step-up, the passkey step-up and the
-			// password reconfirm — proves a factor against an EXISTING
-			// session; none of them creates one, so none may re-stamp
-			// auth_time.
-			AuthTime: claims.AuthTime,
-		}, true
+		DeviceID:    claims.DeviceID,
+		Fingerprint: claims.Fingerprint,
+	}, &authModels.SecurityContext{
+		SessionID:   claims.SessionID,
+		IPAddress:   ip,
+		RiskScore:   claims.RiskScore,
+		Fingerprint: claims.Fingerprint,
+		Timestamp:   time.Now(),
+		// Carried from the caller's token. Every re-mint fed by this
+		// seam — the MFA step-up, the passkey step-up and the
+		// password reconfirm — proves a factor against an EXISTING
+		// session; none of them creates one, so none may re-stamp
+		// auth_time.
+		AuthTime: claims.AuthTime,
+	}, true
 }
 
 // --- helpers ---
@@ -644,6 +646,7 @@ func (h *PasswordAuthHandler) RegisterPublicRoutes(api huma.API, mount RouteMoun
 		Path:        "/v1/auth" + mount.PathPrefix + "/login",
 		Summary:     "Log in with email and password",
 		Tags:        []string{"Authentication"},
+		Middlewares: huma.Middlewares{jsonbody.Require(api)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.Login)
 
 	huma.Register(api, huma.Operation{
