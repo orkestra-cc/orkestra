@@ -183,18 +183,16 @@ func TestLoginCSRF_FormNavigationCannotPlantAMobileSession(t *testing.T) {
 	}
 }
 
-// RESIDUAL, pinned on purpose. A request with NO Content-Type is not one a
-// form can make, but a cross-site no-cors fetch with an untyped body (a Blob
-// or ArrayBuffer) is, and Huma reads a typeless body as JSON. So the mobile
-// routes — like /login and /login/pin, already before ADR-0025 — accept it
-// and answer the refresh cookie. What stops the plant is the browser: the
-// answer to a cross-site SUBRESOURCE request may not store a SameSite=Lax
-// cookie (RFC 6265bis storage model), and only a top-level navigation, which
-// always carries a Content-Type, may. This test fixes both halves so a change
-// to either lands deliberately: the server-side read, and the Lax attribute
-// the defence rests on. The raw refresh routes refuse a typeless body
-// (TestRefreshBody_RefusedMediaTypes).
-func TestLoginCSRF_UntypedBodyOnTheMobileRouteRestsOnSameSiteLax(t *testing.T) {
+// The third shape: no Content-Type at all. A form cannot produce it, but a
+// cross-site no-cors fetch with an untyped body (a Blob, an ArrayBuffer) can,
+// and Huma reads a typeless body as JSON. Until 2026-12-20 only the browser
+// stood in the way (a SameSite=Lax cookie in the answer to a cross-site
+// subresource request is not stored — and not at all for a same-site page on
+// a sibling subdomain). The maintainers chose to refuse it in the server: the route
+// answers 415 before reading the body (jsonbody.Require), so nothing is
+// consumed and no cookie is set. Every issuing route is covered by
+// login_json_only_test.go; this keeps the attack's own framing.
+func TestLoginCSRF_UntypedBodyIsRefusedOnTheMobileRoute(t *testing.T) {
 	hx := newCallbackHarness(t)
 	api := mobileTestAPI(t, hx.operator)
 	nonce := beginMobile(t, hx.operator, models.OAuthProviderGoogle, challengeOf(testVerifier))
@@ -204,16 +202,11 @@ func TestLoginCSRF_UntypedBodyOnTheMobileRouteRestsOnSameSiteLax(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	req.Header.Set("Sec-Fetch-Mode", "no-cors")
 	rec := serveMobile(api, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: Huma no longer reads a typeless body as JSON — update this test and the auth AGENTS.md residual note (%s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status %d, want 415 (%s)", rec.Code, rec.Body.String())
 	}
-	var lax bool
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == "orkestra_cookie" && c.Value != "" {
-			lax = c.SameSite == http.SameSiteLaxMode && c.HttpOnly
-		}
-	}
-	if !lax {
-		t.Fatalf("the refresh cookie must be HttpOnly and SameSite=Lax: it is the only control on this shape (%q)", rec.Header().Values("Set-Cookie"))
+	assertNoRefreshCookieNamed(t, rec, "orkestra_cookie")
+	if !hx.state.recordExists(nonce) || hx.operator.authService.(*fakeAuthService).mobileCalls != 0 {
+		t.Fatal("the typeless body reached the completion")
 	}
 }

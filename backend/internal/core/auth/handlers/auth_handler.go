@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/repository"
@@ -19,6 +19,7 @@ import (
 	"github.com/orkestra/backend/internal/shared/blob"
 	"github.com/orkestra/backend/internal/shared/config"
 	"github.com/orkestra/backend/internal/shared/errcode"
+	"github.com/orkestra/backend/internal/shared/jsonbody"
 	"github.com/orkestra/backend/internal/shared/middleware"
 	"github.com/orkestra/backend/internal/shared/types"
 	"github.com/orkestra/backend/internal/shared/utils"
@@ -948,12 +949,7 @@ type RefreshTokenRequest struct {
 // plant its own session in a victim's browser. Pinned by
 // TestRefreshBody_RefusedMediaTypes and login_csrf_test.go.
 func requestBodyIsJSON(r *http.Request) bool {
-	values := r.Header.Values("Content-Type")
-	if len(values) != 1 {
-		return false
-	}
-	mediaType, _, err := mime.ParseMediaType(values[0])
-	return err == nil && mediaType == "application/json"
+	return jsonbody.IsJSON(r.Header.Values("Content-Type"))
 }
 
 // rotateFromRequest is the one renewal both raw refresh routes run. It
@@ -1774,6 +1770,7 @@ func (h *AuthHandler) RegisterOAuthStartRoutes(publicAPI huma.API, mount RouteMo
 		Summary:     "Authenticate with Google from mobile app",
 		Description: "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
 		Tags:        []string{"Authentication", "Mobile"},
+		Middlewares: huma.Middlewares{jsonbody.Require(publicAPI)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.HandleMobileGoogleAuth)
 
 	huma.Register(publicAPI, huma.Operation{
@@ -1783,6 +1780,7 @@ func (h *AuthHandler) RegisterOAuthStartRoutes(publicAPI huma.API, mount RouteMo
 		Summary:     "Authenticate with Apple from mobile app",
 		Description: "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
 		Tags:        []string{"Authentication", "Mobile"},
+		Middlewares: huma.Middlewares{jsonbody.Require(publicAPI)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.HandleMobileAppleAuth)
 }
 

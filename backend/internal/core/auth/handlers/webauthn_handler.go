@@ -11,6 +11,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/orkestra/backend/internal/shared/jsonbody"
+
 	authModels "github.com/orkestra/backend/internal/core/auth/models"
 	"github.com/orkestra/backend/internal/core/auth/services"
 	"github.com/orkestra/backend/internal/shared/errcode"
@@ -684,6 +686,7 @@ func (h *WebAuthnHandler) RegisterPublicRoutes(api huma.API, mount RouteMount) {
 		Path:        "/v1/auth" + mount.PathPrefix + "/mfa/webauthn/login/finish",
 		Summary:     "Finish a passkey assertion to complete a paused login",
 		Tags:        []string{"Authentication", "MFA", "WebAuthn"},
+		Middlewares: huma.Middlewares{jsonbody.Require(api)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.LoginFinish)
 }
 

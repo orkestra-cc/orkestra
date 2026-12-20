@@ -7,9 +7,11 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	authServices "github.com/orkestra/backend/internal/core/auth/services"
 	"github.com/orkestra/backend/internal/shared/config"
 	"github.com/orkestra/backend/internal/shared/errcode"
+	"github.com/orkestra/backend/internal/shared/jsonbody"
 	"github.com/orkestra/backend/internal/shared/utils"
 	"github.com/orkestra/backend/pkg/sdk/ctxauth"
 )
@@ -338,6 +340,7 @@ func (h *Handler) RegisterPublicRoutes(api huma.API) {
 		Summary:     "Create the first administrator (first-install only)",
 		Description: "Creates the first administrator — a `super_admin` — during the first-install wizard and signs them in: returns an access token and sets the operator refresh cookie. Returns 409 Conflict once any user exists. Email verification is bypassed because this endpoint runs before SMTP can be configured.",
 		Tags:        []string{"Setup"},
+		Middlewares: huma.Middlewares{jsonbody.Require(api)}, // refresh cookie set from the body: JSON only (ADR-0025)
 	}, h.CreateAdmin)
 }
 

@@ -317,6 +317,25 @@ none of these were checked with a token minted by Google or Apple.
   of the responses scripts see was read through MDN's statement above, not in
   the Standard's own text.
 
+**2026-12-20, login-CSRF verified.** Both shapes are refused: the real CORS
+middleware answers a foreign-origin preflight without
+`Access-Control-Allow-Origin`, and a cross-site form (text/plain, urlencoded,
+multipart) rotates nothing, consumes nothing and sets no cookie on
+`/refresh-cookie`, `/refresh` and `/mobile`. The check found a third shape: a
+Huma route reads a body with **no** `Content-Type` as JSON, which a cross-site
+no-cors fetch with an untyped body can send, so `/mobile` — like `/login`,
+`/login/pin`, the second-factor finishes and `/v1/setup/admin` — answered it
+with the refresh cookie, and only the browser's `SameSite=Lax` rule kept it
+from being stored (not at all for a same-site page on a sibling subdomain).
+Maintainer decision, 2026-12-20: the server refuses it. The Huma sign-in
+routes that set the refresh cookie (password, PIN, `/{google,apple}/mobile`,
+`mfa/login/verify`, `mfa/webauthn/login/finish`, `/v1/setup/admin`) answer
+`415` before reading a body whose parsed media type is not
+`application/json`, by the D2 rule (`internal/shared/jsonbody`). The raw
+refresh routes keep D2 as written (the body is left unread, `401`), and the
+web OAuth callbacks, whose body comes from the identity provider, rely on the
+state-cookie binding instead. No `Sec-Fetch-Site` check is added.
+
 ## Decided on acceptance
 
 Accepted on 2026-12-19 by @salvatore.balestrino (BDFL), with these answers to
