@@ -149,9 +149,9 @@ If the addon was registered but still isn't listed, confirm the fork's `catalog_
 
 ### Symptom: enabling an addon at `/admin/modules` returns 409
 
-Dependency conflict — you're trying to enable an addon whose dependency isn't enabled. The error body lists which one.
+Dependency conflict — you're trying to enable an addon whose dependency isn't running (disabled, or failed at start-up). The error body names it.
 
-Enable the dependency first, then re-enable the dependent addon. The registry auto-resolves transitive deps when you start from the top, but enforces them strictly on individual toggle.
+Enable the dependency first, then the dependent addon. A toggle never starts a dependency for you. The same 409 answers the opposite case: disabling a module that a running module depends on.
 
 ### Symptom: addon-managed container (`orkestra-hindsight`, `orkestra-memgraph`) isn't visible in `docker compose ps`
 

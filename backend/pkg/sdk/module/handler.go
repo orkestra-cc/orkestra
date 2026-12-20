@@ -385,6 +385,11 @@ func (h *ModuleAdminHandler) enableModule(ctx context.Context, name string, exis
 }
 
 func (h *ModuleAdminHandler) doEnable(ctx context.Context, name string, existing *ModuleConfig, keepNeedsRestart bool) error {
+	// Refused before anything is written, so that a module whose dependency
+	// is off is not recorded as enabled and started at the next boot.
+	if err := h.registry.checkCanEnable(name); err != nil {
+		return huma.Error409Conflict(err.Error())
+	}
 	if err := h.configService.UpdateEnabled(ctx, name, true); err != nil {
 		if existing.Category == CategoryCore {
 			return huma.Error400BadRequest(err.Error())
@@ -404,6 +409,16 @@ func (h *ModuleAdminHandler) doEnable(ctx context.Context, name string, existing
 	// A read failure only costs the clear, never the enable.
 	revision, ok := h.observedRevision(ctx, name)
 	if err := h.registry.StartModule(ctx, name); err != nil {
+		// A dependency stopped after the pre-check above: StartModule checks
+		// again under the lock. Same answer as the pre-check, and the
+		// document goes back to what it said.
+		if errors.Is(err, ErrDependencyNotRunning) {
+			if restoreErr := h.configService.UpdateEnabled(ctx, name, existing.Enabled); restoreErr != nil {
+				h.logger().Error("enable refused AND the enabled flag could not be restored; the document now says enabled while the module is stopped",
+					slog.String("module", name), slog.String("error", restoreErr.Error()))
+			}
+			return huma.Error409Conflict(err.Error())
+		}
 		return huma.Error422UnprocessableEntity(fmt.Sprintf("module %q failed to start: %s", name, err.Error()))
 	}
 	if !keepNeedsRestart && ok {

@@ -62,7 +62,7 @@ The companies that **run Orkestra** (one or more of "our" organizations). For ea
 
 A fork's optional modules are **instantiated, initialized, and routed** at boot regardless of enabled state — routes for disabled modules are gated by `ModuleGate` middleware (returns 503), and only enabled modules have their `Start()` method called (background jobs, polling, etc.).
 
-**Enabling/disabling at runtime:** The admin API (`PATCH /v1/admin/modules/{name}`) calls `StartModule()`/`StopModule()` on the registry. The module starts or stops immediately — no restart required. Dependency constraints are enforced: you cannot disable a module that another running module depends on (returns 409).
+**Enabling/disabling at runtime:** The admin API (`PATCH /v1/admin/modules/{name}`) calls `StartModule()`/`StopModule()` on the registry. The module starts or stops immediately — no restart required. Dependency constraints are enforced: you cannot disable a module that another running module depends on, nor enable a module whose dependency is not running (both return 409).
 
 **Which modules start at boot** is determined by the `module_configs` collection in MongoDB (set via admin UI). On first boot of a brand-new install the document is seeded from each module's `ConfigSchema().EnvVar` and the module's own `EnabledByDefault`. The registry topologically sorts modules by `Dependencies()` so initialization order is always correct.
 

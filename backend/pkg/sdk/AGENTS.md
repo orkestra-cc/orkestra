@@ -99,11 +99,19 @@ The SDK is on the path to v1.0 publication. Until then:
   `StopModule` takes those locks in registration order, whatever it is;
   every other path holds one lifecycle lock at a time (`RetryInit` then
   the retry lock, then `r.mu`), so there is no lock cycle. An enable of a
-  dependent waits for the whole stop. What this does not do:
-  `StartModule` does not check that a module's dependencies are started,
-  so enabling a dependent of a disabled module is still accepted, as
-  before. Disabling clears a module's failed state (it reads "disabled"),
-  and an enable retries `Init` for any module that never passed it.
+  dependent waits for the whole stop. The other direction is checked
+  the same way: `StartModule` refuses with `module.ErrDependencyNotRunning`
+  while one of the module's `Dependencies()` is not started (disabled,
+  failed, or not registered), reading it under the module's lifecycle
+  lock, which a stop of any of its dependencies also takes. The admin
+  handler pre-checks it before writing `enabled=true` and answers 409
+  naming the dependency; if the dependency stopped after the pre-check,
+  the start refuses, the handler puts the flag back and answers the same
+  409. Only the runtime enable is checked: `StartAll` (the boot) does not
+  go through `StartModule`, starts modules in dependency order and still
+  starts an enabled module whose dependency is disabled. Disabling clears
+  a module's failed state (it reads "disabled"), and an enable retries
+  `Init` for any module that never passed it.
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as

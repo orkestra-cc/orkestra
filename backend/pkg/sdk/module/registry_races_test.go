@@ -360,8 +360,10 @@ func TestStopModule_UnrelatedModuleIsNotHeldUpByASlowStart(t *testing.T) {
 	other := newWorkerModule("other")
 	slow := newGatedChild("slow", "base")
 	r := registryWith(t, newWorkerModule("base"), other, slow)
-	if err := r.StartModule(context.Background(), "other"); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"base", "other"} {
+		if err := r.StartModule(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	go func() { _ = r.StartModule(context.Background(), "slow") }()
 	awaitEntered(t, slow)

@@ -49,6 +49,10 @@ type ModuleRegistry struct {
 // depends on the one being stopped; the module is left running.
 var ErrDependentRunning = errors.New("a running module depends on it")
 
+// ErrDependencyNotRunning is returned by StartModule when a module that the
+// one being started depends on is not started; the module is left stopped.
+var ErrDependencyNotRunning = errors.New("a module it depends on is not running")
+
 // ErrModuleNotFailed is returned by RetryInit for a module that is not in
 // failed state — one that never failed, or that a concurrent retry has
 // already recovered.
@@ -631,6 +635,7 @@ func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
 
 	r.mu.RLock()
 	started, stopping := r.started[name], r.stopping
+	stoppedDep := r.stoppedDependencyLocked(m)
 	r.mu.RUnlock()
 	if started {
 		return nil
@@ -639,6 +644,12 @@ func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
 	// cancels and run on while the process tears down its connections.
 	if stopping {
 		return fmt.Errorf("module %q not started: the registry is shutting down", name)
+	}
+	// Read under this module's lifecycle lock, which StopModule of any of
+	// its dependencies also takes: a dependency cannot stop between this
+	// check and the start below.
+	if stoppedDep != "" {
+		return dependencyNotRunning(name, stoppedDep)
 	}
 
 	// Preflight runs before any side effects so we never spin up
@@ -1297,4 +1308,40 @@ func (r *ModuleRegistry) depsFor(deps *Dependencies, name string) *Dependencies 
 		scoped.Logger = scoped.Logger.With(slog.String("module", name))
 	}
 	return &scoped
+}
+
+// checkCanEnable reports, with ErrDependencyNotRunning, a module that name
+// depends on and that is not started; nil when name is already started. It
+// is a pre-check only: a dependency may stop right after it returns, and
+// StartModule checks again under name's lifecycle lock.
+func (r *ModuleRegistry) checkCanEnable(name string) error {
+	m, ok := r.moduleByName[name]
+	if !ok {
+		return nil // StartModule answers the unknown name
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.started[name] {
+		return nil
+	}
+	if dep := r.stoppedDependencyLocked(m); dep != "" {
+		return dependencyNotRunning(name, dep)
+	}
+	return nil
+}
+
+// stoppedDependencyLocked returns the first of m's dependencies that is not
+// started (a failed or an unregistered one included), or "". The caller
+// holds r.mu.
+func (r *ModuleRegistry) stoppedDependencyLocked(m Module) string {
+	for _, dep := range DependenciesOf(m) {
+		if !r.started[dep] {
+			return dep
+		}
+	}
+	return ""
+}
+
+func dependencyNotRunning(name, dep string) error {
+	return fmt.Errorf("cannot enable %q: module %q, which it depends on, is not running; enable it first: %w", name, dep, ErrDependencyNotRunning)
 }
