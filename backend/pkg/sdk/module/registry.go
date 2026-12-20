@@ -38,7 +38,21 @@ type ModuleRegistry struct {
 	lifetimes map[string]context.CancelFunc
 	lifecycle map[string]*sync.Mutex
 	stopping  bool // set by StopAll: StartModule refuses from then on
+
+	// retry serialises RetryInit across modules: the service registry's
+	// replace mode it toggles is registry-wide. Taken after the module's
+	// lifecycle lock.
+	retry sync.Mutex
 }
+
+// ErrDependentRunning is returned by StopModule when a started module
+// depends on the one being stopped; the module is left running.
+var ErrDependentRunning = errors.New("a running module depends on it")
+
+// ErrModuleNotFailed is returned by RetryInit for a module that is not in
+// failed state — one that never failed, or that a concurrent retry has
+// already recovered.
+var ErrModuleNotFailed = errors.New("module is not in failed state")
 
 // NewModuleRegistry creates a new registry.
 func NewModuleRegistry(logger *slog.Logger) *ModuleRegistry {
@@ -659,15 +673,24 @@ func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
 // so disabling always leaves the system clean. Once the module's Stop has
 // returned without error it cancels the module's lifetime context (see
 // moduleLifetime); a failed Stop leaves the module, and that context, running.
+// It refuses with ErrDependentRunning while a started module depends on name.
+// The check and the stop are one step: StopModule holds the lifecycle lock of
+// each module that declares name as a dependency until it returns, so a
+// dependent whose start is in flight is waited for and then counted, and none
+// can start in between; an enable of a dependent waits for the whole stop,
+// infra teardown included. Unrelated modules are not held up.
 func (r *ModuleRegistry) StopModule(ctx context.Context, name string) error {
 	m, ok := r.moduleByName[name]
 	if !ok {
 		return fmt.Errorf("module %q not registered", name)
 	}
 
-	lock := r.lifecycleLock(name)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := r.lockModuleAndDependents(name)
+	defer unlock()
+
+	if err := r.CheckCanDisable(name); err != nil {
+		return err
+	}
 
 	r.mu.Lock()
 	wasStarted := r.started[name]
@@ -687,7 +710,10 @@ func (r *ModuleRegistry) StopModule(ctx context.Context, name string) error {
 
 	r.mu.Lock()
 	delete(r.started, name)
-	delete(r.failed, name) // disabling clears failure state; re-enable will retry cleanly
+	// Disabling clears failure state, so the module reads "disabled". A
+	// module whose Init failed is still not initialized: the next enable
+	// retries its Init through RetryInit, which goes by that, not by this map.
+	delete(r.failed, name)
 	r.mu.Unlock()
 
 	r.logger.Info("Module stopped at runtime", slog.String("module", name), slog.Bool("wasStarted", wasStarted))
@@ -703,8 +729,72 @@ func (r *ModuleRegistry) IsStarted(name string) bool {
 	return r.started[name]
 }
 
+// lockModuleAndDependents takes the lifecycle locks of name and of every
+// module that declares name as a dependency, and returns the function that
+// releases them. The locks are taken in registration order, whatever that
+// order is, so two callers whose sets overlap always take the shared locks in
+// the same order; StartAll, StartModule, StopAll and RetryInit hold one
+// lifecycle lock at a time. r.modules does not change after registration.
+func (r *ModuleRegistry) lockModuleAndDependents(name string) func() {
+	var locks []*sync.Mutex
+	seen := make(map[string]bool)
+	for _, m := range r.modules {
+		n := m.Name()
+		if seen[n] {
+			continue
+		}
+		member := n == name
+		for _, dep := range DependenciesOf(m) {
+			if dep == name {
+				member = true
+				break
+			}
+		}
+		if !member {
+			continue
+		}
+		seen[n] = true
+		l := r.lifecycleLock(n)
+		l.Lock()
+		locks = append(locks, l)
+	}
+	if !seen[name] { // registered under another value: StopModule found it by name
+		l := r.lifecycleLock(name)
+		l.Lock()
+		locks = append(locks, l)
+	}
+	return func() {
+		for i := len(locks) - 1; i >= 0; i-- {
+			locks[i].Unlock()
+		}
+	}
+}
+
+// needsRetry reports whether an enable must retry name's Init first: it is in
+// the failed map, or InitAll has run and name did not pass Init.
+func (r *ModuleRegistry) needsRetry(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, failed := r.failed[name]; failed {
+		return true
+	}
+	return r.deps != nil && !r.isInitializedLocked(name)
+}
+
+// isInitializedLocked reports whether name passed Init. Callers hold r.mu.
+func (r *ModuleRegistry) isInitializedLocked(name string) bool {
+	for _, m := range r.initialized {
+		if m.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckCanDisable verifies that no currently-started module depends on the
-// named module. Returns an error describing the blocker if found.
+// named module. Returns an error describing the blocker if found, wrapping
+// ErrDependentRunning. It is a pre-check only: a dependent may start right
+// after it returns, and StopModule checks again in the same step as the stop.
 func (r *ModuleRegistry) CheckCanDisable(name string) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -716,7 +806,7 @@ func (r *ModuleRegistry) CheckCanDisable(name string) error {
 		m := r.moduleByName[modName]
 		for _, dep := range DependenciesOf(m) {
 			if dep == name {
-				return fmt.Errorf("cannot disable %q: module %q depends on it and is currently running", name, modName)
+				return fmt.Errorf("cannot disable %q: module %q depends on it and is currently running: %w", name, modName, ErrDependentRunning)
 			}
 		}
 	}
@@ -726,18 +816,25 @@ func (r *ModuleRegistry) CheckCanDisable(name string) error {
 // RetryInit re-attempts Init() for a module that previously failed.
 // On success, the module is moved from the failed map to the initialized list.
 // Uses ServiceRegistry.Replace() so re-registration doesn't panic.
+// It runs under the module's lifecycle lock and reads the module's state
+// there, so of two concurrent retries one runs Init and the other, once the
+// first has recovered the module, gets ErrModuleNotFailed. A module counts as
+// failed when it is in the failed map, or when InitAll has run and the module
+// is not initialized (disabling clears the failed map, not the need for Init).
 func (r *ModuleRegistry) RetryInit(name string) error {
-	r.mu.Lock()
-	_, isFailed := r.failed[name]
-	r.mu.Unlock()
-
-	if !isFailed {
-		return fmt.Errorf("module %q is not in failed state", name)
-	}
-
 	m, ok := r.moduleByName[name]
 	if !ok {
 		return fmt.Errorf("module %q not registered", name)
+	}
+
+	lock := r.lifecycleLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+	r.retry.Lock()
+	defer r.retry.Unlock()
+
+	if !r.needsRetry(name) {
+		return fmt.Errorf("module %q: %w", name, ErrModuleNotFailed)
 	}
 
 	// Enable replacement mode so the module can re-register its services.
@@ -753,9 +850,13 @@ func (r *ModuleRegistry) RetryInit(name string) error {
 
 	r.mu.Lock()
 	delete(r.failed, name)
+	// A module whose Start failed at boot is in failed state while already
+	// initialized: list it once.
+	if !r.isInitializedLocked(name) {
+		r.initialized = append(r.initialized, m)
+	}
 	r.mu.Unlock()
 
-	r.initialized = append(r.initialized, m)
 	r.logger.Info("Module re-initialized after retry", slog.String("module", name))
 
 	// Re-register permissions to include the newly initialized module.
@@ -891,6 +992,8 @@ func (r *ModuleRegistry) SupportsHotReload(name string) bool {
 // CollectNavItems aggregates NavItemSpec from all initialized modules.
 // Used by the navigation module to build the dynamic menu.
 func (r *ModuleRegistry) CollectNavItems() []NavItemSpec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	items := make([]NavItemSpec, 0, len(r.initialized))
 	for _, m := range r.initialized {
 		items = append(items, NavItemsOf(m)...)

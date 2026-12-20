@@ -86,6 +86,24 @@ The SDK is on the path to v1.0 publication. Until then:
   `StartAll`/`StartModule` is used only by `Preflight` and the infra
   containers (their start detaches from it; `StartModule` also rolls them
   back with it when `Start` fails).
+- **`RetryInit` and the dependents check run under lifecycle locks.**
+  `RetryInit` runs under the module's lifecycle lock (and one
+  registry-wide retry lock, since the service registry's replace mode is
+  shared): of two concurrent retries one runs `Init`, the other gets
+  `module.ErrModuleNotFailed`, which the admin handler treats as success.
+  `CheckCanDisable` is only a pre-check; `StopModule` checks again while
+  holding the lifecycle lock of the module and of each module that
+  declares it as a dependency, so a dependent whose start is in flight is
+  waited for and the stop refuses with `module.ErrDependentRunning` (the
+  handler restores `enabled=true` and answers 409, as the pre-check does).
+  `StopModule` takes those locks in registration order, whatever it is;
+  every other path holds one lifecycle lock at a time (`RetryInit` then
+  the retry lock, then `r.mu`), so there is no lock cycle. An enable of a
+  dependent waits for the whole stop. What this does not do:
+  `StartModule` does not check that a module's dependencies are started,
+  so enabling a dependent of a disabled module is still accepted, as
+  before. Disabling clears a module's failed state (it reads "disabled"),
+  and an enable retries `Init` for any module that never passed it.
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as

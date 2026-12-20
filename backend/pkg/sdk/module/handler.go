@@ -391,8 +391,11 @@ func (h *ModuleAdminHandler) doEnable(ctx context.Context, name string, existing
 		}
 		return err
 	}
-	if _, isFailed := h.registry.FailedModules()[name]; isFailed {
-		if err := h.registry.RetryInit(name); err != nil {
+	if h.registry.needsRetry(name) {
+		// A concurrent enable may have recovered the module between the
+		// read above and the retry: that is a success, and the start below
+		// is idempotent.
+		if err := h.registry.RetryInit(name); err != nil && !errors.Is(err, ErrModuleNotFailed) {
 			return huma.Error422UnprocessableEntity(fmt.Sprintf("module %q init failed: %s", name, err.Error()))
 		}
 	}
@@ -460,6 +463,17 @@ func (h *ModuleAdminHandler) doDisable(ctx context.Context, name string, existin
 	}
 	revision, ok := h.observedRevision(ctx, name)
 	if err := h.registry.StopModule(ctx, name); err != nil {
+		// A dependent started after the pre-check above: StopModule checks
+		// again in the same step as the stop and leaves the module running.
+		// Same answer as the pre-check, after the same rollback as a failed
+		// stop.
+		if errors.Is(err, ErrDependentRunning) {
+			if restoreErr := h.configService.UpdateEnabled(ctx, name, true); restoreErr != nil {
+				h.logger().Error("disable refused AND enabled=true could not be restored; the document now says disabled while the module runs",
+					slog.String("module", name), slog.String("error", restoreErr.Error()))
+			}
+			return huma.Error409Conflict(err.Error())
+		}
 		// The module is NOT disabled: StopModule returns before clearing
 		// `started`, so the module — and any infra it declared — keeps
 		// running. Persisting enabled=false and answering 200 would state
