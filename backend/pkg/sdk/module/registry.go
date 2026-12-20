@@ -29,7 +29,15 @@ type ModuleRegistry struct {
 	deps          *Dependencies    // stored during InitAll for RetryInit
 	containerMgr  ContainerManager // may be nil; Start/Stop skip infra-container handling when unset
 	logger        *slog.Logger
-	mu            sync.RWMutex // protects started and failed maps for runtime changes
+	mu            sync.RWMutex // protects started, failed, lifetimes and lifecycle for runtime changes
+
+	// lifetimes holds, per started module, the cancel of the context its
+	// Start received (see moduleLifetime). lifecycle serialises the start
+	// and stop of each module, so two enable requests arriving together
+	// cannot both call Start.
+	lifetimes map[string]context.CancelFunc
+	lifecycle map[string]*sync.Mutex
+	stopping  bool // set by StopAll: StartModule refuses from then on
 }
 
 // NewModuleRegistry creates a new registry.
@@ -39,6 +47,62 @@ func NewModuleRegistry(logger *slog.Logger) *ModuleRegistry {
 		failed:       make(map[string]error),
 		started:      make(map[string]bool),
 		moduleByName: make(map[string]Module),
+		lifetimes:    make(map[string]context.CancelFunc),
+		lifecycle:    make(map[string]*sync.Mutex),
+	}
+}
+
+// moduleLifetime returns the context a module's Start receives: it lives as
+// long as the module runs, not as long as the call that started it. At
+// runtime that call is the admin request that enabled the module, whose
+// context ends with the response; a worker derived from it would die a
+// moment after being started. The context is rooted in
+// context.Background(), so it carries none of the caller's values (the
+// request's principal, logger attributes or trace span), and the registry
+// cancels it once the module's Stop has returned (StopModule, StopAll) or
+// when its Start fails. Stop still stops what Start began: the cancel is a
+// backstop, and it comes after Stop so that a Stop draining its workers
+// sees them still running. Since the context is never done while the module
+// runs, a Start that waits on something "bounded by ctx" must bring its own
+// bound.
+func moduleLifetime() (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.Background())
+}
+
+// lifecycleLock returns the mutex that serialises Start and Stop of name.
+func (r *ModuleRegistry) lifecycleLock(name string) *sync.Mutex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.lifecycle[name]
+	if !ok {
+		l = &sync.Mutex{}
+		r.lifecycle[name] = l
+	}
+	return l
+}
+
+// startWithLifetime calls m's Start with a fresh lifetime context and
+// records its cancel; on failure the context is cancelled at once.
+func (r *ModuleRegistry) startWithLifetime(m Module) error {
+	lifeCtx, cancel := moduleLifetime()
+	if err := StartModule(lifeCtx, m); err != nil {
+		cancel()
+		return err
+	}
+	r.mu.Lock()
+	r.lifetimes[m.Name()] = cancel
+	r.mu.Unlock()
+	return nil
+}
+
+// endLifetime cancels the context name's Start received, if any.
+func (r *ModuleRegistry) endLifetime(name string) {
+	r.mu.Lock()
+	cancel := r.lifetimes[name]
+	delete(r.lifetimes, name)
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -425,6 +489,9 @@ func (r *ModuleRegistry) RegisterAllRoutes(ri *RouteInfo) {
 // StartAll starts background jobs for modules in the startSet.
 // Modules not in the startSet are skipped. Non-core modules that fail Start
 // are logged and tracked in the failed map rather than being fatal.
+// ctx is used by Preflight and the infra-container start (which detaches
+// from it); each module's Start receives its own lifetime context
+// instead (see moduleLifetime).
 func (r *ModuleRegistry) StartAll(ctx context.Context, startSet map[string]bool) error {
 	for _, m := range r.initialized {
 		if !startSet[m.Name()] {
@@ -456,7 +523,11 @@ func (r *ModuleRegistry) StartAll(ctx context.Context, startSet map[string]bool)
 			r.mu.Unlock()
 			continue
 		}
-		if err := StartModule(ctx, m); err != nil {
+		lock := r.lifecycleLock(m.Name())
+		lock.Lock()
+		err := r.startWithLifetime(m)
+		lock.Unlock()
+		if err != nil {
 			if m.Category() == CategoryCore {
 				return fmt.Errorf("module %s start: %w", m.Name(), err)
 			}
@@ -527,18 +598,33 @@ func (r *ModuleRegistry) stopInfraContainers(ctx context.Context, m Module) {
 }
 
 // StartModule starts a single module by name at runtime.
-// Idempotent: returns nil if already started.
+// Idempotent: returns nil if already started, and concurrent calls for the
+// same module start it once; once StopAll has begun it refuses. ctx — at
+// runtime the admin request's — is used by Preflight and the infra-container
+// rollback only (container start detaches from it); Start receives the
+// module's lifetime context (see moduleLifetime), so a worker it launches
+// outlives the request and stops with the module. Start must not block
+// indefinitely: Stop of the same module, StopAll included, waits for it.
 func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
-	r.mu.Lock()
-	if r.started[name] {
-		r.mu.Unlock()
-		return nil
-	}
-	r.mu.Unlock()
-
 	m, ok := r.moduleByName[name]
 	if !ok {
 		return fmt.Errorf("module %q not registered", name)
+	}
+
+	lock := r.lifecycleLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+
+	r.mu.RLock()
+	started, stopping := r.started[name], r.stopping
+	r.mu.RUnlock()
+	if started {
+		return nil
+	}
+	// A module started once StopAll has begun would get a lifetime nothing
+	// cancels and run on while the process tears down its connections.
+	if stopping {
+		return fmt.Errorf("module %q not started: the registry is shutting down", name)
 	}
 
 	// Preflight runs before any side effects so we never spin up
@@ -551,7 +637,7 @@ func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
 		return fmt.Errorf("module %s infra: %w", name, err)
 	}
 
-	if err := StartModule(ctx, m); err != nil {
+	if err := r.startWithLifetime(m); err != nil {
 		// Try to roll back infra so the next retry isn't hampered by a
 		// half-started dependency. Best-effort — errors just get logged.
 		r.stopInfraContainers(ctx, m)
@@ -570,12 +656,18 @@ func (r *ModuleRegistry) StartModule(ctx context.Context, name string) error {
 // StopModule stops a single module by name at runtime. Also tears down any
 // declared infra containers even if the module never finished starting
 // (e.g. it's in the failed map because its infra health check timed out),
-// so disabling always leaves the system clean.
+// so disabling always leaves the system clean. Once the module's Stop has
+// returned without error it cancels the module's lifetime context (see
+// moduleLifetime); a failed Stop leaves the module, and that context, running.
 func (r *ModuleRegistry) StopModule(ctx context.Context, name string) error {
 	m, ok := r.moduleByName[name]
 	if !ok {
 		return fmt.Errorf("module %q not registered", name)
 	}
+
+	lock := r.lifecycleLock(name)
+	lock.Lock()
+	defer lock.Unlock()
 
 	r.mu.Lock()
 	wasStarted := r.started[name]
@@ -583,8 +675,10 @@ func (r *ModuleRegistry) StopModule(ctx context.Context, name string) error {
 
 	if wasStarted {
 		if err := StopModule(ctx, m); err != nil {
+			// The module keeps running, and so does its lifetime context.
 			return fmt.Errorf("module %s stop: %w", name, err)
 		}
+		r.endLifetime(name)
 	}
 
 	// Tear down declared infra containers whether the module was started
@@ -690,28 +784,46 @@ func (r *ModuleRegistry) RetryInit(name string) error {
 // StopAll shuts down all started modules in reverse initialization order.
 // Like StopModule, it marks each module not started; it does so just before
 // calling its Stop, so IsStarted already reports false while the module
-// shuts down and a consumer (the jobs scheduler) stops using it.
+// shuts down and a consumer (the jobs scheduler) stops using it. After Stop
+// it cancels the module's lifetime context (see moduleLifetime). From its
+// first line StartModule refuses, and a start already in flight is waited
+// for and then stopped, so no module is left running behind it.
 func (r *ModuleRegistry) StopAll(ctx context.Context) {
+	r.mu.Lock()
+	r.stopping = true
+	r.mu.Unlock()
+
+	// Every initialized module in reverse init order. Whether it is started
+	// is read under its lifecycle lock, not before: a StartModule already
+	// past its stopping check holds that lock until its Start returns, so a
+	// module whose start was in flight is seen started here and stopped.
 	r.mu.RLock()
-	// Build a list of started modules in init order, then reverse.
-	var toStop []Module
+	toStop := make([]Module, 0, len(r.initialized))
 	for i := len(r.initialized) - 1; i >= 0; i-- {
-		m := r.initialized[i]
-		if r.started[m.Name()] {
-			toStop = append(toStop, m)
-		}
+		toStop = append(toStop, r.initialized[i])
 	}
 	r.mu.RUnlock()
 
 	for _, m := range toStop {
+		lock := r.lifecycleLock(m.Name())
+		lock.Lock()
 		r.mu.Lock()
+		wasStarted := r.started[m.Name()]
 		delete(r.started, m.Name())
 		r.mu.Unlock()
+		if !wasStarted {
+			lock.Unlock()
+			continue
+		}
 		if err := StopModule(ctx, m); err != nil {
 			r.logger.Error(fmt.Sprintf("Module %s stop failed", m.Name()),
 				slog.String("error", err.Error()))
 		}
+		// The process is shutting down: end the lifetime even when Stop
+		// failed, so nothing the module started outlives the registry.
+		r.endLifetime(m.Name())
 		r.stopInfraContainers(ctx, m)
+		lock.Unlock()
 	}
 }
 

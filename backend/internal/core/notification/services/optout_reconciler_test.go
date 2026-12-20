@@ -926,12 +926,10 @@ func TestReconciler_StartTwiceRunsOneLoop(t *testing.T) {
 	}
 }
 
-// A module Start can arrive on an HTTP REQUEST context — the admin
-// enable/disable endpoint calls StartModule with the request's own ctx — and
-// that context is cancelled the moment the request completes. A background
-// ticker that died with it would be a reconciler that silently never runs, so
-// Start detaches the context it hands the loop. Stop is what ends the loop,
-// and only Stop.
+// Whoever starts the reconciler may hand it a context that is cancelled
+// early, such as a request-scoped one. A background ticker that died with it
+// would be a reconciler that silently never runs, so Start detaches the
+// context it hands the loop. Stop is what ends the loop, and only Stop.
 func TestReconciler_CancellingTheStartContextDoesNotStopTheLoop(t *testing.T) {
 	store := newReconcileStore()
 	ctx, cancel := context.WithCancel(context.Background())

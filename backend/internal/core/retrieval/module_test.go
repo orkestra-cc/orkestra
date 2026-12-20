@@ -725,9 +725,9 @@ func TestModule_NilDatabaseWarnsOnceAndLeavesTheOutboxUnwired(t *testing.T) {
 	}
 }
 
-// The worker's lifetime is owned by Stop, not by the Start context: the admin
-// enable endpoint hands StartModule a request context that ends with the
-// response.
+// The worker's lifetime is owned by Stop, not by the Start context: the
+// module does not rely on the registry handing Start a context that lives as
+// long as the module, so a Start context that ends early must not stop it.
 func TestModule_WorkerOutlivesTheStartContext(t *testing.T) {
 	m, _, _, _ := initIndexing(t, offlineDB(t), fullGateway{})
 	ctx, cancel := context.WithCancel(context.Background())

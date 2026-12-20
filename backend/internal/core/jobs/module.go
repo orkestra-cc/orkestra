@@ -191,8 +191,9 @@ func replicaID() string {
 }
 
 // Start builds the scheduler over the (now complete) catalog and runs its
-// loop in a goroutine. The loop's context is detached from ctx, which may be
-// request-scoped; Stop owns its lifetime.
+// loop in a goroutine. The loop's context is detached from ctx (the registry
+// already gives Start the module's lifetime; the loop does not rely on it);
+// Stop owns its lifetime.
 func (m *Module) Start(ctx context.Context) error {
 	if m.states == nil {
 		return errors.New("jobs: module not initialised")
