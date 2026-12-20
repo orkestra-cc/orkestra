@@ -489,14 +489,13 @@ type webAuthnLoginFinishRequest struct {
 type webAuthnLoginFinishResponse struct {
 	SetCookie string `header:"Set-Cookie"`
 	Body      struct {
-		Success      bool        `json:"success"`
-		AccessToken  string      `json:"accessToken"`
-		RefreshToken string      `json:"refreshToken,omitempty"`
-		TokenType    string      `json:"tokenType"`
-		ExpiresIn    int64       `json:"expiresIn"`
-		SessionID    string      `json:"sessionId"`
-		DeviceID     string      `json:"deviceId,omitempty"`
-		User         interface{} `json:"user,omitempty"`
+		Success     bool        `json:"success"`
+		AccessToken string      `json:"accessToken"`
+		TokenType   string      `json:"tokenType"`
+		ExpiresIn   int64       `json:"expiresIn"`
+		SessionID   string      `json:"sessionId"`
+		DeviceID    string      `json:"deviceId,omitempty"`
+		User        interface{} `json:"user,omitempty"`
 	}
 }
 
@@ -589,11 +588,6 @@ func (h *WebAuthnHandler) LoginFinish(ctx context.Context, req *webAuthnLoginFin
 	resp.Body.SessionID = tokens.SessionID
 	resp.Body.DeviceID = tokens.DeviceID
 	resp.Body.User = tokens.User
-	// Same rule as LoginVerify: the body carries the refresh token only for
-	// a challenge the mobile ID-token route opened.
-	if loginCh.NativeClient {
-		resp.Body.RefreshToken = tokens.RefreshToken
-	}
 	return resp, nil
 }
 

@@ -76,15 +76,11 @@ type MFAChallenge struct {
 	// by the operator break-glass rather than persisted policy. Audit
 	// context only — completion still requires a fresh decision.
 	BreakGlassUsed bool `json:"breakGlassUsed,omitempty"`
-	// NativeClient records that the sign-in this challenge pauses came
-	// through the mobile ID-token route, whose clients (native apps) keep
-	// their refresh token from the response body, as that route answers
-	// it: its completion (mfa/login/verify, the passkey login finish) then
-	// returns the refresh token in the body too, besides the cookie.
-	// Set by one producer only, the mobile ID-token route; never deduced
-	// from Platform, DeviceType or the User-Agent, which a browser on a
-	// phone (or any caller, with X-Platform) controls.
-	NativeClient bool `json:"nativeClient,omitempty"`
+	// (A NativeClient flag once put the refresh token in the completion's
+	// body for challenges the mobile route opened. ADR-0025 D4 removed it:
+	// every completion delivers the token in the HttpOnly cookie only. A
+	// challenge stored before the upgrade still carries "nativeClient" in
+	// its JSON; decoding ignores it.)
 }
 
 // LoginChallengeInput bundles the device + network context the login flow
@@ -111,8 +107,6 @@ type LoginChallengeInput struct {
 	// (spec §4.3) and audit a rescued completion. See MFAChallenge.
 	Audience       string
 	BreakGlassUsed bool
-	// NativeClient: see MFAChallenge. Only the mobile ID-token route sets it.
-	NativeClient bool
 }
 
 // MFAChallengeService issues, looks up, and consumes short-lived challenges
@@ -202,7 +196,6 @@ func (s *mfaChallengeService) BeginLogin(ctx context.Context, in LoginChallengeI
 
 		Audience:       in.Audience,
 		BreakGlassUsed: in.BreakGlassUsed,
-		NativeClient:   in.NativeClient,
 	}
 	payload, err := json.Marshal(ch)
 	if err != nil {

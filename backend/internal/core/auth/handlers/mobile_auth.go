@@ -197,9 +197,6 @@ func (h *AuthHandler) completeMobileAuth(ctx context.Context, provider models.OA
 	}
 	// No provider tokens: the client-supplied access_token used to be
 	// stored unverified, and an ID-token sign-in has none to vouch for.
-	// The mobile variant: a second-factor challenge this route opens is
-	// completed by the same client, which renews from the body as it does
-	// after this route's own answer.
 	tokenResponse, err := h.authService.HandleMobileOAuthCallback(ctx, provider, userInfoMap, securityCtx, deviceInfo)
 	if err != nil {
 		logOAuthAuthenticationFailure(provider, oauthErrorResponseFor(err).outcome)
@@ -213,8 +210,11 @@ func (h *AuthHandler) completeMobileAuth(ctx context.Context, provider models.OA
 		response.Body.MFAToken = tokenResponse.MFAToken
 		response.Body.WebAuthnAvailable = tokenResponse.WebAuthnAvailable
 	} else {
+		// The refresh token only in the HttpOnly cookie, as the web
+		// callbacks do (ADR-0025 D1): no response body carries one.
+		response.SetCookie = buildRefreshCookie(h.config.Auth.Cookie.Name, tokenResponse.RefreshToken,
+			h.cookieDomain, h.config.Auth.Cookie.Secure, refreshCookieMaxAgeFor(h.jwtService, tokenResponse))
 		response.Body.AccessToken = tokenResponse.AccessToken
-		response.Body.RefreshToken = tokenResponse.RefreshToken
 		response.Body.TokenType = "Bearer"
 		response.Body.ExpiresIn = tokenResponse.ExpiresIn
 	}

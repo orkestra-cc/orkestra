@@ -1,15 +1,11 @@
 package handlers
 
-// KNOWN DEFECT, pinned on purpose: POST
-// /v1/auth/{tier}/refresh rotates a refresh token that arrives in the JSON
-// body (the old one becomes `rotated`) but hands the successor back
-// nowhere — no Set-Cookie, no body field. A native client renewing there
-// loses its session on the first renewal, and its next attempt with the
-// old token reads as reuse. Native clients renew from /refresh-cookie,
-// which answers the successor in the body to a body-sourced caller. This
-// test fixes today's behaviour so the change lands deliberately, with the
-// planned move of the refresh token out of the response body; it is not
-// the wanted contract.
+// ADR-0025 D5: POST /v1/auth/{tier}/refresh used to rotate a refresh token
+// that arrived in the JSON body (the old one becomes `rotated`) and hand the
+// successor back nowhere — no Set-Cookie, no body field — so a caller lost
+// its session on the first renewal and its next attempt read as reuse. From
+// 0.14.0 the successor goes to the HttpOnly Set-Cookie whatever the source,
+// and never to the body. The route is deprecated and goes in the next minor.
 
 import (
 	"context"
@@ -34,11 +30,11 @@ func (s *bodyRotateAuthService) RefreshTokensWithRiskAssessment(_ context.Contex
 	return &models.TokenResponse{AccessToken: "at-2", RefreshToken: "rt-successor", TokenType: "Bearer", ExpiresIn: 900}, nil
 }
 
-func TestRefreshHeader_BodyTokenIsRotatedButItsSuccessorIsNotReturned(t *testing.T) {
+func TestRefreshHeader_BodyTokenSuccessorIsInTheCookie(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Auth.Cookie.Name = "orkestra_cookie"
 	svc := &bodyRotateAuthService{}
-	h := &AuthHandler{authService: svc, config: cfg}
+	h := &AuthHandler{authService: svc, config: cfg, jwtService: newStepUpJWT(t)}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/auth/operator/refresh", strings.NewReader(`{"refreshToken":"rt-old"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -54,11 +50,11 @@ func TestRefreshHeader_BodyTokenIsRotatedButItsSuccessorIsNotReturned(t *testing
 	if got := rec.Header().Get("X-New-Access-Token"); got != "at-2" {
 		t.Fatalf("X-New-Access-Token %q, want the new access token", got)
 	}
-	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
-		t.Fatalf("Set-Cookie %v: today a body-sourced refresh sets no cookie", sc)
+	if sc := rec.Header().Get("Set-Cookie"); !strings.Contains(sc, "orkestra_cookie=rt-successor") || !strings.Contains(sc, "HttpOnly") {
+		t.Fatalf("Set-Cookie %q, want the successor in the HttpOnly refresh cookie", sc)
 	}
 	if strings.Contains(rec.Body.String(), "rt-successor") {
-		t.Fatalf("body %q: today the successor is not in the body", rec.Body.String())
+		t.Fatalf("body %q carries the successor", rec.Body.String())
 	}
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

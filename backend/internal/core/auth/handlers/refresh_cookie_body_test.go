@@ -4,10 +4,10 @@ package handlers
 // read a durable credential. POST /v1/auth/{tier}/refresh-cookie used to
 // encode the whole TokenResponse — rotated refresh token included — which
 // handed that credential to any script that could call the endpoint with
-// credentials: 'include'. These tests pin the two shapes the handler now
-// writes: a cookie-sourced refresh carries the access token and nothing
-// durable; a body-sourced caller, who has no cookie, still receives the
-// successor it needs.
+// credentials: 'include'. Since ADR-0025 (0.14.0) the rule has no
+// exception: the body carries the access token and nothing durable whatever
+// the source, and the successor is in Set-Cookie — where a native app that
+// renewed from the body reads it.
 
 import (
 	"context"
@@ -79,10 +79,10 @@ func TestRefreshCookie_CookieSourcedBodyCarriesNoRefreshToken(t *testing.T) {
 	}
 }
 
-func TestRefreshCookie_BodySourcedCallerStillReceivesSuccessor(t *testing.T) {
+func TestRefreshCookie_BodySourcedCallerReceivesSuccessorInTheCookie(t *testing.T) {
 	h := rotatingHandler(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/auth/operator/refresh-cookie", strings.NewReader(`{"refreshToken":"raw-body-token"}`))
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	rec := httptest.NewRecorder()
 	h.RefreshTokensHTTP(rec, req)
 
@@ -90,10 +90,11 @@ func TestRefreshCookie_BodySourcedCallerStillReceivesSuccessor(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
 	body := decodeBody(t, rec)
-	if body["refreshToken"] != "new-refresh" {
-		t.Fatalf("refreshToken = %v, want new-refresh — a body caller has no cookie and needs the successor", body["refreshToken"])
+	if _, leaked := body["refreshToken"]; leaked {
+		t.Fatalf("refreshToken present in a body-sourced response body: %s", rec.Body.String())
 	}
-	if sc := rec.Header().Get("Set-Cookie"); sc != "" {
-		t.Fatalf("Set-Cookie = %q on a body-sourced refresh; no cookie was presented so none is minted", sc)
+	sc := rec.Header().Get("Set-Cookie")
+	if !strings.Contains(sc, logoutTestCookieName+"=new-refresh") || !strings.Contains(sc, "HttpOnly") {
+		t.Fatalf("Set-Cookie = %q, want the successor minted HttpOnly for a body-sourced caller too", sc)
 	}
 }

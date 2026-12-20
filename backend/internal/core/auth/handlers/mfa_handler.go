@@ -795,14 +795,13 @@ type MFALoginVerifyRequest struct {
 type MFALoginVerifyResponse struct {
 	SetCookie string `header:"Set-Cookie"`
 	Body      struct {
-		Success      bool        `json:"success"`
-		AccessToken  string      `json:"accessToken"`
-		RefreshToken string      `json:"refreshToken,omitempty"`
-		TokenType    string      `json:"tokenType"`
-		ExpiresIn    int64       `json:"expiresIn"`
-		SessionID    string      `json:"sessionId"`
-		DeviceID     string      `json:"deviceId,omitempty"`
-		User         interface{} `json:"user,omitempty"`
+		Success     bool        `json:"success"`
+		AccessToken string      `json:"accessToken"`
+		TokenType   string      `json:"tokenType"`
+		ExpiresIn   int64       `json:"expiresIn"`
+		SessionID   string      `json:"sessionId"`
+		DeviceID    string      `json:"deviceId,omitempty"`
+		User        interface{} `json:"user,omitempty"`
 	}
 }
 
@@ -975,12 +974,6 @@ func (h *MFAHandler) LoginVerify(ctx context.Context, req *MFALoginVerifyRequest
 	resp.Body.SessionID = tokens.SessionID
 	resp.Body.DeviceID = tokens.DeviceID
 	resp.Body.User = tokens.User
-	// A challenge opened by the mobile ID-token route completes for that
-	// native app: it renews from the body, as the sign-in it continues
-	// would have. The cookie is set either way.
-	if ch.NativeClient {
-		resp.Body.RefreshToken = tokens.RefreshToken
-	}
 	return resp, nil
 }
 

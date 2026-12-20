@@ -6853,9 +6853,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "refreshToken": {
-            "type": "string"
-          },
           "sessionId": {
             "type": "string"
           },
@@ -7312,10 +7309,6 @@
             "description": "Login challenge id to complete with the second factor (present only with requires_mfa)",
             "type": "string"
           },
-          "refresh_token": {
-            "description": "JWT refresh token for token renewal",
-            "type": "string"
-          },
           "requires_mfa": {
             "description": "True when the user holds a second factor: no token is issued and the sign-in must be completed with mfa_token on /v1/auth/{tier}/mfa/login/verify",
             "type": "boolean"
@@ -7335,7 +7328,6 @@
         },
         "required": [
           "access_token",
-          "refresh_token",
           "token_type",
           "expires_in",
           "user"
@@ -8452,7 +8444,7 @@
             "type": "string"
           },
           "platform": {
-            "description": "Client platform; ios and android receive the refresh token in the body",
+            "description": "Client platform, recorded on the session. It does not change where the refresh token goes: every client receives it only in the HttpOnly Set-Cookie",
             "enum": [
               "ios",
               "android",
@@ -8491,9 +8483,6 @@
           "expiresIn": {
             "format": "int64",
             "type": "integer"
-          },
-          "refreshToken": {
-            "type": "string"
           },
           "success": {
             "type": "boolean"
@@ -12807,9 +12796,6 @@
           "expiresIn": {
             "format": "int64",
             "type": "integer"
-          },
-          "refreshToken": {
-            "type": "string"
           },
           "sessionId": {
             "type": "string"
@@ -20259,7 +20245,7 @@
     },
     "/v1/auth/client/apple/mobile": {
       "post": {
-        "description": "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+        "description": "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
         "operationId": "client-mobile-apple-auth",
         "requestBody": {
           "content": {
@@ -20280,7 +20266,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "The HttpOnly refresh cookie (COOKIE_NAME_REFRESH). A native app keeps its value in secure storage and renews with it on /v1/auth/{tier}/refresh-cookie; absent when requires_mfa is true",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -20432,7 +20426,7 @@
     },
     "/v1/auth/client/google/mobile": {
       "post": {
-        "description": "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+        "description": "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
         "operationId": "client-mobile-google-auth",
         "requestBody": {
           "content": {
@@ -20453,7 +20447,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "The HttpOnly refresh cookie (COOKIE_NAME_REFRESH). A native app keeps its value in secure storage and renews with it on /v1/auth/{tier}/refresh-cookie; absent when requires_mfa is true",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -22071,7 +22073,7 @@
     },
     "/v1/auth/operator/apple/mobile": {
       "post": {
-        "description": "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+        "description": "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
         "operationId": "operator-mobile-apple-auth",
         "requestBody": {
           "content": {
@@ -22092,7 +22094,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "The HttpOnly refresh cookie (COOKIE_NAME_REFRESH). A native app keeps its value in secure storage and renews with it on /v1/auth/{tier}/refresh-cookie; absent when requires_mfa is true",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -22244,7 +22254,7 @@
     },
     "/v1/auth/operator/google/mobile": {
       "post": {
-        "description": "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+        "description": "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
         "operationId": "operator-mobile-google-auth",
         "requestBody": {
           "content": {
@@ -22265,7 +22275,15 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "description": "The HttpOnly refresh cookie (COOKIE_NAME_REFRESH). A native app keeps its value in secure storage and renews with it on /v1/auth/{tier}/refresh-cookie; absent when requires_mfa is true",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

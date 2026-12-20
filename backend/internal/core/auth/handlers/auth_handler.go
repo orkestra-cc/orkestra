@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -925,181 +926,130 @@ func (h *AuthHandler) HandleAppleCallbackHTTP(w http.ResponseWriter, r *http.Req
 	h.completeOAuthCallback(w, r, models.OAuthProviderApple, params, exchangeAppleIDToken())
 }
 
-// Refresh Token Request
+// RefreshTokenRequest is the JSON body a native app renews with on
+// /refresh-cookie (and, until it is removed, /refresh): the refresh token it
+// read from a previous answer's Set-Cookie (ADR-0025 D2).
 type RefreshTokenRequest struct {
 	RefreshToken string `json:"refreshToken" doc:"Refresh token to exchange for new tokens"`
 }
 
-// RefreshTokensResponse simplified response with token in header
-type RefreshTokensResponse struct {
-	Headers struct {
-		XNewAccessToken string `header:"X-New-Access-Token" doc:"New access token"`
+// requestBodyIsJSON reports whether a raw handler may read r's body as
+// JSON: exactly one Content-Type header whose PARSED media type is
+// application/json (ADR-0025 D2). Parameters are accepted — Dart's http
+// package sends `application/json; charset=utf-8` — and nothing else is: a
+// missing type, text/plain, a form encoding, a list, a `+json` suffix or a
+// malformed parameter all leave the body unread.
+//
+// That refusal is a login-CSRF control, not tidiness. A page on another site
+// can make a browser send text/plain or a form encoding without a CORS
+// preflight (an HTML form, a no-cors fetch); application/json always needs
+// one, which the allowed-origins list refuses. Since a body-sourced renewal
+// now sets the refresh cookie, a parser wider than this would let such a page
+// plant its own session in a victim's browser. Pinned by
+// TestRefreshBody_RefusedMediaTypes and login_csrf_test.go.
+func requestBodyIsJSON(r *http.Request) bool {
+	values := r.Header.Values("Content-Type")
+	if len(values) != 1 {
+		return false
 	}
-	Body struct {
-		TokenType string `json:"tokenType"`
-		ExpiresIn int64  `json:"expiresIn"`
-		Success   bool   `json:"success"`
-	}
+	mediaType, _, err := mime.ParseMediaType(values[0])
+	return err == nil && mediaType == "application/json"
 }
 
-// RefreshTokens handles token refresh
-func (h *AuthHandler) RefreshTokens(ctx context.Context, req *RefreshTokenRequest) (*RefreshTokensResponse, error) {
-	logger := slog.Default()
-
-	// Extract device info and IP address from request context
-	deviceInfo := middleware.GetDeviceInfo(ctx)
-	var ipAddress string
-	if deviceInfo != nil {
-		ipAddress = deviceInfo.IP
-	} else {
-		ipAddress = "unknown" // Fallback if device info is not available
-	}
-
-	// Extract security context from request
-	securityCtx := &models.SecurityContext{
-		IPAddress: ipAddress,
-		Timestamp: time.Now(),
-	}
-
-	var refreshToken string
-
-	// First, try to get refresh token from cookie if available (Huma context doesn't have direct HTTP request access)
-	// Check if we have access to the raw HTTP request from context
-	if rawRequest, ok := ctx.Value("http_request").(*http.Request); ok {
-		cookieName := h.config.Auth.Cookie.Name
-		if cookieToken, err := utils.GetRefreshTokenFromCookieByName(rawRequest, cookieName); err == nil {
-			refreshToken = cookieToken
-		}
-	}
-
-	// If no token from cookie, use token from request body
-	if refreshToken == "" && req.RefreshToken != "" {
-		refreshToken = req.RefreshToken
-	}
-
-	// If no token found in either place
-	if refreshToken == "" {
-		return nil, huma.Error401Unauthorized("No refresh token provided", nil)
-	}
-
-	// Validate and refresh tokens with risk assessment
-	tokenResponse, err := h.authService.RefreshTokensWithRiskAssessment(ctx, refreshToken, securityCtx)
-	if err != nil {
-		logger.Warn("token refresh failed", slog.String("outcome", refreshFailureOutcome(err)))
-		if errors.Is(err, services.ErrRefreshRotationRaced) {
-			// Not a sign-out: a concurrent caller rotated first and the
-			// family is intact. 409 so a client can tell "retry once with
-			// the successor" apart from "your session is gone".
-			return nil, huma.Error409Conflict("refresh_rotation_raced: superseded by a concurrent rotation, retry", err)
-		}
-		if errors.Is(err, services.ErrRefreshTokenReplay) {
-			return nil, huma.Error401Unauthorized("refresh_token_replay: session revoked", err)
-		}
-		return nil, huma.Error401Unauthorized("Invalid refresh token", err)
-	}
-
-	return &RefreshTokensResponse{
-		Headers: struct {
-			XNewAccessToken string `header:"X-New-Access-Token" doc:"New access token"`
-		}{
-			XNewAccessToken: tokenResponse.AccessToken,
-		},
-		Body: struct {
-			TokenType string `json:"tokenType"`
-			ExpiresIn int64  `json:"expiresIn"`
-			Success   bool   `json:"success"`
-		}{
-			TokenType: "Bearer",
-			ExpiresIn: tokenResponse.ExpiresIn,
-			Success:   true,
-		},
-	}, nil
-}
-
-// RefreshTokensWithHeaderHTTP handles token refresh with access token in X-New-Access-Token header
-func (h *AuthHandler) RefreshTokensWithHeaderHTTP(w http.ResponseWriter, r *http.Request) {
-	logger := slog.Default()
+// rotateFromRequest is the one renewal both raw refresh routes run. It
+// rotates the refresh token the request carries — from the cookie first,
+// classifying every candidate before any mutating call (pickRefreshCandidate),
+// then from a JSON body — and, on success, writes the successor into the
+// HttpOnly cookie whatever the source (ADR-0025 D1, D5) and returns the
+// rotation. On failure it writes the answer itself and returns nil: a 401
+// means the session is over, a failure worth retrying is a 503, a sibling
+// rotation is a 409 (writeRefreshErr), and the cookie is cleared on the
+// terminal errors clearRefreshCookieOnTerminalRefreshErr names.
+func (h *AuthHandler) rotateFromRequest(w http.ResponseWriter, r *http.Request) *models.TokenResponse {
 	ctx := r.Context()
-
-	// Extract device info and IP address from request
-	ipAddress := utils.GetClientIP(r)
-
-	// Extract security context from request
 	securityCtx := &models.SecurityContext{
-		IPAddress: ipAddress,
+		IPAddress: utils.GetClientIP(r),
 		Timestamp: time.Now(),
 	}
 
-	// Extract refresh token from cookie or request body. The picker
-	// classifies every cookie candidate before any mutating call so a
-	// stale rotated sibling does not nuke the family behind a valid
-	// one — see pickRefreshCandidate for the rationale.
-	var tokenSource string
 	var tokenResponse *models.TokenResponse
-	var err error
+	var lastErr error
 	cookieName := h.config.Auth.Cookie.Name
 	candidates := utils.GetAllRefreshTokensFromCookies(r, cookieName)
 	if len(candidates) > 0 {
 		chosen, fallbackRotated, pickErr := h.pickRefreshCandidate(ctx, candidates)
 		switch {
 		case chosen != "":
-			tokenResponse, err = h.authService.RefreshTokensWithRiskAssessment(ctx, chosen, securityCtx)
-			if tokenResponse != nil {
-				tokenSource = "cookie"
-			}
+			tokenResponse, lastErr = h.authService.RefreshTokensWithRiskAssessment(ctx, chosen, securityCtx)
 		case pickErr != nil:
 			// The store could not classify what the browser sent. Not a
 			// sign-out — and NOT the replay fallback, which the picker has
 			// already suppressed for this input.
-			err = pickErr
+			lastErr = pickErr
 		case fallbackRotated != "":
-			_, err = h.authService.RefreshTokensWithRiskAssessment(ctx, fallbackRotated, securityCtx)
+			_, lastErr = h.authService.RefreshTokensWithRiskAssessment(ctx, fallbackRotated, securityCtx)
 		default:
-			err = services.ErrInvalidRefreshToken
+			lastErr = services.ErrInvalidRefreshToken
 		}
 	}
 
-	if tokenResponse == nil {
-		// Fall back to body if no cookie path succeeded.
+	if tokenResponse == nil && requestBodyIsJSON(r) {
 		var req RefreshTokenRequest
-		if r.Header.Get("Content-Type") == "application/json" {
-			if decodeErr := json.NewDecoder(r.Body).Decode(&req); decodeErr == nil && req.RefreshToken != "" {
-				resp, refreshErr := h.authService.RefreshTokensWithRiskAssessment(ctx, req.RefreshToken, securityCtx)
-				if refreshErr == nil {
-					tokenResponse = resp
-					tokenSource = "request_body"
-				} else {
-					err = refreshErr
-				}
+		if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.RefreshToken != "" {
+			resp, err := h.authService.RefreshTokensWithRiskAssessment(ctx, req.RefreshToken, securityCtx)
+			if err == nil {
+				tokenResponse = resp
+			} else {
+				lastErr = err
 			}
 		}
 	}
 
 	if tokenResponse == nil {
-		if err == nil {
+		if lastErr == nil {
 			http.Error(w, "No refresh token provided", http.StatusUnauthorized)
-			return
+			return nil
 		}
-		logger.Warn("token refresh failed", slog.String("outcome", refreshFailureOutcome(err)))
-		h.clearRefreshCookieOnTerminalRefreshErr(w, cookieName, err)
-		writeRefreshErr(w, err)
+		slog.Default().Warn("token refresh failed",
+			slog.String("outcome", refreshFailureOutcome(lastErr)),
+			slog.Int("candidatesTried", len(candidates)),
+		)
+		h.clearRefreshCookieOnTerminalRefreshErr(w, cookieName, lastErr)
+		writeRefreshErr(w, lastErr)
+		return nil
+	}
+
+	h.writeRotatedRefresh(w, tokenResponse, len(candidates))
+	return tokenResponse
+}
+
+// writeRotatedRefresh is the only place a rotated refresh token is written:
+// the HttpOnly cookie, never a body (ADR-0025 D1). A native client that
+// renewed from the body reads it from this Set-Cookie (D2). When the browser
+// sent more than one candidate, the stale parent-domain siblings are evicted
+// with empty cookies, so the answer still holds exactly one non-empty
+// refresh cookie.
+func (h *AuthHandler) writeRotatedRefresh(w http.ResponseWriter, tokens *models.TokenResponse, candidates int) {
+	cookieName := h.config.Auth.Cookie.Name
+	utils.SetRefreshTokenCookie(w, cookieName, tokens.RefreshToken, refreshCookieMaxAgeFor(h.jwtService, tokens), h.cookieDomain, h.config.Auth.Cookie.Secure)
+	if candidates > 1 {
+		h.clearStaleParentDomainCookies(w, cookieName)
+	}
+}
+
+// RefreshTokensWithHeaderHTTP is POST /v1/auth/{tier}/refresh: the access
+// token in X-New-Access-Token, the rotated refresh token in the cookie.
+//
+// Deprecated (ADR-0025 D5): /refresh-cookie does everything this route does.
+// In 0.14.0 it stops losing a body-sourced caller's session — the successor
+// used to be returned nowhere — and it is removed in the next minor release.
+func (h *AuthHandler) RefreshTokensWithHeaderHTTP(w http.ResponseWriter, r *http.Request) {
+	tokenResponse := h.rotateFromRequest(w, r)
+	if tokenResponse == nil {
 		return
 	}
 
-	// Set new refresh token as cookie if we got the original from a cookie
-	if tokenSource == "cookie" {
-		cookieDomain := h.cookieDomain
-		isSecure := h.config.Auth.Cookie.Secure
-		utils.SetRefreshTokenCookie(w, cookieName, tokenResponse.RefreshToken, refreshCookieMaxAgeFor(h.jwtService, tokenResponse), cookieDomain, isSecure)
-		if len(candidates) > 1 {
-			h.clearStaleParentDomainCookies(w, cookieName)
-		}
-	}
-
-	// Set the access token in the X-New-Access-Token header
 	w.Header().Set("X-New-Access-Token", tokenResponse.AccessToken)
-
-	// Return minimal JSON response
 	w.Header().Set("Content-Type", "application/json")
 	response := struct {
 		TokenType string `json:"tokenType"`
@@ -1110,11 +1060,8 @@ func (h *AuthHandler) RefreshTokensWithHeaderHTTP(w http.ResponseWriter, r *http
 		ExpiresIn: tokenResponse.ExpiresIn,
 		Success:   true,
 	}
-
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		logger.Error("Failed to encode response", slog.String("error", err.Error()))
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
-		return
+		slog.Default().Error("Failed to encode response", slog.String("error", err.Error()))
 	}
 }
 
@@ -1357,13 +1304,16 @@ type MobileGoogleAuthRequest struct {
 	}
 }
 
-// MobileGoogleAuthResponse represents the response to mobile app with JWT tokens
+// MobileGoogleAuthResponse is the answer of the mobile ID-token routes. The
+// refresh token is in the HttpOnly Set-Cookie only, as on every other route
+// (ADR-0025 D1): the app reads it from that header and renews on
+// /refresh-cookie (D2).
 type MobileGoogleAuthResponse struct {
-	Body struct {
-		AccessToken  string `json:"access_token" doc:"JWT access token for API access"`
-		RefreshToken string `json:"refresh_token" doc:"JWT refresh token for token renewal"`
-		TokenType    string `json:"token_type" doc:"Token type (Bearer)"`
-		ExpiresIn    int64  `json:"expires_in" doc:"Access token expiration time in seconds"`
+	SetCookie string `header:"Set-Cookie" doc:"The HttpOnly refresh cookie (COOKIE_NAME_REFRESH). A native app keeps its value in secure storage and renews with it on /v1/auth/{tier}/refresh-cookie; absent when requires_mfa is true"`
+	Body      struct {
+		AccessToken string `json:"access_token" doc:"JWT access token for API access"`
+		TokenType   string `json:"token_type" doc:"Token type (Bearer)"`
+		ExpiresIn   int64  `json:"expires_in" doc:"Access token expiration time in seconds"`
 		// A user who holds a second factor gets no token here: the sign-in
 		// pauses on the challenge, exactly as the password and web OAuth
 		// sign-ins do, and the app completes it on
@@ -1393,98 +1343,22 @@ type MobileAppleAuthRequest struct {
 // Reuses the same structure as Google for consistency
 type MobileAppleAuthResponse = MobileGoogleAuthResponse
 
-// RefreshTokensHTTP handles token refresh with cookie support (raw HTTP handler)
+// RefreshTokensHTTP is POST /v1/auth/{tier}/refresh-cookie, the one renewal
+// route: both consoles call it with the cookie, a native app with
+// {"refreshToken": …} in a JSON body and no cookie (ADR-0025 D2). Either way
+// the successor travels only in the HttpOnly Set-Cookie (D1).
+//
+// The body carries the access token and nothing durable. Encoding the whole
+// TokenResponse used to echo the rotated refresh token in the body too, which
+// handed a seven-day rotating credential to any script that could call this
+// endpoint with credentials: 'include', defeating HttpOnly; until 0.14.0 a
+// body-sourced caller still got it there.
 func (h *AuthHandler) RefreshTokensHTTP(w http.ResponseWriter, r *http.Request) {
-	logger := slog.Default()
-	ctx := r.Context()
-
-	// Extract device info and IP address from request
-	ipAddress := utils.GetClientIP(r)
-
-	// Extract security context from request
-	securityCtx := &models.SecurityContext{
-		IPAddress: ipAddress,
-		Timestamp: time.Now(),
-	}
-
-	// Extract refresh token from cookie or request body. Multiple
-	// cookies may share the name when a prior deployment used a
-	// different Path or Domain (e.g. PR-D D-9 cookie-domain split). The
-	// picker classifies every candidate before any mutating call so a
-	// stale rotated sibling does not nuke the family behind a valid
-	// one. See pickRefreshCandidate for the full rationale.
-	var tokenSource string
-	var tokenResponse *models.TokenResponse
-	var lastErr error
-	cookieName := h.config.Auth.Cookie.Name
-	candidates := utils.GetAllRefreshTokensFromCookies(r, cookieName)
-	if len(candidates) > 0 {
-		chosen, fallbackRotated, pickErr := h.pickRefreshCandidate(ctx, candidates)
-		switch {
-		case chosen != "":
-			tokenResponse, lastErr = h.authService.RefreshTokensWithRiskAssessment(ctx, chosen, securityCtx)
-			if tokenResponse != nil {
-				tokenSource = "cookie"
-			}
-		case pickErr != nil:
-			// The store could not classify what the browser sent. Not a
-			// sign-out — and NOT the replay fallback, which the picker has
-			// already suppressed for this input.
-			lastErr = pickErr
-		case fallbackRotated != "":
-			_, lastErr = h.authService.RefreshTokensWithRiskAssessment(ctx, fallbackRotated, securityCtx)
-		default:
-			lastErr = services.ErrInvalidRefreshToken
-		}
-	}
-
+	tokenResponse := h.rotateFromRequest(w, r)
 	if tokenResponse == nil {
-		var req RefreshTokenRequest
-		if r.Header.Get("Content-Type") == "application/json" {
-			if err := json.NewDecoder(r.Body).Decode(&req); err == nil && req.RefreshToken != "" {
-				resp, err := h.authService.RefreshTokensWithRiskAssessment(ctx, req.RefreshToken, securityCtx)
-				if err == nil {
-					tokenResponse = resp
-					tokenSource = "request_body"
-				} else {
-					lastErr = err
-				}
-			}
-		}
-	}
-
-	if tokenResponse == nil {
-		if lastErr == nil {
-			http.Error(w, "No refresh token provided", http.StatusUnauthorized)
-			return
-		}
-		logger.Warn("token refresh failed",
-			slog.String("outcome", refreshFailureOutcome(lastErr)),
-			slog.Int("candidatesTried", len(candidates)),
-		)
-		h.clearRefreshCookieOnTerminalRefreshErr(w, cookieName, lastErr)
-		writeRefreshErr(w, lastErr)
 		return
 	}
 
-	// Set new refresh token as cookie if we got the original from a cookie
-	if tokenSource == "cookie" {
-		cookieDomain := h.cookieDomain
-		isSecure := h.config.Auth.Cookie.Secure
-		utils.SetRefreshTokenCookie(w, cookieName, tokenResponse.RefreshToken, refreshCookieMaxAgeFor(h.jwtService, tokenResponse), cookieDomain, isSecure)
-		if len(candidates) > 1 {
-			h.clearStaleParentDomainCookies(w, cookieName)
-		}
-	}
-
-	// The body carries the access token and nothing durable. The rotated
-	// refresh token travels ONLY in the HttpOnly cookie minted above —
-	// encoding the whole TokenResponse used to echo it in the body too,
-	// which handed a seven-day rotating credential to any script that
-	// could call this endpoint with credentials: 'include', defeating
-	// HttpOnly. A caller that supplied the token in the request body has
-	// no cookie and gets the successor back in the body; that is the
-	// one shape in which the field is written.
 	response := refreshCookieBody{
 		AccessToken:    tokenResponse.AccessToken,
 		TokenType:      tokenResponse.TokenType,
@@ -1493,22 +1367,16 @@ func (h *AuthHandler) RefreshTokensHTTP(w http.ResponseWriter, r *http.Request) 
 		OAuthProviders: tokenResponse.OAuthProviders,
 		Success:        true,
 	}
-	if tokenSource == "request_body" {
-		response.RefreshToken = tokenResponse.RefreshToken
-	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		logger.Error("Failed to encode response", slog.String("error", err.Error()))
-		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
-		return
+		slog.Default().Error("Failed to encode response", slog.String("error", err.Error()))
 	}
 }
 
 // refreshCookieBody is the closed wire shape of POST /v1/auth/{tier}/refresh-cookie.
-// RefreshToken is populated only for a body-sourced caller (see RefreshTokensHTTP).
+// It has no refresh-token field, by design (ADR-0025 D1).
 type refreshCookieBody struct {
 	AccessToken    string                        `json:"accessToken"`
-	RefreshToken   string                        `json:"refreshToken,omitempty"`
 	TokenType      string                        `json:"tokenType"`
 	ExpiresIn      int64                         `json:"expiresIn"`
 	User           *iface.UserManagementResponse `json:"user,omitempty"`
@@ -1562,10 +1430,13 @@ func (h *AuthHandler) LogoutHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request body for logout options
+	// Logout options come from a JSON body only (requestBodyIsJSON, ADR-0025
+	// D2). Any other body is ignored rather than refused: both consoles log
+	// out with no body, and a cross-site text/plain form must not be able to
+	// ask for allDevices.
 	var req LogoutRequest
-	if r.Header.Get("Content-Type") == "application/json" {
-		json.NewDecoder(r.Body).Decode(&req) // Ignore errors, use defaults
+	if requestBodyIsJSON(r) {
+		_ = json.NewDecoder(r.Body).Decode(&req) // Ignore errors, use defaults
 	}
 
 	// Terminate sessions based on request. The deviceID comes from the
@@ -1900,7 +1771,7 @@ func (h *AuthHandler) RegisterOAuthStartRoutes(publicAPI huma.API, mount RouteMo
 		Method:      http.MethodPost,
 		Path:        "/v1/auth" + mount.PathPrefix + "/google/mobile",
 		Summary:     "Authenticate with Google from mobile app",
-		Description: "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+		Description: "Complete Google sign-in from a mobile app: the ID token minted with the nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
 		Tags:        []string{"Authentication", "Mobile"},
 	}, h.HandleMobileGoogleAuth)
 
@@ -1909,7 +1780,7 @@ func (h *AuthHandler) RegisterOAuthStartRoutes(publicAPI huma.API, mount RouteMo
 		Method:      http.MethodPost,
 		Path:        "/v1/auth" + mount.PathPrefix + "/apple/mobile",
 		Summary:     "Authenticate with Apple from mobile app",
-		Description: "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount.",
+		Description: "Complete Apple sign-in from a mobile app: the ID token minted with the hashed nonce from begin, plus the PKCE verifier. The record is taken once; any miss is one opaque 401. Tokens are minted with the audience matching this mount. The refresh token is answered only in the HttpOnly Set-Cookie (the access token is in the body): the app keeps that cookie's value and renews with it on /v1/auth/{tier}/refresh-cookie.",
 		Tags:        []string{"Authentication", "Mobile"},
 	}, h.HandleMobileAppleAuth)
 }

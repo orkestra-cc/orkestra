@@ -111,7 +111,7 @@ type SecurityEvent struct {
 // TokenResponse represents the response containing tokens and session info
 type TokenResponse struct {
 	AccessToken  string `json:"accessToken,omitempty"`
-	RefreshToken string `json:"refreshToken,omitempty"` // Not sent for mobile (stored in cookie)
+	RefreshToken string `json:"refreshToken,omitempty"` // Service-side only: handlers write it to the HttpOnly cookie, never to a body (ADR-0025 D1)
 	TokenType    string `json:"tokenType,omitempty"`
 	ExpiresIn    int64  `json:"expiresIn,omitempty"`
 	// RefreshExpiresIn is the refresh token's lifetime in seconds, for the
