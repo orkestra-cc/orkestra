@@ -107,7 +107,7 @@ func TestMeEraseRequiresAuth(t *testing.T) {
 // bundled producer data and the per-producer error map.
 func TestMeExportReturnsBundleAndErrors(t *testing.T) {
 	t.Parallel()
-	good := &fakeProducer{subject: "user", exportData: map[string]any{"email": "a@b.com"}}
+	good := &fakeProducer{subject: "user", exportData: map[string]any{"email": "a@b.test"}}
 	bad := &fakeProducer{subject: "auth", exportErr: errors.New("mongo down")}
 	h := newMe(newDSR(good, bad))
 

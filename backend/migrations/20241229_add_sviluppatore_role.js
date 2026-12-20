@@ -41,8 +41,8 @@ try {
 
   // Example: Promote specific users by email
   const usersToPromote = [
-    // "developer@company.com",
-    // "tech-lead@company.com"
+    // "developer@example.com",
+    // "tech-lead@example.com"
   ];
 
   if (usersToPromote.length > 0) {

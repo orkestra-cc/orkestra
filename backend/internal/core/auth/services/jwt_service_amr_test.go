@@ -53,7 +53,7 @@ func TestAccessTokenTTLHonoursConstructor(t *testing.T) {
 	const want = 42 * time.Minute
 	svc := NewJWTService(priv, &priv.PublicKey, "test", want, 30*24*time.Hour)
 
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "administrator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "administrator"}
 	token, err := svc.GenerateAccessToken(user)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
@@ -76,7 +76,7 @@ func TestAMROmittedWhenEmpty(t *testing.T) {
 		t.Fatalf("keygen: %v", err)
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", 15*time.Minute, 30*24*time.Hour)
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "user"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "user"}
 
 	token, err := svc.GenerateAccessToken(user)
 	if err != nil {
@@ -195,7 +195,7 @@ func TestMFAEpoch_StampedByTheCentralAccessTokenMint(t *testing.T) {
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", 15*time.Minute, 30*24*time.Hour)
 
-	token, err := svc.GenerateAccessToken(&iface.User{UUID: "u-2", Email: "b@c.com", Role: "operator", MFAEpoch: 4})
+	token, err := svc.GenerateAccessToken(&iface.User{UUID: "u-2", Email: "b@c.test", Role: "operator", MFAEpoch: 4})
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}

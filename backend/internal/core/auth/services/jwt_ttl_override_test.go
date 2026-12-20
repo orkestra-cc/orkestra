@@ -20,7 +20,7 @@ func TestTokenPairHonoursPerMintTTLOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", 15*time.Minute, 7*24*time.Hour)
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "operator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "operator"}
 	device := &authModels.DeviceInfo{DeviceID: "tab-1"}
 
 	cases := []struct {
@@ -78,7 +78,7 @@ func TestReMintOfAPINSessionKeepsThePINLifetime(t *testing.T) {
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", time.Hour, 7*24*time.Hour)
 	svc.SetPolicy(NewAuthPolicyServiceForTest(map[string]string{"pinAccessTokenTTL": "2m"}))
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "operator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "operator"}
 	device := &authModels.DeviceInfo{DeviceID: "tab-1"}
 	for _, c := range []struct {
 		amr  []string

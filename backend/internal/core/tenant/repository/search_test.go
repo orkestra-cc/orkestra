@@ -448,7 +448,7 @@ func TestSearchTenantsByQ_MatchedMembers_BoundedByMax(t *testing.T) {
 	// unbounded.
 	for i := 0; i < MaxMatchedMembersPerTenant*2; i++ {
 		uuid := "u-" + randHex(t, 4)
-		seedUser(t, db, "client_users", uuid, "needle"+uuid+"@x.com", "Person", "user"+uuid, false)
+		seedUser(t, db, "client_users", uuid, "needle"+uuid+"@x.test", "Person", "user"+uuid, false)
 		seedMembership(t, db, uuid, tn.UUID)
 	}
 
@@ -472,7 +472,7 @@ func TestSearchTenantsByQ_MatchedMembers_ProjectionFields(t *testing.T) {
 	defer cleanup()
 	r := New(db)
 	tn := seedTenant(t, db, nil)
-	seedUser(t, db, "client_users", "u-1", "alice@x.com", "Alice Bianchi", "alice_b", false)
+	seedUser(t, db, "client_users", "u-1", "alice@x.test", "Alice Bianchi", "alice_b", false)
 	seedMembership(t, db, "u-1", tn.UUID)
 
 	got, err := r.SearchTenantsByQ(context.Background(), TenantListFilter{Kind: models.TenantKindExternal, Q: "alice"})
@@ -483,7 +483,7 @@ func TestSearchTenantsByQ_MatchedMembers_ProjectionFields(t *testing.T) {
 		t.Fatalf("expected one hit with one matched member, got %+v", got)
 	}
 	m := got[0].MatchedMembers[0]
-	if m.UserUUID != "u-1" || m.Email != "alice@x.com" || m.FullName != "Alice Bianchi" || m.Username != "alice_b" {
+	if m.UserUUID != "u-1" || m.Email != "alice@x.test" || m.FullName != "Alice Bianchi" || m.Username != "alice_b" {
 		t.Fatalf("matched member projection wrong: %+v", m)
 	}
 }

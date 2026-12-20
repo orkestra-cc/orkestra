@@ -71,7 +71,7 @@ describe('setupApi.finalizeSetup — ordered session re-mint', () => {
           accessToken: 'new-token',
           tokenType: 'Bearer',
           expiresIn: 900,
-          user: { id: 'u1', email: 'a@b.com', role: 'administrator' },
+          user: { id: 'u1', email: 'a@b.test', role: 'administrator' },
           authenticated: true,
           success: true
         });
@@ -231,7 +231,7 @@ describe('setupApi.createInitialAdmin — Setup invalidation regression pin', ()
           accessToken: 'admin-token',
           tokenType: 'Bearer',
           expiresIn: 900,
-          user: { id: 'u1', email: 'a@b.com', role: 'administrator' }
+          user: { id: 'u1', email: 'a@b.test', role: 'administrator' }
         })
       )
     );
@@ -245,7 +245,7 @@ describe('setupApi.createInitialAdmin — Setup invalidation regression pin', ()
 
     await store.dispatch(
       setupApi.endpoints.createInitialAdmin.initiate({
-        email: 'a@b.com',
+        email: 'a@b.test',
         password: 'Sup3rSecret!1',
         fullName: 'Admin'
       })

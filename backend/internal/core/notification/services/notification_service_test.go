@@ -1090,14 +1090,14 @@ func TestFireMarketingUnsubscribe_SinkReceivesArgs(t *testing.T) {
 	svc, _ := seamSvc()
 	sink := &capturingSink{}
 	svc.SetMarketingUnsubscribeSink(sink)
-	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.com", "marketing", "ref-9"); err != nil {
+	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.test", "marketing", "ref-9"); err != nil {
 		t.Fatalf("FireMarketingUnsubscribe: %v", err)
 	}
 	if sink.n != 1 {
 		t.Fatalf("sink called %d times, want 1", sink.n)
 	}
-	if sink.addr != "x@y.com" {
-		t.Fatalf("addr = %q, want x@y.com", sink.addr)
+	if sink.addr != "x@y.test" {
+		t.Fatalf("addr = %q, want x@y.test", sink.addr)
 	}
 	if sink.cat != "marketing" {
 		t.Fatalf("cat = %q, want marketing", sink.cat)
@@ -1112,7 +1112,7 @@ func TestFireMarketingUnsubscribe_NilSink_IsNoOp(t *testing.T) {
 	// No sink set. That is not a failure: the base ships no sink, and
 	// "nothing to mirror" must not read as "the mirror failed", or the
 	// caller would keep an opt-out marked pending forever.
-	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.com", "marketing", "ref-9"); err != nil {
+	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.test", "marketing", "ref-9"); err != nil {
 		t.Fatalf("a nil sink is not a failure, got %v", err)
 	}
 }
@@ -1124,7 +1124,7 @@ func TestFireMarketingUnsubscribe_SinkErrorReachesTheCaller(t *testing.T) {
 	svc, _ := seamSvc()
 	boom := errors.New("sink down")
 	svc.SetMarketingUnsubscribeSink(&capturingSink{err: boom})
-	err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.com", "marketing", "ref-9")
+	err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.test", "marketing", "ref-9")
 	if !errors.Is(err, boom) {
 		t.Fatalf("want the sink's error, got %v", err)
 	}
@@ -1136,7 +1136,7 @@ func TestFireMarketingUnsubscribe_PanicSink_BecomesAnError(t *testing.T) {
 	// ever retries.
 	svc, _ := seamSvc()
 	svc.SetMarketingUnsubscribeSink(panicSink{})
-	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.com", "marketing", "ref-9"); err == nil {
+	if err := svc.FireMarketingUnsubscribe(context.Background(), "x@y.test", "marketing", "ref-9"); err == nil {
 		t.Fatal("a panicking sink must surface as an error, not as success")
 	}
 }

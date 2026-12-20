@@ -112,7 +112,7 @@ func newDSRService(producers ...iface.PIIProducer) (*DSRService, *capturingAudit
 func TestExportBundlesProducerData(t *testing.T) {
 	t.Parallel()
 
-	userP := &stubProducer{subject: "user", exportData: map[string]any{"email": "a@b.com"}}
+	userP := &stubProducer{subject: "user", exportData: map[string]any{"email": "a@b.test"}}
 	authP := &stubProducer{subject: "auth", exportData: map[string]any{"sessions": []any{}}}
 	svc, sink := newDSRService(userP, authP)
 

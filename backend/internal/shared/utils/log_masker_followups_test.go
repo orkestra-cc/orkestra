@@ -17,7 +17,7 @@ func TestMaskValue_MapWithNonStringKeys(t *testing.T) {
 	budget := maxMaskNodes
 	got := m.maskValue([]any{
 		map[int]string{7: "write to mario.rossi@example.com"},
-		map[bool]any{true: map[string]any{"email": "a@b.it"}},
+		map[bool]any{true: map[string]any{"email": "a@b.example"}},
 	}, 0, &budget)
 	want := []any{
 		map[string]any{"7": "write to [EMAIL]"},

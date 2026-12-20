@@ -103,98 +103,98 @@ const recentPurchaseTableBadge = [
 export const recentPurchaseTableData = [
   {
     customer: 'Sylvia Plath',
-    email: 'john@gmail.com',
+    email: 'john@example.com',
     product: 'Slick - Drag & Drop Bootstrap Generator',
     status: recentPurchaseTableBadge[0],
     amount: '$99'
   },
   {
     customer: 'Homer',
-    email: 'sylvia@mail.ru',
+    email: 'sylvia@example.com',
     product: 'Bose SoundSport Wireless Headphones',
     status: recentPurchaseTableBadge[0],
     amount: '$634'
   },
   {
     customer: 'Edgar Allan Poe',
-    email: 'edgar@yahoo.com',
+    email: 'edgar@example.com',
     product: 'All-New Fire HD 8 Kids Edition Tablet',
     status: recentPurchaseTableBadge[1],
     amount: '$199'
   },
   {
     customer: 'William Butler Yeats',
-    email: 'william@gmail.com',
+    email: 'william@example.com',
     product: 'Apple iPhone XR (64GB)',
     status: recentPurchaseTableBadge[0],
     amount: '$798'
   },
   {
     customer: 'Rabindranath Tagore',
-    email: 'tagore@twitter.com',
+    email: 'tagore@example.com',
     product: 'ASUS Chromebook C202SA-YS02 11.6"',
     status: recentPurchaseTableBadge[1],
     amount: '$318'
   },
   {
     customer: 'Emily Dickinson',
-    email: 'emily@gmail.com',
+    email: 'emily@example.com',
     product: 'Mirari OK to Wake! Alarm Clock & Night-Light',
     status: recentPurchaseTableBadge[2],
     amount: '$11'
   },
   {
     customer: 'Giovanni Boccaccio',
-    email: 'giovanni@outlook.com',
+    email: 'giovanni@example.com',
     product: 'Summer Infant Contoured Changing Pad',
     status: recentPurchaseTableBadge[0],
     amount: '$31'
   },
   {
     customer: 'Oscar Wilde',
-    email: 'oscar@hotmail.com',
+    email: 'oscar@example.com',
     product: 'Munchkin 6 Piece Fork and Spoon Set',
     status: recentPurchaseTableBadge[0],
     amount: '$43'
   },
   {
     customer: 'John Doe',
-    email: 'doe@gmail.com',
+    email: 'doe@example.com',
     product: 'Orkestra - Responsive Dashboard Template',
     status: recentPurchaseTableBadge[0],
     amount: '$57'
   },
   {
     customer: 'Emma Watson',
-    email: 'emma@gmail.com',
+    email: 'emma@example.com',
     product: 'Apple iPhone XR (64GB)',
     status: recentPurchaseTableBadge[1],
     amount: '$999'
   },
   {
     customer: 'Sylvia Plath',
-    email: 'plath@yahoo.com',
+    email: 'plath@example.com',
     product: 'All-New Fire HD 8 Kids Edition Tablet',
     status: recentPurchaseTableBadge[2],
     amount: '$199'
   },
   {
     customer: 'Rabindranath Tagore',
-    email: 'Rabindra@gmail.com',
+    email: 'Rabindra@example.com',
     product: 'Apple iPhone XR (64GB)',
     status: recentPurchaseTableBadge[1],
     amount: '$999'
   },
   {
     customer: 'Anila Wilde',
-    email: 'anila@yahoo.com',
+    email: 'anila@example.com',
     product: 'All-New Fire HD 8 Kids Edition Tablet',
     status: recentPurchaseTableBadge[2],
     amount: '$199'
   },
   {
     customer: 'Jack Watson ',
-    email: 'Jack@gmail.com',
+    email: 'Jack@example.com',
     product: 'Apple iPhone XR (64GB)',
     status: recentPurchaseTableBadge[1],
     amount: '$999'

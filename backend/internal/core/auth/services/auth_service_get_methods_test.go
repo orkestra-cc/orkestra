@@ -179,8 +179,8 @@ func TestGetUserAuthMethods_OAuthOnly(t *testing.T) {
 		Role:         "operator",
 		PasswordHash: "", // no password
 		OAuthLinks: []iface.OAuthLink{
-			{Provider: "google", ProviderID: "g-1", Email: "u@x.com", IsActive: true, IsPrimary: true, LinkedAt: linked},
-			{Provider: "github", ProviderID: "gh-1", Email: "u@x.com", IsActive: false}, // inactive — should be filtered out
+			{Provider: "google", ProviderID: "g-1", Email: "u@x.test", IsActive: true, IsPrimary: true, LinkedAt: linked},
+			{Provider: "github", ProviderID: "gh-1", Email: "u@x.test", IsActive: false}, // inactive — should be filtered out
 		},
 	})
 	svc := newGetMethodsSvc(fake, newFakeFactorRepo(), nil)

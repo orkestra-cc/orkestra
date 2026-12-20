@@ -242,7 +242,7 @@ func TestAdminUnlinkOAuth_LastCredentialLockout(t *testing.T) {
 	fake := newAdminUnlinkUserFake()
 	// OAuth-only user with a single link — unlinking would lock them out.
 	fake.seed(&iface.User{UUID: "only-oauth", PasswordHash: "", OAuthLinks: []iface.OAuthLink{
-		{Provider: "google", ProviderID: "g-1", Email: "x@y.com", IsActive: true, IsPrimary: true},
+		{Provider: "google", ProviderID: "g-1", Email: "x@y.test", IsActive: true, IsPrimary: true},
 	}})
 	svc := newGuardedUnlinkSvc(fake, nil, map[iface.OAuthProvider]bool{"google": true}, nil)
 

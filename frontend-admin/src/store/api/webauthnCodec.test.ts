@@ -35,7 +35,7 @@ describe('decodeCreationOptions', () => {
       challenge: b64urlEncode(challengeBytes),
       user: {
         id: b64urlEncode(userIdBytes),
-        name: 'a@b.com',
+        name: 'a@b.test',
         displayName: 'A B'
       },
       rp: { name: 'test', id: 'localhost' },

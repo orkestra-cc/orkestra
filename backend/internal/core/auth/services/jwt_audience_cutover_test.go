@@ -27,7 +27,7 @@ func TestValidateRejectsTokenWithoutAudience(t *testing.T) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"sub":   "u-1",
-		"email": "a@b.com",
+		"email": "a@b.test",
 		"srole": "administrator",
 		"type":  "access",
 		"iat":   now.Unix(),
@@ -59,7 +59,7 @@ func TestRefreshTokenCarriesAudience(t *testing.T) {
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", 15*time.Minute, 30*24*time.Hour)
 
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "administrator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "administrator"}
 	refresh, err := svc.GenerateRefreshToken(user)
 	if err != nil {
 		t.Fatalf("issue refresh: %v", err)
@@ -91,7 +91,7 @@ func TestNewJWTServiceWithAudienceStampsCustomValue(t *testing.T) {
 		t.Fatalf("constructor: %v", err)
 	}
 
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "operator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "operator"}
 	access, err := svc.GenerateAccessToken(user)
 	if err != nil {
 		t.Fatalf("issue access: %v", err)

@@ -25,7 +25,7 @@ const Error500 = ({ fullPageLoad = false }: Error500Props) => {
         <hr />
         <p>
           {t('errors.500.detail')}
-          <a href="mailto:info@exmaple.com" className="ms-1">
+          <a href="mailto:info@example.com" className="ms-1">
             {t('errors.500.contactUs')}
           </a>
           .

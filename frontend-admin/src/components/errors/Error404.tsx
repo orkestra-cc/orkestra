@@ -16,7 +16,7 @@ const Error404 = () => {
         <hr />
         <p>
           {t('errors.404.detail')}
-          <a href="mailto:info@exmaple.com" className="ms-1">
+          <a href="mailto:info@example.com" className="ms-1">
             {t('errors.404.contactUs')}
           </a>
           .

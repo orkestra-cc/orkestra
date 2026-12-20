@@ -37,8 +37,8 @@ const ContactInfo = () => {
             <Row>
               <Col md="auto" className="mb-4 mb-md-0 mb-xl-4">
                 <h6 className="mb-1">Email</h6>
-                <a href={`mailto:mattrogers@gmail.com`} className="fs-10">
-                  mattrogers@gmail.com
+                <a href={`mailto:mattrogers@example.com`} className="fs-10">
+                  mattrogers@example.com
                 </a>
               </Col>
               <Col md="auto" className="mb-4 mb-md-0 mb-xl-4">

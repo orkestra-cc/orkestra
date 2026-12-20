@@ -649,7 +649,7 @@ func TestGetUserByEmail_NormalizesAndMapsNotFound(t *testing.T) {
 	if _, err := svc.GetUserByEmail(context.Background(), ""); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("empty email err = %v, want ErrInvalidInput", err)
 	}
-	if _, err := svc.GetUserByEmail(context.Background(), "missing@x.com"); !errors.Is(err, ErrUserNotFound) {
+	if _, err := svc.GetUserByEmail(context.Background(), "missing@x.test"); !errors.Is(err, ErrUserNotFound) {
 		t.Errorf("missing email err = %v, want ErrUserNotFound", err)
 	}
 }
@@ -765,7 +765,7 @@ func TestListUsers_TotalPagesMath(t *testing.T) {
 	t.Parallel()
 	svc, users, _ := newSvcForTest(t)
 	for i := 0; i < 25; i++ {
-		users.seed(&iface.User{UUID: "u" + string(rune('a'+i)), Email: string(rune('a'+i)) + "@x.com", Role: "operator"})
+		users.seed(&iface.User{UUID: "u" + string(rune('a'+i)), Email: string(rune('a'+i)) + "@x.test", Role: "operator"})
 	}
 	out, err := svc.ListUsers(context.Background(), nil, &iface.PaginationParams{Page: 1, PageSize: 10})
 	if err != nil {
@@ -849,9 +849,9 @@ func TestCreateUserWithPassword(t *testing.T) {
 	t.Run("rejects duplicate email", func(t *testing.T) {
 		t.Parallel()
 		svc, users, _ := newSvcForTest(t)
-		users.seed(&iface.User{UUID: "u1", Email: "dup@x.com"})
+		users.seed(&iface.User{UUID: "u1", Email: "dup@x.test"})
 		_, err := svc.CreateUserWithPassword(context.Background(), &iface.CreateUserInput{
-			Email: "dup@x.com", FullName: "x", Role: "operator", PasswordHash: "h",
+			Email: "dup@x.test", FullName: "x", Role: "operator", PasswordHash: "h",
 		})
 		if !errors.Is(err, ErrEmailNotUnique) {
 			t.Errorf("err = %v", err)
@@ -862,7 +862,7 @@ func TestCreateUserWithPassword(t *testing.T) {
 		svc, _, _ := newSvcForTest(t)
 		u, err := svc.CreateUserWithPassword(context.Background(), &iface.CreateUserInput{
 			UUID:         "preminted-uuid",
-			Email:        "new@x.com",
+			Email:        "new@x.test",
 			FullName:     "New",
 			Role:         "super_admin",
 			PasswordHash: "argon2id$h",
@@ -886,7 +886,7 @@ func TestCreateUserFromOAuth_AddsLink(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := newSvcForTest(t)
 	u, err := svc.CreateUserFromOAuth(context.Background(), &iface.CreateUserInput{
-		Email:         "oauth@x.com",
+		Email:         "oauth@x.test",
 		FullName:      "OAuth User",
 		Role:          "operator",
 		OAuthProvider: iface.OAuthProviderGoogle,
@@ -946,7 +946,7 @@ func TestGetUserForAuth(t *testing.T) {
 	})
 	t.Run("maps not found", func(t *testing.T) {
 		t.Parallel()
-		if _, err := svc.GetUserForAuth(context.Background(), "missing@x.com"); !errors.Is(err, ErrUserNotFound) {
+		if _, err := svc.GetUserForAuth(context.Background(), "missing@x.test"); !errors.Is(err, ErrUserNotFound) {
 			t.Errorf("err = %v", err)
 		}
 	})

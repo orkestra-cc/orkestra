@@ -318,13 +318,13 @@ echo "Seeding database with test data..."
 docker exec orkestra-mongo mongosh $MONGO_URI --eval '
 db.users.insertMany([
     {
-        email: "admin@orkestra.com",
+        email: "admin@example.com",
         name: "Admin User",
         roles: ["admin"],
         created_at: new Date()
     },
     {
-        email: "operator@orkestra.com",
+        email: "operator@example.com",
         name: "Test Operator",
         roles: ["operator"],
         created_at: new Date()

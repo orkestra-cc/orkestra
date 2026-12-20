@@ -131,7 +131,7 @@ const OthersWidgets = () => {
         <Col lg={6}>
           <Card className="h-lg-100">
             <Card.Body className="p-4 p-sm-5 text-center">
-              {/* <ConfirmMailContent email="xyz@abc.com" /> */}
+              {/* <ConfirmMailContent email="xyz@example.com" /> */}
               <p className="text-muted">
                 Confirm mail content component is not available.
               </p>

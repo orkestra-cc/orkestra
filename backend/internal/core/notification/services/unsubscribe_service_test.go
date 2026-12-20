@@ -191,7 +191,7 @@ func TestGenerateRandomToken_Length(t *testing.T) {
 func TestIssueTokenStoresContext(t *testing.T) {
 	repo := newFakeUnsubRepo() // mirror the existing fake in this test file
 	svc := NewUnsubscribeService(repo)
-	raw, err := svc.IssueToken(context.Background(), "", "a@b.com", "marketing", "ctx-123")
+	raw, err := svc.IssueToken(context.Background(), "", "a@b.test", "marketing", "ctx-123")
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}

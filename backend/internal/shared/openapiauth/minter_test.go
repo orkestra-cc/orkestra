@@ -95,7 +95,7 @@ func TestMinter_DataEnvelopeShape(t *testing.T) {
 	defer srv.Close()
 
 	m := NewMinter(Config{
-		AccountEmail: "a@b.it",
+		AccountEmail: "a@b.example",
 		APIKey:       "k",
 		OAuthBaseURL: srv.URL,
 		Scopes:       []string{"GET:x"},
@@ -119,7 +119,7 @@ func TestMinter_UpstreamAuthRejection(t *testing.T) {
 	defer srv.Close()
 
 	m := NewMinter(Config{
-		AccountEmail: "a@b.it",
+		AccountEmail: "a@b.example",
 		APIKey:       "wrong",
 		OAuthBaseURL: srv.URL,
 		Scopes:       []string{"GET:x"},
@@ -173,7 +173,7 @@ func TestMinter_RedisCacheRoundtrip(t *testing.T) {
 	defer srv.Close()
 
 	cache := newFakeCache()
-	cfg := Config{AccountEmail: "a@b.it", APIKey: "k", OAuthBaseURL: srv.URL, Scopes: []string{"GET:x"}, Tag: "company"}
+	cfg := Config{AccountEmail: "a@b.example", APIKey: "k", OAuthBaseURL: srv.URL, Scopes: []string{"GET:x"}, Tag: "company"}
 
 	m1 := NewMinter(cfg, cache, nil, nil)
 	tok, err := m1.Token(context.Background())

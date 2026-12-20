@@ -449,7 +449,7 @@ independent admin-managed pairs:
 
   | When | The attacker does | State |
   |---|---|---|
-  | `t=0` | 4 wrong passwords for `victim@x.com` | email key expires at `t=15m` |
+  | `t=0` | 4 wrong passwords for `victim@example.com` | email key expires at `t=15m` |
   | `t=14m` | the 5th | counter locks; `LockedUntil = t=29m` |
   | `t=15m01s` | one probe | counter key gone → the peek passes → `GetUserForAuth` **succeeds** → the durable-lock branch answers **429** |
 

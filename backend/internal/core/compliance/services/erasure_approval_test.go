@@ -126,11 +126,11 @@ func TestApproveValidations(t *testing.T) {
 	if _, err := svc.Approve(ctx, req.UUID, iface.EraseAnonymize, "op-a", "  "); !errors.Is(err, ErrReasonRequired) {
 		t.Fatalf("blank note err = %v; want ErrReasonRequired", err)
 	}
-	got, err := svc.Approve(ctx, req.UUID, iface.EraseAnonymize, "op-a", "mail a@b.it ok")
+	got, err := svc.Approve(ctx, req.UUID, iface.EraseAnonymize, "op-a", "mail a@b.example ok")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode != "anonymize" || len(got.Approvals) != 1 || got.Approvals[0].Note == "mail a@b.it ok" {
+	if got.Mode != "anonymize" || len(got.Approvals) != 1 || got.Approvals[0].Note == "mail a@b.example ok" {
 		t.Fatalf("row = %+v; want locked anonymize and a masked note", got)
 	}
 	if _, err := svc.Approve(ctx, req.UUID, iface.EraseAnonymize, "op-a", "again"); !errors.Is(err, ErrErasureAlreadyApproved) {
@@ -155,7 +155,7 @@ func TestOpenCreatesAdminRequestWithRequesterApproval(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	svc, _, repo := approvalSvc(2, &stubProducer{subject: "user"})
-	req, err := svc.Open(ctx, OpenInput{UserUUID: "u-1", Reason: "contract ended, contact a@b.it", RequestedBy: "op-a", Mode: iface.EraseAnonymize})
+	req, err := svc.Open(ctx, OpenInput{UserUUID: "u-1", Reason: "contract ended, contact a@b.example", RequestedBy: "op-a", Mode: iface.EraseAnonymize})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestOpenCreatesAdminRequestWithRequesterApproval(t *testing.T) {
 		row.Mode != "anonymize" || row.RequiredApprovals != 2 || len(row.Approvals) != 1 || row.Approvals[0].By != "op-a" {
 		t.Fatalf("row = %+v", row)
 	}
-	if row.Reason == "contract ended, contact a@b.it" || row.Approvals[0].Note != row.Reason {
+	if row.Reason == "contract ended, contact a@b.example" || row.Approvals[0].Note != row.Reason {
 		t.Fatalf("reason must be masked and be the approval note: %+v", row)
 	}
 
@@ -398,7 +398,7 @@ func TestOpenAuditsWithoutPersonalData(t *testing.T) {
 	sink := &capturingAuditSink{}
 	repo := &racingRepo{MemRepo: erasuretest.NewMemRepo()}
 	svc := racingSvc(repo, 2, sink)
-	req, err := svc.Open(context.Background(), OpenInput{UserUUID: "u-1", Reason: "mail a@b.it", RequestedBy: "op-a", Mode: iface.EraseAnonymize})
+	req, err := svc.Open(context.Background(), OpenInput{UserUUID: "u-1", Reason: "mail a@b.example", RequestedBy: "op-a", Mode: iface.EraseAnonymize})
 	if err != nil {
 		t.Fatal(err)
 	}

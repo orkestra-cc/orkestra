@@ -260,35 +260,35 @@ export const recentLeadsTableData = [
   {
     name: 'Kerry Ingram',
     img: team1,
-    email: 'john@gmail.com',
+    email: 'john@example.com',
     status: 'New Lead',
     variant: 'primary'
   },
   {
     name: 'Bradie Knowall',
     img: team2,
-    email: 'bradie@mail.ru',
+    email: 'bradie@example.com',
     status: 'New Lead',
     variant: 'primary'
   },
   {
     name: 'Jenny Horas',
     img: team3,
-    email: 'jenny@mail.ru',
+    email: 'jenny@example.com',
     status: 'Cold Lead',
     variant: 'warning'
   },
   {
     name: 'Chris Pratt',
     img: team4,
-    email: 'pratt@mail.ru',
+    email: 'pratt@example.com',
     status: 'New Lead',
     variant: 'warning'
   },
   {
     name: 'Andy Murray',
     img: team5,
-    email: 'andy@gmail.com',
+    email: 'andy@example.com',
     status: 'Won Lead',
     variant: 'success'
   }
