@@ -99,8 +99,8 @@ func TestFatturaPAProfile_HasRouting(t *testing.T) {
 		{"zero", &models.FatturaPAProfile{}, false},
 		{"only whitespace", &models.FatturaPAProfile{CodiceDestinatario: "  "}, false},
 		{"sdi code", &models.FatturaPAProfile{CodiceDestinatario: "ABC1234"}, true},
-		{"pec only", &models.FatturaPAProfile{PECDestinatario: "fatture@pec.example.it"}, true},
-		{"both", &models.FatturaPAProfile{CodiceDestinatario: "ABC1234", PECDestinatario: "x@pec.example.it"}, true},
+		{"pec only", &models.FatturaPAProfile{PECDestinatario: "fatture@pec.example.com"}, true},
+		{"both", &models.FatturaPAProfile{CodiceDestinatario: "ABC1234", PECDestinatario: "x@pec.example.com"}, true},
 	}
 	for _, c := range cases {
 		c := c
@@ -293,7 +293,7 @@ func TestBuildBillingParty_NaturalPersonFallback(t *testing.T) {
 		if userUUID != "owner-1" {
 			t.Fatalf("resolver called with %q, want owner-1", userUUID)
 		}
-		return "Mario Rossi", "mario.rossi@example.it", nil
+		return "Mario Rossi", "mario.rossi@example.com", nil
 	})
 	t1 := &models.Tenant{
 		UUID:              "tenant-1",
@@ -306,8 +306,8 @@ func TestBuildBillingParty_NaturalPersonFallback(t *testing.T) {
 	if bp.LegalName != "Mario Rossi" {
 		t.Fatalf("LegalName = %q, want Mario Rossi", bp.LegalName)
 	}
-	if bp.Email != "mario.rossi@example.it" {
-		t.Fatalf("Email = %q, want mario.rossi@example.it", bp.Email)
+	if bp.Email != "mario.rossi@example.com" {
+		t.Fatalf("Email = %q, want mario.rossi@example.com", bp.Email)
 	}
 	if bp.IsCompany {
 		t.Fatalf("IsCompany = true, want false")

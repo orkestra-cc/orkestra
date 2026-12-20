@@ -1229,7 +1229,7 @@
       "labelCodiceDestinatario": "Codice Destinatario (SDI)",
       "placeholderCodiceDestinatario": "ABC1234",
       "labelPecDestinatario": "PEC Destinatario",
-      "placeholderPec": "fatture@pec.example.it",
+      "placeholderPec": "fatture@pec.example.com",
       "switchIsPA": "Public administration (FatturaPA-PA)",
       "labelCodiceUfficio": "Codice Ufficio",
       "labelRiferimentoAmm": "Riferimento Amministrativo",
