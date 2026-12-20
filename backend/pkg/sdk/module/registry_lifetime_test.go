@@ -66,6 +66,11 @@ func (m *workerModule) assertAlive(t *testing.T, want int32) {
 	}
 }
 
+// registryWith builds a registry over mods and stops it when the test ends,
+// failed assertions included, so no worker outlives its test. A second
+// StopAll after one the test ran itself is a no-op; the wait is bounded so
+// that a registry left stuck by a failing test fails it instead of hanging
+// the test binary.
 func registryWith(t *testing.T, mods ...Module) *ModuleRegistry {
 	t.Helper()
 	r := newTestRegistry(t)
@@ -73,6 +78,18 @@ func registryWith(t *testing.T, mods ...Module) *ModuleRegistry {
 		r.Register(m)
 		r.initialized = append(r.initialized, m)
 	}
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() {
+			r.StopAll(context.Background())
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("cleanup: StopAll did not return")
+		}
+	})
 	return r
 }
 
