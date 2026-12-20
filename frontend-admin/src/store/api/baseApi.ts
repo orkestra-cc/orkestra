@@ -187,7 +187,7 @@ async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
 // REFRESH_FETCH_TIMEOUT_MS per attempt), and its own cookie comes last. The
 // sign-out waits too, so it revokes the session with the cookie the rotation
 // left, and the session check cannot clear a cookie written meanwhile.
-// /refresh is the native-client rotation the console never calls. The
+// /refresh is deprecated (ADR-0025 D5) and the console never calls it. The
 // OAuth callback writes the cookie on a browser redirect, out of reach.
 const REFRESH_COOKIE_WRITERS = [
   'v1/auth/operator/login',

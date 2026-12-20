@@ -1,7 +1,7 @@
 package services
 
-// The mobile ID-token route answers a refresh token in the body. It used
-// to accept an ID token minted for the WEB client ID whenever the caller's
+// The mobile ID-token route used to answer a refresh token in the body
+// (ADR-0025 moved it to the HttpOnly cookie). It also used to accept an ID token minted for the WEB client ID whenever the caller's
 // declared platform was not ios/android or no native client ID was set,
 // so a script in a page able to obtain a web ID token could take a
 // renewable session in JSON. MobileAudience now answers only a native
