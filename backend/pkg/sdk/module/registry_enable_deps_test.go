@@ -135,7 +135,19 @@ func TestEnable_RefusedWhenTheDependencyStopsAfterThePreCheck(t *testing.T) {
 		_, err := h.UpdateModule(ctx, toggle("child", true))
 		startDone <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	// Wait until the enable has passed its pre-check and written the flag:
+	// it then waits for child's lifecycle lock, held by the stop.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		doc, err := h.configService.GetConfig(ctx, "child")
+		if err == nil && doc != nil && doc.Enabled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the enable of child did not get past its pre-check")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	close(dep.stopGate)
 
 	if err := <-stopDone; err != nil {

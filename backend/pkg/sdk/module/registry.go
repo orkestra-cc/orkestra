@@ -1343,5 +1343,5 @@ func (r *ModuleRegistry) stoppedDependencyLocked(m Module) string {
 }
 
 func dependencyNotRunning(name, dep string) error {
-	return fmt.Errorf("cannot enable %q: module %q, which it depends on, is not running; enable it first: %w", name, dep, ErrDependencyNotRunning)
+	return fmt.Errorf("cannot enable %q: module %q, which it depends on, is not running; start it first: %w", name, dep, ErrDependencyNotRunning)
 }
