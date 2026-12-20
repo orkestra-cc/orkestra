@@ -254,8 +254,8 @@ func (s *AuthPolicyService) AllowedEmailDomains(ctx context.Context, audience Po
 // EmailDomainAllowed checks an email's domain against the audience's
 // allowlist. Returns true when the allowlist is empty (any domain) or
 // when the email's domain matches one of the configured entries.
-// Subdomain matches are exact — "sub.acme.com" does not match an
-// "acme.com" entry — so operators add every accepted host explicitly.
+// Subdomain matches are exact — "sub.example.com" does not match an
+// "example.com" entry — so operators add every accepted host explicitly.
 func (s *AuthPolicyService) EmailDomainAllowed(ctx context.Context, audience PolicyAudience, email string) bool {
 	allow := s.AllowedEmailDomains(ctx, audience)
 	if len(allow) == 0 {
@@ -973,7 +973,7 @@ func splitTrim(raw string) []string {
 }
 
 // splitTrimLower is splitTrim plus ToLower — used for case-insensitive
-// list values like email addresses where Acme.com and acme.com must
+// list values like email addresses where Example.com and example.com must
 // compare equal.
 func splitTrimLower(raw string) []string {
 	out := splitTrim(raw)
