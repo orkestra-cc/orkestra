@@ -1530,7 +1530,9 @@ type AuditSink interface {
 // LoginTokens is the shape an external authentication flow (OIDC,
 // SAML, etc.) needs back from the auth module after the user has
 // been verified. Consumed by the identity addon's OIDC service to
-// complete a federated login and return tokens to the caller.
+// complete a federated login. Only the access token may reach the
+// caller in a response body: the refresh token goes out solely in the
+// HttpOnly refresh cookie (ADR-0025 D1).
 type LoginTokens struct {
 	AccessToken  string
 	RefreshToken string

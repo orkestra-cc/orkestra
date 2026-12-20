@@ -519,9 +519,8 @@ func TestCallback_OperatorTierCompletesInline(t *testing.T) {
 	if hx.opAuth.calls != 1 || hx.clAuth.calls != 0 {
 		t.Fatalf("operator=%d client=%d", hx.opAuth.calls, hx.clAuth.calls)
 	}
-	// The web callback never takes the mobile entry point: only that one
-	// opens a native-client challenge. (Which device a request claims is
-	// covered at the service, TestOAuthChallenge_NativeClientOnlyFromTheMobileRoute.)
+	// The web callback never takes the mobile entry point, which is the
+	// one that stores no provider tokens.
 	if hx.opAuth.mobileCalls != 0 || hx.clAuth.mobileCalls != 0 {
 		t.Fatal("the web OAuth callback went through the mobile entry point")
 	}

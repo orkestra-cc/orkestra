@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -44,22 +43,21 @@ type PINLoginRequest struct {
 		PIN          string `json:"pin" minLength:"1" maxLength:"16" doc:"Numeric PIN"`
 		DeviceID     string `json:"deviceId,omitempty" maxLength:"128" doc:"Stable per-installation device id; required when PIN sign-in is bound to enrolled devices"`
 		DeviceSecret string `json:"deviceSecret,omitempty" maxLength:"128" doc:"Secret returned once by device enrollment"`
-		Platform     string `json:"platform,omitempty" enum:"ios,android,web" doc:"Client platform; ios and android receive the refresh token in the body"`
+		Platform     string `json:"platform,omitempty" enum:"ios,android,web" doc:"Client platform, recorded on the session. It does not change where the refresh token goes: every client receives it only in the HttpOnly Set-Cookie"`
 	}
 }
 
-// PINLoginResponse mirrors the password login response. Mobile platforms
-// (ios, android) also get the refresh token in the body, as the mobile
-// OAuth routes do; web gets it only as the HttpOnly cookie.
+// PINLoginResponse mirrors the password login response: the refresh token
+// is in the HttpOnly cookie only, whatever platform the request declares
+// (ADR-0025 D1, D3). A native app reads it from Set-Cookie.
 type PINLoginResponse struct {
 	SetCookie string `header:"Set-Cookie"`
 	Body      struct {
-		Success      bool        `json:"success"`
-		AccessToken  string      `json:"accessToken"`
-		RefreshToken string      `json:"refreshToken,omitempty"`
-		TokenType    string      `json:"tokenType"`
-		ExpiresIn    int64       `json:"expiresIn"`
-		User         interface{} `json:"user,omitempty"`
+		Success     bool        `json:"success"`
+		AccessToken string      `json:"accessToken"`
+		TokenType   string      `json:"tokenType"`
+		ExpiresIn   int64       `json:"expiresIn"`
+		User        interface{} `json:"user,omitempty"`
 	}
 }
 
@@ -89,9 +87,6 @@ func (h *PINHandler) Login(ctx context.Context, req *PINLoginRequest) (*PINLogin
 	resp.Body.TokenType = tokens.TokenType
 	resp.Body.ExpiresIn = tokens.ExpiresIn
 	resp.Body.User = tokens.User
-	if p := strings.ToLower(req.Body.Platform); p == "ios" || p == "android" {
-		resp.Body.RefreshToken = tokens.RefreshToken
-	}
 	return resp, nil
 }
 

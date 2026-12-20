@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -317,70 +315,4 @@ func TestWebAuthnLoginFinish_PasswordPolicyRecheck(t *testing.T) {
 			t.Fatalf("want exactly one rescue event, got %v", issuer.breakGlass)
 		}
 	})
-}
-
-// A sign-in challenge completes with the refresh token in the HttpOnly
-// cookie, always. It is also in the body only when the challenge was opened
-// by the mobile ID-token route (NativeClient): a native app renews from the
-// body, as that sign-in would have. Never from the platform the sign-in
-// recorded — it can be read from the User-Agent, so ios or android may be a
-// browser on a phone, and a script of its page must not read the token.
-func TestLoginCompletion_RefreshTokenInBodyOnlyForNativeClientChallenge(t *testing.T) {
-	ctx := context.Background()
-	challengeFor := func(t *testing.T, svc services.MFAChallengeService, platform string, native bool) *services.MFAChallenge {
-		t.Helper()
-		ch, err := svc.BeginLogin(ctx, services.LoginChallengeInput{
-			UserUUID: "u-1", SessionID: "sid-1", SourceAMR: []string{"oauth"}, LoginMethod: "oauth",
-			Audience: "client", Platform: platform, NativeClient: native,
-		})
-		if err != nil {
-			t.Fatalf("BeginLogin: %v", err)
-		}
-		return ch
-	}
-	check := func(t *testing.T, native bool, body, cookie string) {
-		t.Helper()
-		if !strings.Contains(cookie, "cookie=rt") || !strings.Contains(cookie, "HttpOnly") {
-			t.Fatalf("Set-Cookie = %q, want the refresh token in an HttpOnly cookie", cookie)
-		}
-		switch {
-		case native && body != "rt":
-			t.Fatalf("refresh token in the body = %q, want it for a native-client challenge", body)
-		case !native && body != "":
-			t.Fatalf("refresh token in the body = %q, want none", body)
-		}
-	}
-	policy := services.NewAuthPolicyServiceForTest(map[string]string{})
-	for _, native := range []bool{false, true} {
-		for _, platform := range []string{"ios", "Android", "web", ""} {
-			name := fmt.Sprintf("platform %q, native client %v", platform, native)
-			t.Run("mfa verify, "+name, func(t *testing.T) {
-				svc := newChallengeService(t)
-				ch := challengeFor(t, svc, platform, native)
-				r := &MFALoginVerifyRequest{}
-				r.Body.ChallengeID = ch.ID
-				r.Body.Code = "123456"
-				resp, err := newCompletionMFAHandler(t, policy, svc, &completionIssuer{}).LoginVerify(ctx, r)
-				if err != nil {
-					t.Fatalf("LoginVerify: %v", err)
-				}
-				check(t, native, resp.Body.RefreshToken, resp.SetCookie)
-			})
-			t.Run("passkey finish, "+name, func(t *testing.T) {
-				svc := newChallengeService(t)
-				ch := challengeFor(t, svc, platform, native)
-				r := &webAuthnLoginFinishRequest{}
-				r.Body.LoginChallengeID = ch.ID
-				r.Body.WebAuthnChallengeID = "wa-1"
-				r.Body.AssertionResponse = json.RawMessage(`{}`)
-				h := NewWebAuthnHandler(completionWebAuthn{}, svc, completionJWT{}, completionUsers{}, &completionIssuer{}, "cookie", "", false)
-				h.SetPolicy(policy)
-				resp, err := h.LoginFinish(ctx, r)
-				if err != nil {
-					t.Fatalf("LoginFinish: %v", err)
-				}
-				check(t, native, resp.Body.RefreshToken, resp.SetCookie)
-			})
-		}
-	}
 }

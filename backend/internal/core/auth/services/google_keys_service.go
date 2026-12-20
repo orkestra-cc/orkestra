@@ -11,33 +11,12 @@ import (
 	"net/http"
 	"sync"
 	"time"
-
-	"github.com/golang-jwt/jwt/v5"
 )
 
 // GoogleKeysService handles fetching and caching Google's public keys for JWT verification
 type GoogleKeysService interface {
 	GetPublicKey(ctx context.Context, kid string) (*rsa.PublicKey, error)
 	RefreshKeys(ctx context.Context) error
-	ValidateIDToken(ctx context.Context, idToken string, audience string) (*GoogleIDTokenClaims, error)
-}
-
-type GoogleIDTokenClaims struct {
-	Issuer          string `json:"iss"`
-	Audience        string `json:"aud"`
-	Subject         string `json:"sub"`
-	Email           string `json:"email"`
-	EmailVerified   bool   `json:"email_verified"`
-	Name            string `json:"name"`
-	Picture         string `json:"picture"`
-	GivenName       string `json:"given_name"`
-	FamilyName      string `json:"family_name"`
-	Locale          string `json:"locale"`
-	IssuedAt        int64  `json:"iat"`
-	ExpiresAt       int64  `json:"exp"`
-	AuthorizedParty string `json:"azp,omitempty"`
-	Nonce           string `json:"nonce,omitempty"`
-	HostedDomain    string `json:"hd,omitempty"`
 }
 
 type GoogleJWK struct {
@@ -185,85 +164,3 @@ func (g *googleKeysService) parseRSAPublicKey(jwk GoogleJWK) (*rsa.PublicKey, er
 
 	return publicKey, nil
 }
-
-func (g *googleKeysService) ValidateIDToken(ctx context.Context, idToken string, audience string) (*GoogleIDTokenClaims, error) {
-	// Parse the token header to get the key ID
-	token, err := jwt.Parse(idToken, func(token *jwt.Token) (interface{}, error) {
-		// Verify the signing method
-		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
-
-		// Get the key ID from the header
-		kid, ok := token.Header["kid"].(string)
-		if !ok {
-			return nil, fmt.Errorf("missing kid in token header")
-		}
-
-		// Get the public key
-		return g.GetPublicKey(ctx, kid)
-	})
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse/validate token: %w", err)
-	}
-
-	if !token.Valid {
-		return nil, fmt.Errorf("invalid token")
-	}
-
-	// Extract claims
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil, fmt.Errorf("invalid claims format")
-	}
-
-	// Validate issuer
-	iss, _ := claims["iss"].(string)
-	if iss != GoogleIssuer1 && iss != GoogleIssuer2 {
-		return nil, fmt.Errorf("invalid issuer: %s", iss)
-	}
-
-	// Validate audience if provided
-	if audience != "" {
-		aud, _ := claims["aud"].(string)
-		if aud != audience {
-			return nil, fmt.Errorf("invalid audience: expected %s, got %s", audience, aud)
-		}
-	}
-
-	// Convert to structured claims
-	idTokenClaims := &GoogleIDTokenClaims{
-		Issuer:          getStringClaim(claims, "iss"),
-		Audience:        getStringClaim(claims, "aud"),
-		Subject:         getStringClaim(claims, "sub"),
-		Email:           getStringClaim(claims, "email"),
-		EmailVerified:   getBoolClaim(claims, "email_verified"),
-		Name:            getStringClaim(claims, "name"),
-		Picture:         getStringClaim(claims, "picture"),
-		GivenName:       getStringClaim(claims, "given_name"),
-		FamilyName:      getStringClaim(claims, "family_name"),
-		Locale:          getStringClaim(claims, "locale"),
-		IssuedAt:        int64(getFloatClaim(claims, "iat")),
-		ExpiresAt:       int64(getFloatClaim(claims, "exp")),
-		AuthorizedParty: getStringClaim(claims, "azp"),
-		Nonce:           getStringClaim(claims, "nonce"),
-		HostedDomain:    getStringClaim(claims, "hd"),
-	}
-
-	// Validate token expiration
-	if time.Now().Unix() > idTokenClaims.ExpiresAt {
-		return nil, fmt.Errorf("token has expired")
-	}
-
-	// Validate issued at time (not too far in the future)
-	if idTokenClaims.IssuedAt > time.Now().Add(5*time.Minute).Unix() {
-		return nil, fmt.Errorf("token issued too far in the future")
-	}
-
-	return idTokenClaims, nil
-}
-
-// Helper functions for claim extraction (reused from enhanced_google_oauth_service.go)
-
-// Google Keys Service implementation complete

@@ -1,9 +1,5 @@
 package models
 
-import (
-	"github.com/orkestra/backend/pkg/sdk/iface"
-)
-
 type OAuthCallbackRequest struct {
 	Code  string `json:"code" query:"code" validate:"required"`
 	State string `json:"state" query:"state" validate:"required"`
@@ -109,14 +105,6 @@ type GitHubTokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
 	Scope       string `json:"scope"`
-}
-
-type AuthCallbackOutputBody struct {
-	AccessToken  string      `json:"accessToken"`
-	RefreshToken string      `json:"refreshToken"`
-	TokenType    string      `json:"tokenType"`
-	ExpiresIn    int         `json:"expiresIn"`
-	User         *iface.User `json:"user"`
 }
 
 // OAuthProviderTokens represents OAuth tokens received from providers

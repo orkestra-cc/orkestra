@@ -21,7 +21,8 @@ func TestAuthFlowLogsUseOnlyAllowlistedStructuredFields(t *testing.T) {
 		"HandleGoogleCallbackHTTP": true, "HandleDiscordCallbackHTTP": true,
 		"HandleAppleCallbackHTTP": true, "HandleGitHubCallbackHTTP": true,
 		"HandleMobileGoogleAuth": true, "HandleMobileAppleAuth": true,
-		"RefreshTokens": true, "RefreshTokensWithHeaderHTTP": true, "RefreshTokensHTTP": true,
+		"RefreshTokensWithHeaderHTTP": true, "RefreshTokensHTTP": true,
+		"rotateFromRequest": true, "writeRotatedRefresh": true,
 		"GetSessionHTTP": true, "LogoutHTTP": true,
 	}
 	var decls []ast.Decl

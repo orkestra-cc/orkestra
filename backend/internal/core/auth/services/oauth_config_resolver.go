@@ -131,10 +131,12 @@ func (r *OAuthConfigResolver) RedirectURL(ctx context.Context, p models.OAuthPro
 // middleware reports it). It answers "" — which the validator refuses —
 // for any other platform, an unconfigured provider, an unset native client
 // ID, or a native client ID equal to the web one. There is no fallback to
-// the web client ID: the mobile route answers a refresh token in the
-// body, and a page able to obtain a web ID token must not reach it. A native client ID equal
-// to the web one would reopen exactly that, so it counts as unset and is
-// WARNed by key name, never by value.
+// the web client ID (rule A′, 0.13.2): the mobile route used to answer a
+// refresh token in the body, and a page able to obtain a web ID token must
+// not reach it. Since ADR-0025 the token is in Set-Cookie only, but
+// accepting the web client ID here was not adopted (ADR-0025, decided on
+// acceptance, point 3), so the rule stands. A native client ID equal to the
+// web one counts as unset and is WARNed by key name, never by value.
 func (r *OAuthConfigResolver) MobileAudience(ctx context.Context, p models.OAuthProvider, platform string) string {
 	cfg, ok := r.Get(ctx, p)
 	if !ok {

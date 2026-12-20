@@ -30,11 +30,10 @@ func TestMobileFlow_PartialMFAAnswerNamesTheChallenge(t *testing.T) {
 		if !b.RequiresMFA || b.MFAToken != "challenge-1" || !b.WebAuthnAvailable {
 			t.Fatalf("%s: requires_mfa=%v mfa_token set=%v webauthn=%v, want the challenge named", provider, b.RequiresMFA, b.MFAToken != "", b.WebAuthnAvailable)
 		}
-		if b.AccessToken != "" || b.RefreshToken != "" {
-			t.Fatalf("%s: a partial answer must carry no token", provider)
+		if b.AccessToken != "" || res.SetCookie != "" {
+			t.Fatalf("%s: a partial answer must carry no token and set no refresh cookie", provider)
 		}
-		// Through the mobile entry point, the one whose challenge completes
-		// with the refresh token in the body for this native app.
+		// Through the mobile entry point (it passes no provider tokens).
 		if hx.opAuth.mobileCalls != 1 || hx.opAuth.calls != 0 {
 			t.Fatalf("%s: mobile calls %d, web calls %d; want the mobile entry point only", provider, hx.opAuth.mobileCalls, hx.opAuth.calls)
 		}

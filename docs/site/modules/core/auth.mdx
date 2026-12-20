@@ -455,20 +455,30 @@ still answers 401 — otherwise a dead session could never end.
 
 A successful `POST /v1/auth/{tier}/refresh-cookie` answers with the new access
 token, its `expiresIn`, the user and the linked providers — and nothing
-durable. The rotated refresh token is written only into the HttpOnly cookie;
-it never appears in the body, because a body is readable by any script on the
-SPA origin and the cookie's whole purpose is to keep that credential out of
-script's reach. Only a caller that sent `{"refreshToken"}` in the request body
-(no cookie to mint) receives the successor in the body.
+durable. The rotated refresh token is written only into the HttpOnly cookie,
+whatever the source of the token it rotated (the cookie, or a
+`{"refreshToken"}` JSON body sent by a native app): a body is readable by any
+script on the page, while `Set-Cookie` is a header no page script can read.
 
-The same rule holds when a sign-in completes its second factor
-(`/v1/auth/{tier}/mfa/login/verify`, the passkey login finish): the refresh
-token goes into the HttpOnly cookie, and into the body only when the challenge
-was opened by the mobile ID-token sign-in (`/v1/auth/{tier}/{google,apple}/mobile`),
-which already answers its own tokens in the body to the native apps it serves.
-The server records
-that on the challenge when the mobile route opens it; it is never read from the
-platform or the User-Agent of the request, which a browser on a phone sends too.
+**A refresh token leaves the server only in that cookie, on every route**
+([ADR-0025](/adrs/refresh-token-cookie-only), 0.14.0): password and PIN
+sign-in, the Google and Apple mobile routes, the second-factor finishes
+(`/v1/auth/{tier}/mfa/login/verify`, the passkey login finish), the web OAuth
+callbacks, the first-administrator setup and both refresh routes. No response
+body carries one, and nothing the client declares (`platform` on the PIN
+route, `X-Platform`, the User-Agent) changes that. A native app reads the
+`Set-Cookie` header, keeps the value in secure storage, and renews by sending
+it in the JSON body of `/refresh-cookie`; the contract is in
+[`mobile/README.md`](https://github.com/orkestra-cc/orkestra/blob/main/mobile/README.md#native-client-contract-0140-adr-0025).
+
+The refresh routes and logout read a request body only when its media type,
+parsed, is `application/json` (parameters such as `; charset=utf-8` are
+accepted). A missing type, `text/plain` or a form encoding leaves the body
+unread: those are the shapes a page on another site can make a browser send
+without a CORS preflight, and a body-sourced renewal sets the cookie.
+`POST /v1/auth/{tier}/refresh` (access token in `X-New-Access-Token`) is
+deprecated in 0.14.0 and is removed in the next minor release; use
+`/refresh-cookie`.
 
 The bootstrap endpoint `GET /v1/auth/session` is covered end to end too. Its
 cookie-classification step answers 503, and so does the read-only mint it
