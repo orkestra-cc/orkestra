@@ -3937,7 +3937,7 @@
         },
         "allowedEmailDomainsAdmin": {
           "label": "Domini email consentiti (operatore)",
-          "desc": "Elenco separato da virgole di domini email consentiti (es. acme.com, ops.acme.com). Vuoto = qualsiasi dominio. Si applica solo a /v1/auth/operator/register."
+          "desc": "Elenco separato da virgole di domini email consentiti (es. example.com, ops.example.com). Vuoto = qualsiasi dominio. Si applica solo a /v1/auth/operator/register."
         },
         "allowedEmailDomainsClient": {
           "label": "Domini email consentiti (client)",
