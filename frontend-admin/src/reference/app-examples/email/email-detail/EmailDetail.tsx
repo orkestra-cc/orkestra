@@ -19,7 +19,7 @@ const EmailDetail = () => {
       name: 'Emma Watson',
       avatarSrc: team1,
       time: '8:40 AM (9 hours ago)',
-      email: 'emma@watson.com'
+      email: 'emma@example.com'
     },
     subject: 'Women work wonders… on your marketing skills'
   });

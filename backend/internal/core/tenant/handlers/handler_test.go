@@ -1112,7 +1112,7 @@ func TestAttachMemberAdmin_HappyByUUID(t *testing.T) {
 	// Operator-tier provider, used for the post-attach email enrichment.
 	reg.Register(module.ServiceOperatorUserProvider, &fakeTenantUserProvider{
 		byID: map[string]*iface.User{
-			"u-1": {UUID: "u-1", Email: "alice@operator.com"},
+			"u-1": {UUID: "u-1", Email: "alice@operator.test"},
 		},
 	})
 	h := New(svc, reg)
@@ -1154,18 +1154,18 @@ func TestAttachMemberAdmin_HappyByEmail_ExternalTenant(t *testing.T) {
 	reg := module.NewServiceRegistry()
 	reg.Register(module.ServiceClientUserProvider, &fakeTenantUserProvider{
 		byEmail: map[string]*iface.UserManagementResponse{
-			"bob@client.com": {ID: "u-1", Email: "bob@client.com"},
+			"bob@client.test": {ID: "u-1", Email: "bob@client.test"},
 		},
 	})
 	h := New(svc, reg)
 	in := &attachMemberAdminInput{TenantID: "t-1"}
-	in.Body.UserEmail = "  BOB@Client.com  "
+	in.Body.UserEmail = "  BOB@Client.test  "
 	in.Body.Role = "org_member"
 	out, err := h.attachMemberAdmin(context.Background(), in)
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if out.Body.Member.Email != "bob@client.com" {
+	if out.Body.Member.Email != "bob@client.test" {
 		t.Errorf("Email = %q (lowercase + trim should be applied before lookup)", out.Body.Member.Email)
 	}
 }
@@ -1196,7 +1196,7 @@ func TestAttachMemberAdmin_UserNotFoundByEmail(t *testing.T) {
 	reg.Register(module.ServiceClientUserProvider, &fakeTenantUserProvider{}) // empty maps
 	h := New(svc, reg)
 	in := &attachMemberAdminInput{TenantID: "t-1"}
-	in.Body.UserEmail = "ghost@x.com"
+	in.Body.UserEmail = "ghost@x.test"
 	in.Body.Role = "org_member"
 	_, err := h.attachMemberAdmin(context.Background(), in)
 	assertStatus(t, err, 404)

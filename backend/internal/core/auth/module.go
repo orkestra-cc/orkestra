@@ -428,7 +428,7 @@ func (m *AuthModule) ConfigSchema() []module.ConfigField {
 		},
 		{
 			Key: "allowedEmailDomainsAdmin", Label: "Allowed email domains (operator)", Group: "registration",
-			Description: "Comma-separated allowlist (e.g. acme.com, ops.acme.com). Empty = any domain. Applied only to /v1/auth/operator/register.",
+			Description: "Comma-separated allowlist (e.g. example.com, ops.example.com). Empty = any domain. Applied only to /v1/auth/operator/register.",
 			Type:        module.FieldStringList,
 		},
 		{

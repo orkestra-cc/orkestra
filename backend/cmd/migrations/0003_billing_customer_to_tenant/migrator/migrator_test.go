@@ -140,7 +140,7 @@ func TestMigrate_LinkedTenant_PatchesAndInstallsFatturaPA(t *testing.T) {
 		Province:           "MI",
 		PostalCode:         "20100",
 		Country:            "IT",
-		Email:              "billing@acme.it",
+		Email:              "billing@acme.example",
 		CodiceDestinatario: "ABC1234",
 	})
 	m := &Migrator{Store: store}

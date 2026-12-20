@@ -25,7 +25,7 @@ func TestRefreshTokensMintedInTheSameSecondDiffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := NewJWTService(priv, &priv.PublicKey, "test", 15*time.Minute, 7*24*time.Hour)
-	user := &iface.User{UUID: "u-1", Email: "a@b.com", Role: "operator"}
+	user := &iface.User{UUID: "u-1", Email: "a@b.test", Role: "operator"}
 	device := &authModels.DeviceInfo{DeviceID: "tab-1"}
 	sec := &authModels.SecurityContext{SessionID: "sid-1", AuthTime: 1_700_000_000}
 

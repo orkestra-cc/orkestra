@@ -1229,7 +1229,7 @@
       "labelCodiceDestinatario": "Codice Destinatario (SDI)",
       "placeholderCodiceDestinatario": "ABC1234",
       "labelPecDestinatario": "PEC Destinatario",
-      "placeholderPec": "fatture@pec.example.it",
+      "placeholderPec": "fatture@pec.example.com",
       "switchIsPA": "Public administration (FatturaPA-PA)",
       "labelCodiceUfficio": "Codice Ufficio",
       "labelRiferimentoAmm": "Riferimento Amministrativo",
@@ -3937,7 +3937,7 @@
         },
         "allowedEmailDomainsAdmin": {
           "label": "Allowed email domains (operator)",
-          "desc": "Comma-separated allowlist (e.g. acme.com, ops.acme.com). Empty = any domain. Applied only to /v1/auth/operator/register."
+          "desc": "Comma-separated allowlist (e.g. example.com, ops.example.com). Empty = any domain. Applied only to /v1/auth/operator/register."
         },
         "allowedEmailDomainsClient": {
           "label": "Allowed email domains (client)",

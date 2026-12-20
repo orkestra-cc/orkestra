@@ -124,8 +124,8 @@ func TestEmailDomainAllowed_EmptyAllowlist(t *testing.T) {
 
 func TestEmailDomainAllowed_PerAudience(t *testing.T) {
 	p := newPolicy(map[string]string{
-		"allowedEmailDomainsAdmin":  "Acme.com,  ops.acme.com ",
-		"allowedEmailDomainsClient": "client.io",
+		"allowedEmailDomainsAdmin":  "Acme.test,  ops.acme.test ",
+		"allowedEmailDomainsClient": "client.test",
 	})
 	ctx := context.Background()
 
@@ -134,14 +134,14 @@ func TestEmailDomainAllowed_PerAudience(t *testing.T) {
 		email    string
 		want     bool
 	}{
-		{PolicyAudienceOperator, "alice@acme.com", true},          // case-insensitive match
-		{PolicyAudienceOperator, "bob@OPS.ACME.COM", true},        // case-insensitive match
-		{PolicyAudienceOperator, "evil@attacker.com", false},      // not in allowlist
-		{PolicyAudienceOperator, "noatsign", false},               // malformed
-		{PolicyAudienceOperator, "trailing@", false},              // empty domain
-		{PolicyAudienceOperator, "sub.alice@sub.acme.com", false}, // exact match only
-		{PolicyAudienceClient, "user@client.io", true},
-		{PolicyAudienceClient, "user@acme.com", false}, // different audience
+		{PolicyAudienceOperator, "alice@acme.test", true},          // case-insensitive match
+		{PolicyAudienceOperator, "bob@OPS.ACME.TEST", true},        // case-insensitive match
+		{PolicyAudienceOperator, "evil@attacker.test", false},      // not in allowlist
+		{PolicyAudienceOperator, "noatsign", false},                // malformed
+		{PolicyAudienceOperator, "trailing@", false},               // empty domain
+		{PolicyAudienceOperator, "sub.alice@sub.acme.test", false}, // exact match only
+		{PolicyAudienceClient, "user@client.test", true},
+		{PolicyAudienceClient, "user@acme.test", false}, // different audience
 	}
 	for _, tc := range cases {
 		got := p.EmailDomainAllowed(ctx, tc.audience, tc.email)
@@ -153,10 +153,10 @@ func TestEmailDomainAllowed_PerAudience(t *testing.T) {
 
 func TestAllowedEmailDomains_TrimmingAndDotPrefix(t *testing.T) {
 	p := newPolicy(map[string]string{
-		"allowedEmailDomainsAdmin": " .acme.com , ,  beta.io  ",
+		"allowedEmailDomainsAdmin": " .acme.test , ,  beta.test  ",
 	})
 	got := p.AllowedEmailDomains(context.Background(), PolicyAudienceOperator)
-	want := []string{"acme.com", "beta.io"}
+	want := []string{"acme.test", "beta.test"}
 	if len(got) != len(want) {
 		t.Fatalf("expected %d entries, got %d (%v)", len(want), len(got), got)
 	}
@@ -816,10 +816,10 @@ func TestNotifyAdminOnSuspiciousLogin_DefaultsFalse(t *testing.T) {
 
 func TestSuspiciousLoginRecipients_LowercasedAndTrimmed(t *testing.T) {
 	p := newPolicy(map[string]string{
-		"suspiciousLoginRecipients": "Alice@Example.com,  ,bob@beta.io  ",
+		"suspiciousLoginRecipients": "Alice@Example.com,  ,bob@beta.test  ",
 	})
 	got := p.SuspiciousLoginRecipients(context.Background())
-	want := []string{"alice@example.com", "bob@beta.io"}
+	want := []string{"alice@example.com", "bob@beta.test"}
 	if len(got) != len(want) {
 		t.Fatalf("got %d entries, want %d (%v)", len(got), len(want), got)
 	}

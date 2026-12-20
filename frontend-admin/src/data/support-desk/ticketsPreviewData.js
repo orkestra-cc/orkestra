@@ -5,7 +5,7 @@ export const messages = [
   {
     img: image1,
     type: 'via email',
-    email: 'emma@watson.com',
+    email: 'emma@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Improve in A purposed Manner',
@@ -20,7 +20,7 @@ export const messages = [
   {
     img: image2,
     type: 'replied',
-    email: 'mike@support.com',
+    email: 'mike@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Television with cracked screen',
@@ -35,7 +35,7 @@ export const messages = [
   {
     img: image1,
     type: 'via email',
-    email: 'emma@watson.com',
+    email: 'emma@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Cracked Television screen Issue',
@@ -50,7 +50,7 @@ export const messages = [
   {
     img: image2,
     type: 'replied',
-    email: 'mike@support.com',
+    email: 'mike@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Cracked Television screen Issue',
@@ -65,7 +65,7 @@ export const messages = [
   {
     img: image2,
     type: 'replied',
-    email: 'mike@support.com',
+    email: 'mike@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Cracked Television screen Issue',
@@ -80,7 +80,7 @@ export const messages = [
   {
     img: image1,
     type: 'via email',
-    email: 'emma@watson.com',
+    email: 'emma@example.com',
     date: '01 March, 2020',
     time: '8:40 AM (1 Day ago)',
     subject: 'Cracked Television screen Issue',

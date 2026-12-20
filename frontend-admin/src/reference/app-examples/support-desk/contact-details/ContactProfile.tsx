@@ -92,7 +92,7 @@ const ContactProfile = () => {
           <Col md={6} xl={12} className="pe-md-4 pe-xl-0">
             <InfoItem
               title="Email"
-              content="mattrogers@gmail.com"
+              content="mattrogers@example.com"
               className=""
             />
             <InfoItem

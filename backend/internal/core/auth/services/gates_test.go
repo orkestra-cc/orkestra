@@ -322,12 +322,12 @@ func TestRegister_ClientFirstUser_NeverClaimsSuperAdmin(t *testing.T) {
 
 func TestRegister_EmailDomainNotAllowed_ReturnsError(t *testing.T) {
 	env := newGatesEnv(t, PolicyAudienceClient, map[string]string{
-		"allowedEmailDomainsClient": "acme.com,partner.io",
+		"allowedEmailDomainsClient": "acme.test,partner.test",
 	}, nil)
 	env.users.seed(activeUser("seed@example.com", "x")) // skip first-user bypass
 
 	_, err := env.auth.Register(context.Background(), RegisterInput{
-		Email: "outsider@otherco.com", Password: "correct-horse-battery", FullName: "X", IP: "1.1.1.1",
+		Email: "outsider@otherco.test", Password: "correct-horse-battery", FullName: "X", IP: "1.1.1.1",
 	})
 	if !errors.Is(err, ErrEmailDomainNotAllowed) {
 		t.Fatalf("got %v, want ErrEmailDomainNotAllowed", err)
@@ -335,10 +335,10 @@ func TestRegister_EmailDomainNotAllowed_ReturnsError(t *testing.T) {
 
 	// In-allowlist domain still works.
 	_, err = env.auth.Register(context.Background(), RegisterInput{
-		Email: "ok@acme.com", Password: "correct-horse-battery", FullName: "Y", IP: "1.1.1.1",
+		Email: "ok@acme.test", Password: "correct-horse-battery", FullName: "Y", IP: "1.1.1.1",
 	})
 	if err != nil {
-		t.Fatalf("acme.com should be allowed, got %v", err)
+		t.Fatalf("acme.test should be allowed, got %v", err)
 	}
 }
 

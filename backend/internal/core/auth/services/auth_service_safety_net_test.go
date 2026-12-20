@@ -33,8 +33,8 @@ func TestGetOAuthLinks_RequiresMFAFalseWithoutFactor(t *testing.T) {
 		Role:         "administrator",
 		PasswordHash: "x",
 		OAuthLinks: []iface.OAuthLink{
-			{Provider: "google", ProviderID: "g-1", Email: "u@x.com", IsActive: true, IsPrimary: true},
-			{Provider: "github", ProviderID: "gh-1", Email: "u@x.com", IsActive: true},
+			{Provider: "google", ProviderID: "g-1", Email: "u@x.test", IsActive: true, IsPrimary: true},
+			{Provider: "github", ProviderID: "gh-1", Email: "u@x.test", IsActive: true},
 		},
 	})
 	// mfaFactorRepo intentionally nil — emulates the test wiring before
@@ -64,7 +64,7 @@ func TestGetOAuthLinks_RequiresMFATrueWithEnrolledTOTP(t *testing.T) {
 		Role:         "administrator",
 		PasswordHash: "x",
 		OAuthLinks: []iface.OAuthLink{
-			{Provider: "google", ProviderID: "g-1", Email: "u@x.com", IsActive: true},
+			{Provider: "google", ProviderID: "g-1", Email: "u@x.test", IsActive: true},
 		},
 	})
 	enrolled := time.Now().Add(-7 * 24 * time.Hour)
@@ -96,7 +96,7 @@ func TestGetOAuthLinks_RequiresMFATrueWithWebAuthn(t *testing.T) {
 		Role:         "operator",
 		PasswordHash: "x",
 		OAuthLinks: []iface.OAuthLink{
-			{Provider: "google", ProviderID: "g-1", Email: "u@x.com", IsActive: true},
+			{Provider: "google", ProviderID: "g-1", Email: "u@x.test", IsActive: true},
 		},
 	})
 	factors := newFakeFactorRepo()
@@ -154,7 +154,7 @@ func TestGetOAuthLinks_SingleLinkCannotUnlink(t *testing.T) {
 	fake.seed(&iface.User{
 		UUID: "u-sole",
 		OAuthLinks: []iface.OAuthLink{
-			{Provider: "google", ProviderID: "g-1", Email: "u@x.com", IsActive: true, IsPrimary: true},
+			{Provider: "google", ProviderID: "g-1", Email: "u@x.test", IsActive: true, IsPrimary: true},
 		},
 	})
 	svc := &authService{userService: fake, oauthProviderRepo: &mirrorOAuthRepo{users: fake}}

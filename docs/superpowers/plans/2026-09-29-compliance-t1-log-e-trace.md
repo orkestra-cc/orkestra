@@ -1194,17 +1194,17 @@ func TestMaskAttr_IPv6InFreeTextTruncatedOnce(t *testing.T) {
 
 func TestMaskAttr_GroupsMapsErrors(t *testing.T) {
 	m := logMasker{p: policy(nil), key: testHashKey}
-	out, _ := m.maskAttr(slog.Group("req", slog.String("email", "a@b.it"), slog.String("path", "/v1")))
+	out, _ := m.maskAttr(slog.Group("req", slog.String("email", "a@b.example"), slog.String("path", "/v1")))
 	g := out.Value.Group()
 	if g[0].Value.String() != "[PII]" || g[1].Value.String() != "/v1" {
 		t.Errorf("group not masked: %v", g)
 	}
-	mv, _ := maskOne(t, m, slog.Any("payload", map[string]any{"token": "x", "nested": map[string]any{"phone": "333"}, "list": []any{"a@b.it"}}))
+	mv, _ := maskOne(t, m, slog.Any("payload", map[string]any{"token": "x", "nested": map[string]any{"phone": "333"}, "list": []any{"a@b.example"}}))
 	mm := mv.(map[string]any)
 	if mm["token"] != "[REDACTED]" || mm["nested"].(map[string]any)["phone"] != "[PII]" || mm["list"].([]any)[0] != "[EMAIL]" {
 		t.Errorf("map not masked: %v", mm)
 	}
-	ev, _ := maskOne(t, m, slog.Any("error", errors.New("user a@b.it not found")))
+	ev, _ := maskOne(t, m, slog.Any("error", errors.New("user a@b.example not found")))
 	if ev != "user [EMAIL] not found" {
 		t.Errorf("error = %v", ev)
 	}
@@ -1215,7 +1215,7 @@ func TestMaskAttr_RecoversFromPanic(t *testing.T) {
 	SetMaskingPanicHook(func() { panics++ })
 	t.Cleanup(func() { SetMaskingPanicHook(nil) })
 	m := logMasker{} // nil policy: any policy read panics
-	out, keep := m.maskAttr(slog.String("email", "a@b.it"))
+	out, keep := m.maskAttr(slog.String("email", "a@b.example"))
 	if !keep || out.Value.String() != maskErrValue {
 		t.Fatalf("panic not recovered into %s: %v %v", maskErrValue, out, keep)
 	}
@@ -1618,7 +1618,7 @@ func TestPolicyHandler_WithAttrsMaskedAtWriteTimeAfterSwap(t *testing.T) {
 	full := policy(func(p *iface.LogContentPolicy) { p.IPAddress = iface.IPAddressFull })
 	omitted := policy(func(p *iface.LogContentPolicy) { p.IPAddress = iface.IPAddressOmitted })
 	logger, h, buf := newPolicyLogger(t, mapResolver{"": full})
-	child := logger.With(slog.String("ip", "203.0.113.7")).WithGroup("g").With(slog.String("email", "a@b.it"))
+	child := logger.With(slog.String("ip", "203.0.113.7")).WithGroup("g").With(slog.String("email", "a@b.example"))
 
 	child.Info("before")
 	h.SetResolver(mapResolver{"": omitted})

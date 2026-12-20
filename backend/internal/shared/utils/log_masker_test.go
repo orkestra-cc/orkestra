@@ -146,17 +146,17 @@ func TestMaskAttr_IPv6InFreeTextTruncatedOnce(t *testing.T) {
 
 func TestMaskAttr_GroupsMapsErrors(t *testing.T) {
 	m := logMasker{p: policy(nil), key: testHashKey}
-	out, _ := m.maskAttr(slog.Group("req", slog.String("email", "a@b.it"), slog.String("path", "/v1")))
+	out, _ := m.maskAttr(slog.Group("req", slog.String("email", "a@b.example"), slog.String("path", "/v1")))
 	g := out.Value.Group()
 	if g[0].Value.String() != "[PII]" || g[1].Value.String() != "/v1" {
 		t.Errorf("group not masked: %v", g)
 	}
-	mv, _ := maskOne(t, m, slog.Any("payload", map[string]any{"token": "x", "nested": map[string]any{"phone": "333"}, "list": []any{"a@b.it"}}))
+	mv, _ := maskOne(t, m, slog.Any("payload", map[string]any{"token": "x", "nested": map[string]any{"phone": "333"}, "list": []any{"a@b.example"}}))
 	mm := mv.(map[string]any)
 	if mm["token"] != "[REDACTED]" || mm["nested"].(map[string]any)["phone"] != "[PII]" || mm["list"].([]any)[0] != "[EMAIL]" {
 		t.Errorf("map not masked: %v", mm)
 	}
-	ev, _ := maskOne(t, m, slog.Any("error", errors.New("user a@b.it not found")))
+	ev, _ := maskOne(t, m, slog.Any("error", errors.New("user a@b.example not found")))
 	if ev != "user [EMAIL] not found" {
 		t.Errorf("error = %v", ev)
 	}
@@ -167,7 +167,7 @@ func TestMaskAttr_RecoversFromPanic(t *testing.T) {
 	SetMaskingPanicHook(func() { panics++ })
 	t.Cleanup(func() { SetMaskingPanicHook(nil) })
 	m := logMasker{} // nil policy: any policy read panics
-	out, keep := m.maskAttr(slog.String("email", "a@b.it"))
+	out, keep := m.maskAttr(slog.String("email", "a@b.example"))
 	if !keep || out.Value.String() != maskErrValue {
 		t.Fatalf("panic not recovered into %s: %v %v", maskErrValue, out, keep)
 	}
@@ -410,7 +410,7 @@ func TestMaskAttr_GroupKeyRules(t *testing.T) {
 	if g[0].Value.String() != "[REDACTED]" || g[1].Value.String() != "/v1" {
 		t.Errorf("nested secret group not masked: %v", g)
 	}
-	out, _ = m.maskAttr(slog.Group("", slog.String("email", "a@b.it"), slog.String("path", "/v1")))
+	out, _ = m.maskAttr(slog.Group("", slog.String("email", "a@b.example"), slog.String("path", "/v1")))
 	g = out.Value.Group()
 	if g[0].Value.String() != "[PII]" || g[1].Value.String() != "/v1" {
 		t.Errorf("inline group not recursed: %v", g)
@@ -456,12 +456,12 @@ func TestMaskAttr_SelfReferencingContainersTerminate(t *testing.T) {
 func TestMaskAttr_StringContainers(t *testing.T) {
 	m := logMasker{p: policy(nil), key: testHashKey}
 
-	sv, _ := maskOne(t, m, slog.Any("emails", []string{"a@b.it", "plain"}))
+	sv, _ := maskOne(t, m, slog.Any("emails", []string{"a@b.example", "plain"}))
 	if got := sv.([]string); got[0] != "[EMAIL]" || got[1] != "plain" {
 		t.Errorf("[]string = %v", got)
 	}
 
-	mv, _ := maskOne(t, m, slog.Any("form", map[string]string{"password": "x", "phone": "333", "note": "call a@b.it"}))
+	mv, _ := maskOne(t, m, slog.Any("form", map[string]string{"password": "x", "phone": "333", "note": "call a@b.example"}))
 	ms := mv.(map[string]string)
 	if ms["password"] != "[REDACTED]" || ms["phone"] != "[PII]" || ms["note"] != "call [EMAIL]" {
 		t.Errorf("map[string]string = %v", ms)
@@ -470,14 +470,14 @@ func TestMaskAttr_StringContainers(t *testing.T) {
 	hv, _ := maskOne(t, m, slog.Any("headers", http.Header{
 		"Authorization": {"Bearer abc"},
 		"X-Note":        {"from 203.0.113.7", "ok"},
-		"Email":         {"a@b.it"},
+		"Email":         {"a@b.example"},
 	}))
 	mh := hv.(http.Header)
 	if mh["Authorization"][0] != "[REDACTED]" || mh["X-Note"][0] != "from 203.0.113.0/24" || mh["X-Note"][1] != "ok" || mh["Email"][0] != "[PII]" {
 		t.Errorf("map[string][]string = %v", mh)
 	}
 
-	uv, _ := maskOne(t, m, slog.Any("query", url.Values{"token": {"t"}, "q": {"a@b.it"}}))
+	uv, _ := maskOne(t, m, slog.Any("query", url.Values{"token": {"t"}, "q": {"a@b.example"}}))
 	mu := uv.(url.Values)
 	if mu["token"][0] != "[REDACTED]" || mu["q"][0] != "[EMAIL]" {
 		t.Errorf("url.Values = %v", mu)
@@ -574,7 +574,7 @@ func TestMaskAttr_BranchingCycleIsBounded(t *testing.T) {
 		t.Fatalf("branching cycle took %v", d)
 	}
 	// a node budget is per attribute: the next attribute is masked normally
-	if v, _ := maskOne(t, m, slog.Any("ok", map[string]any{"a": "x@y.it"})); v.(map[string]any)["a"] != "[EMAIL]" {
+	if v, _ := maskOne(t, m, slog.Any("ok", map[string]any{"a": "x@y.example"})); v.(map[string]any)["a"] != "[EMAIL]" {
 		t.Errorf("budget leaked across attributes: %v", v)
 	}
 	big := make([]any, maxMaskNodes+5)
@@ -761,7 +761,7 @@ func TestMaskAttr_HeaderBudgetExhaustionDoesNotPanic(t *testing.T) {
 	for i := 0; i < maxMaskNodes-2; i++ {
 		wide = append(wide, 1)
 	}
-	wide = append(wide, http.Header{"X": {"a@b.it"}}, url.Values{"q": {"a@b.it"}})
+	wide = append(wide, http.Header{"X": {"a@b.example"}}, url.Values{"q": {"a@b.example"}})
 	out, keep := m.maskAttr(slog.Any("wide", wide))
 	if !keep {
 		t.Fatal("dropped")
@@ -778,7 +778,7 @@ type selfGroup struct{ n int }
 
 func (g *selfGroup) LogValue() slog.Value {
 	// children that are LogValuers themselves: a cycle that also branches
-	return slog.GroupValue(slog.Any("a", g), slog.Any("b", g), slog.String("email", "a@b.it"))
+	return slog.GroupValue(slog.Any("a", g), slog.Any("b", g), slog.String("email", "a@b.example"))
 }
 
 func TestMaskAttr_SelfReferencingGroupTerminates(t *testing.T) {

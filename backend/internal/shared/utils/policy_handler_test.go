@@ -75,7 +75,7 @@ func TestPolicyHandler_WithAttrsMaskedAtWriteTimeAfterSwap(t *testing.T) {
 	full := policy(func(p *iface.LogContentPolicy) { p.IPAddress = iface.IPAddressFull })
 	omitted := policy(func(p *iface.LogContentPolicy) { p.IPAddress = iface.IPAddressOmitted })
 	logger, h, buf := newPolicyLogger(t, mapResolver{"": full})
-	child := logger.With(slog.String("ip", "203.0.113.7")).WithGroup("g").With(slog.String("email", "a@b.it"))
+	child := logger.With(slog.String("ip", "203.0.113.7")).WithGroup("g").With(slog.String("email", "a@b.example"))
 
 	child.Info("before")
 	h.SetResolver(mapResolver{"": omitted})

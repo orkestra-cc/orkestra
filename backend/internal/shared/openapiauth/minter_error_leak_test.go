@@ -49,7 +49,7 @@ func TestMint_ErrorPathsOmitPayload(t *testing.T) {
 			logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 			m := NewMinter(Config{
-				AccountEmail: "a@b.it",
+				AccountEmail: "a@b.example",
 				APIKey:       "k",
 				OAuthBaseURL: srv.URL,
 				Scopes:       []string{"GET:x"},
@@ -88,7 +88,7 @@ func TestMint_EmptyTokenErrorOmitsPayload(t *testing.T) {
 	defer srv.Close()
 
 	m := NewMinter(Config{
-		AccountEmail: "a@b.it",
+		AccountEmail: "a@b.example",
 		APIKey:       "k",
 		OAuthBaseURL: srv.URL,
 		Scopes:       []string{"GET:x"},
