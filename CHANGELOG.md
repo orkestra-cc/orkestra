@@ -4,6 +4,60 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.13.2] - 2026-12-19
+
+### Features
+
+- **(sdk)** A reconciler can say the event names no known invoice ([f51b0b3](https://github.com/orkestra-cc/orkestra/commit/f51b0b3db9939614bafbd5897d5ba0ef39c5142e))
+
+### Bug fixes
+
+- **(tenant)** Rolled-back personal slugs never lock a user out ([1854024](https://github.com/orkestra-cc/orkestra/commit/185402458ef84ced24bf69f89815e588fbc10a1e))
+- **(tenant)** Concurrent first calls past rolled-back slugs create one personal tenant ([3464b12](https://github.com/orkestra-cc/orkestra/commit/3464b12c1b86b38f846fe4f80eaeb0e7a4281e37))
+- **(console)** Only a sign-out that left the cookie to another user spares that user's tabs ([55cfacc](https://github.com/orkestra-cc/orkestra/commit/55cfacc4d549eaddb04a20a3ce3a7b3c1b894655))
+- **(console)** A sign-out announced to the other tabs names who signed out ([d8e3539](https://github.com/orkestra-cc/orkestra/commit/d8e3539029335bcfc9a05b97af5cc1cc2621ad96))
+- **(console)** A tab's Logout ends its own session, not the one signed in since ([03d0e99](https://github.com/orkestra-cc/orkestra/commit/03d0e99b0c5b24c4d4c1960d81161ca9d3057c47))
+- **(tenant)** A failed read while waiting for a personal tenant is reported ([de50236](https://github.com/orkestra-cc/orkestra/commit/de5023654c2d7b820eaeebc8db292fe722eb6c3b))
+- **(migrations)** 0003 slugs no longer collide within a minute ([0e62ec8](https://github.com/orkestra-cc/orkestra/commit/0e62ec882cdc7165f7d5635f9bd8fea7b99083cb))
+- **(tenant)** An abandoned half-made personal tenant no longer blocks its user ([8e07bd9](https://github.com/orkestra-cc/orkestra/commit/8e07bd9cf3850078bffe29831775c9fa2c1c64d9))
+- **(tenant)** The losing call waits for the winner's personal tenant ([7f08856](https://github.com/orkestra-cc/orkestra/commit/7f0885635f0d1c902f109787cc1815c90f42a53a))
+- **(tenant)** Same-name customers no longer collide on the personal slug ([a26be5d](https://github.com/orkestra-cc/orkestra/commit/a26be5d84fac0ef8fa79b57e1ebde518327a8fc3))
+- **(console)** A sign-in over a live session never renders without a session ([e0e6080](https://github.com/orkestra-cc/orkestra/commit/e0e60808ced0e418f260951a78181dfe892da8af))
+- **(console)** Close the session paths the review found ([28556be](https://github.com/orkestra-cc/orkestra/commit/28556bedb607a446c208e338f8fcda411d84d482))
+- **(console)** A tab's session belongs to the user it signed in as ([c38e47c](https://github.com/orkestra-cc/orkestra/commit/c38e47c203664e06b8048cac75aa2538f107e041))
+- **(auth)** The mobile ID-token route no longer accepts the web client ID ([6994977](https://github.com/orkestra-cc/orkestra/commit/699497799038d2cf632bb0268e74f69867b0c3d5))
+- **(auth)** A native app completing a sign-in challenge gets its refresh token ([e80f88c](https://github.com/orkestra-cc/orkestra/commit/e80f88cbc7a5913f59c9dbfc1339107bf40f2854))
+
+### Documentation
+
+- **(adr)** ADR-0025's native contract ends the session on any refresh 401 ([1d68855](https://github.com/orkestra-cc/orkestra/commit/1d688553604778731e659409bd33c7e01d7e1c87))
+- **(docker)** Quote the listen address as main.go writes it ([b174127](https://github.com/orkestra-cc/orkestra/commit/b1741275bd0129be94f002f779709a17f631153e))
+- **(deploy)** The backend listens on every interface of its container ([6ab3206](https://github.com/orkestra-cc/orkestra/commit/6ab3206e13e18fb1f334bc1a02160d0f09d7607a))
+- **(adr)** ADR-0025 accepted, with the decisions taken on acceptance ([88a536f](https://github.com/orkestra-cc/orkestra/commit/88a536f0fe0debce84f1e0ae82e7cd34494f96ed))
+- **(adr)** ADR-0025 proposes the refresh token in Set-Cookie only ([4874b3c](https://github.com/orkestra-cc/orkestra/commit/4874b3c7574fc99f02ff26a9325da08469c7436b))
+- **(console)** The Logout comments no longer cite a case label ([5bac646](https://github.com/orkestra-cc/orkestra/commit/5bac6465b0f58868f85ecb5fb76017b0316133f1))
+- **(tenant)** Two personal tenants for one owner remain a known gap ([0e336e3](https://github.com/orkestra-cc/orkestra/commit/0e336e3f9c4531604c0fb7b557927bcc641e1516))
+- **(tenant)** The personal-slug notes name a route the base has ([9723fea](https://github.com/orkestra-cc/orkestra/commit/9723feaf5d8e67607da490886bce4a767ccae4d1))
+- **(console)** A sign-out queued behind another tab's sign-in is a known gap ([1900eee](https://github.com/orkestra-cc/orkestra/commit/1900eee8ab5fdf92fcc07a391c22a72641c75e45))
+- **(console)** The session comments no longer cite case labels ([b55876f](https://github.com/orkestra-cc/orkestra/commit/b55876f9dc67e4a50e40474aaa6eec45739a5f59))
+- **(auth)** The Android native fields stay empty; Dart sends the body as bytes ([66d5fbc](https://github.com/orkestra-cc/orkestra/commit/66d5fbc24835a9484b7af26149e44ee3230818c0))
+- **(auth)** Native fields take platform-type clients; how a native app renews ([180f8da](https://github.com/orkestra-cc/orkestra/commit/180f8dad05a27e29bad2b0db130a5fd050a4ec01))
+- **(sdk)** ServiceSubscriptionService does not receive an audit sink ([fb916b9](https://github.com/orkestra-cc/orkestra/commit/fb916b949fd5473fd67039f52aec1ba75e80f46e))
+- **(console)** The styles rule, worded for the base; a logical property in the example ([2f84a16](https://github.com/orkestra-cc/orkestra/commit/2f84a16a00924faee89d0a1cd09da57daa0ff53e))
+- **(console)** An addon's styles live in its own tree ([b500f8e](https://github.com/orkestra-cc/orkestra/commit/b500f8e4e80db952a2567ae68c7f326ef5e53912))
+
+### Tests
+
+- **(auth)** Pin that /refresh returns no successor for a body token ([03beecc](https://github.com/orkestra-cc/orkestra/commit/03beecc45e7cb30b09f407a25c903b2a2fc1e9f5))
+
+### CI
+
+- **(badges)** Refresh the coverage badges on dev only ([193927e](https://github.com/orkestra-cc/orkestra/commit/193927e10c56551c491fdc8480cdacff61397e6c))
+
+### Chores
+
+- **(sync)** Absorb main after the v0.13.1 promotion ([54afb69](https://github.com/orkestra-cc/orkestra/commit/54afb69ca0ae1c70653714fab5e32e8dead2f40f))
+
 ## [0.13.1] - 2026-12-19
 
 ### Bug fixes
