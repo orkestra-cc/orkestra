@@ -477,8 +477,9 @@ accepted). A missing type, `text/plain` or a form encoding leaves the body
 unread: those are the shapes a page on another site can make a browser send
 without a CORS preflight, and a body-sourced renewal sets the cookie. Every
 sign-in route that sets the refresh cookie (password, PIN, the mobile routes,
-the second-factor finishes, the first-administrator setup) answers `415` to
-such a body before reading it, for the same reason (login-CSRF).
+the second-factor finishes, the first-administrator setup) answers `415`
+before reading a body whose parsed type is anything but `application/json`
+(including a list or a `+json` suffix), for the same reason (login-CSRF).
 `POST /v1/auth/{tier}/refresh` (access token in `X-New-Access-Token`) is
 deprecated in 0.14.0 and is removed in the next minor release; use
 `/refresh-cookie`.

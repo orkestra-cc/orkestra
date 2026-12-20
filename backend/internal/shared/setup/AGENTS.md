@@ -18,7 +18,7 @@ install. Coordinator state lives in
 | Route | Auth | Purpose |
 | --- | --- | --- |
 | `GET /v1/setup/status` | **public** | authoritative phase + SMTP hint |
-| `POST /v1/setup/admin` | **public** | create the first administrator |
+| `POST /v1/setup/admin` | **public** | create the first administrator; signs them in with the refresh cookie (never a token in the body, ADR-0025) and answers `415` to a body whose parsed media type is not `application/json` (`jsonbody.Require`) |
 | `GET /v1/setup/finalization-access` | operator, `RequireAuth` | read-only "may I finalize?" probe |
 | `POST /v1/setup/finalize` | operator, `RequireAuth` | the finalization saga |
 
