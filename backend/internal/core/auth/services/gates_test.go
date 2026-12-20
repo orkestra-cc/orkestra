@@ -322,7 +322,7 @@ func TestRegister_ClientFirstUser_NeverClaimsSuperAdmin(t *testing.T) {
 
 func TestRegister_EmailDomainNotAllowed_ReturnsError(t *testing.T) {
 	env := newGatesEnv(t, PolicyAudienceClient, map[string]string{
-		"allowedEmailDomainsClient": "acme.test,partner.io",
+		"allowedEmailDomainsClient": "acme.test,partner.test",
 	}, nil)
 	env.users.seed(activeUser("seed@example.com", "x")) // skip first-user bypass
 
