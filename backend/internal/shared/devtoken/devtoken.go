@@ -167,7 +167,7 @@ func (h *Handler) generateToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Synthetic user — no database write.
-	syntheticEmail := fmt.Sprintf("%s@orkestra.dev", req.Role)
+	syntheticEmail := fmt.Sprintf("%s@dev.example.com", req.Role)
 	now := time.Now()
 	user := &iface.User{
 		UUID:          fmt.Sprintf("dev-%s-%d", req.Role, now.Unix()),

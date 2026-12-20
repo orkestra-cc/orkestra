@@ -5,7 +5,7 @@ description: "Use when calling or testing protected Orkestra backend API endpoin
 
 # Orkestra API Testing (dev tokens)
 
-`POST /dev/token` mints synthetic JWTs for API testing — implemented in `backend/internal/shared/devtoken/devtoken.go`, mounted on the operator root router by `cmd/server/main.go`. Tokens are for synthetic users (`<role>@orkestra.dev`, `sub` = `dev-<role>-<unix>`); nothing is written to the database. Lifetime is the server's access-token TTL — **not** caller-controllable.
+`POST /dev/token` mints synthetic JWTs for API testing — implemented in `backend/internal/shared/devtoken/devtoken.go`, mounted on the operator root router by `cmd/server/main.go`. Tokens are for synthetic users (`<role>@dev.example.com`, `sub` = `dev-<role>-<unix>`); nothing is written to the database. Lifetime is the server's access-token TTL — **not** caller-controllable.
 
 All API paths are `/v1/...` — there is no `/api` prefix. The backend always listens on **port 3000**. Discover endpoints at `http://localhost:3000/docs` (Scalar UI), `/openapi.json`, or the committed spec `backend/openapi/enterprise.json` (`jq -r '.paths | keys[]' ...`).
 

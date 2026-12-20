@@ -15,7 +15,7 @@ import (
 // so tenant-scoped reads (billing/documents) resolve a tenant from context.
 func TestBuildTenantScopedClaims(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	u := &iface.User{UUID: "dev-administrator-1", Email: "administrator@orkestra.dev", Role: "administrator"}
+	u := &iface.User{UUID: "dev-administrator-1", Email: "administrator@dev.example.com", Role: "administrator"}
 
 	c := buildTenantScopedClaims(u, "org-acme", "", []string{"administrator"}, now, time.Hour, "orkestra", "operator")
 
@@ -47,7 +47,7 @@ func TestBuildTenantScopedClaims(t *testing.T) {
 // is preserved, not overridden by the internal default.
 func TestBuildTenantScopedClaims_ExplicitKind(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	u := &iface.User{UUID: "dev-1", Email: "x@orkestra.dev", Role: "operator"}
+	u := &iface.User{UUID: "dev-1", Email: "x@dev.example.com", Role: "operator"}
 	c := buildTenantScopedClaims(u, "client-1", "external", []string{"operator"}, now, time.Hour, "orkestra", "client")
 	if c.ActingTenantKind != "external" || c.Memberships[0].TenantKind != "external" {
 		t.Fatalf("explicit kind not preserved: %q / %q", c.ActingTenantKind, c.Memberships[0].TenantKind)
@@ -117,7 +117,7 @@ func TestMapToClaims_LegacyDtidPopulatesTenantFallbackID(t *testing.T) {
 // carries an MFA marker, which these never do.
 func TestBuildTenantScopedClaims_NoAuthTimeButCarriesMFAEpoch(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	u := &iface.User{UUID: "dev-1", Email: "x@orkestra.dev", Role: "administrator", MFAEpoch: 6}
+	u := &iface.User{UUID: "dev-1", Email: "x@dev.example.com", Role: "administrator", MFAEpoch: 6}
 
 	c := buildTenantScopedClaims(u, "org-acme", "", []string{"administrator"}, now, time.Hour, "orkestra", "operator")
 
