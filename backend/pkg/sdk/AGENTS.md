@@ -86,6 +86,35 @@ The SDK is on the path to v1.0 publication. Until then:
   `StartAll`/`StartModule` is used only by `Preflight` and the infra
   containers (their start detaches from it; `StartModule` also rolls them
   back with it when `Start` fails).
+- **`RetryInit` and the dependents check run under lifecycle locks.**
+  `RetryInit` runs under the module's lifecycle lock (and one
+  registry-wide retry lock, since the service registry's replace mode is
+  shared): of two concurrent retries one runs `Init`, the other gets
+  `module.ErrModuleNotFailed`, which the admin handler treats as success.
+  `CheckCanDisable` is only a pre-check; `StopModule` checks again while
+  holding the lifecycle lock of the module and of each module that
+  declares it as a dependency, so a dependent whose start is in flight is
+  waited for and the stop refuses with `module.ErrDependentRunning` (the
+  handler restores `enabled=true` and answers 409, as the pre-check does).
+  `StopModule` takes those locks in registration order, whatever it is;
+  every other path holds one lifecycle lock at a time (`RetryInit` then
+  the retry lock, then `r.mu`), so there is no lock cycle. An enable of a
+  dependent waits for the whole stop. The other direction is checked
+  the same way: `StartModule` refuses with `module.ErrDependencyNotRunning`
+  while one of the module's `Dependencies()` is not started (disabled,
+  failed, or not registered), reading it under the module's lifecycle
+  lock, which a stop of any of its dependencies also takes. The admin
+  handler pre-checks it before writing `enabled=true` and answers 409
+  naming the dependency; if the dependency stopped after the pre-check,
+  the start refuses, the handler puts the flag back and answers the same
+  409. The handler runs the enables and disables of one module one at a
+  time, from reading the flag to putting it back (`lockToggle`, taken
+  before the registry's locks), so a rollback never overwrites a later
+  success. Only the runtime enable is checked: `StartAll` (the boot) does not
+  go through `StartModule`, starts modules in dependency order and still
+  starts an enabled module whose dependency is disabled. Disabling clears
+  a module's failed state (it reads "disabled"), and an enable retries
+  `Init` for any module that never passed it.
 - **`module.RoleMiddleware` is implemented BY forks, so it is additive-only
   too** — the same category as `iface.UserProvider`, and (since the
   `RedisClient` correction below) the same category as `RedisClient` as

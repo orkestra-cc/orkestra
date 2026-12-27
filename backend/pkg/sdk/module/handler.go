@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,6 +21,30 @@ type ModuleAdminHandler struct {
 	auditSink      iface.AuditSink
 	actorResolver  func(context.Context) AdminActor
 	platformChecks []PlatformCheck
+
+	togglesMu sync.Mutex
+	toggles   map[string]*sync.Mutex // by module name, see lockToggle
+}
+
+// lockToggle makes one enable or disable of a module a single step: reading
+// the enabled flag, writing it, the start or stop, and putting the flag back
+// when that is refused. Otherwise a late rollback could write an old value
+// over the result of a request that succeeded meanwhile. Requests for other
+// modules are not held up. It is taken before any registry lock, one module
+// at a time.
+func (h *ModuleAdminHandler) lockToggle(name string) (unlock func()) {
+	h.togglesMu.Lock()
+	l, ok := h.toggles[name]
+	if !ok {
+		l = &sync.Mutex{}
+		if h.toggles == nil {
+			h.toggles = map[string]*sync.Mutex{}
+		}
+		h.toggles[name] = l
+	}
+	h.togglesMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // PlatformCheck is a non-module dependency shown by the modules health
@@ -294,6 +319,11 @@ func (h *ModuleAdminHandler) GetModule(ctx context.Context, input *GetModuleInpu
 // fails, the config stays changed and the two audit events report those
 // distinct actual results; the response is still an error.
 func (h *ModuleAdminHandler) UpdateModule(ctx context.Context, input *UpdateModuleInput) (*UpdateModuleOutput, error) {
+	// Before the read below: a rollback restores the flag read there. A name
+	// that is not a registered module has nothing to start or stop.
+	if _, known := h.registry.moduleByName[input.Name]; known && input.Body.Enabled != nil {
+		defer h.lockToggle(input.Name)()
+	}
 	existing, err := h.configService.GetConfig(ctx, input.Name)
 	if err != nil {
 		h.auditAborted(ctx, input, err)
@@ -385,14 +415,22 @@ func (h *ModuleAdminHandler) enableModule(ctx context.Context, name string, exis
 }
 
 func (h *ModuleAdminHandler) doEnable(ctx context.Context, name string, existing *ModuleConfig, keepNeedsRestart bool) error {
+	// Refused before anything is written, so that a module whose dependency
+	// is off is not recorded as enabled and started at the next boot.
+	if err := h.registry.checkCanEnable(name); err != nil {
+		return huma.Error409Conflict(err.Error())
+	}
 	if err := h.configService.UpdateEnabled(ctx, name, true); err != nil {
 		if existing.Category == CategoryCore {
 			return huma.Error400BadRequest(err.Error())
 		}
 		return err
 	}
-	if _, isFailed := h.registry.FailedModules()[name]; isFailed {
-		if err := h.registry.RetryInit(name); err != nil {
+	if h.registry.needsRetry(name) {
+		// A concurrent enable may have recovered the module between the
+		// read above and the retry: that is a success, and the start below
+		// is idempotent.
+		if err := h.registry.RetryInit(name); err != nil && !errors.Is(err, ErrModuleNotFailed) {
 			return huma.Error422UnprocessableEntity(fmt.Sprintf("module %q init failed: %s", name, err.Error()))
 		}
 	}
@@ -401,6 +439,16 @@ func (h *ModuleAdminHandler) doEnable(ctx context.Context, name string, existing
 	// A read failure only costs the clear, never the enable.
 	revision, ok := h.observedRevision(ctx, name)
 	if err := h.registry.StartModule(ctx, name); err != nil {
+		// A dependency stopped after the pre-check above: StartModule checks
+		// again under the lock. Same answer as the pre-check, and the
+		// document goes back to what it said.
+		if errors.Is(err, ErrDependencyNotRunning) {
+			if restoreErr := h.configService.UpdateEnabled(ctx, name, existing.Enabled); restoreErr != nil {
+				h.logger().Error("enable refused AND the enabled flag could not be restored; the document now says enabled while the module is stopped",
+					slog.String("module", name), slog.String("error", restoreErr.Error()))
+			}
+			return huma.Error409Conflict(err.Error())
+		}
 		return huma.Error422UnprocessableEntity(fmt.Sprintf("module %q failed to start: %s", name, err.Error()))
 	}
 	if !keepNeedsRestart && ok {
@@ -460,6 +508,17 @@ func (h *ModuleAdminHandler) doDisable(ctx context.Context, name string, existin
 	}
 	revision, ok := h.observedRevision(ctx, name)
 	if err := h.registry.StopModule(ctx, name); err != nil {
+		// A dependent started after the pre-check above: StopModule checks
+		// again in the same step as the stop and leaves the module running.
+		// Same answer as the pre-check, after the same rollback as a failed
+		// stop.
+		if errors.Is(err, ErrDependentRunning) {
+			if restoreErr := h.configService.UpdateEnabled(ctx, name, true); restoreErr != nil {
+				h.logger().Error("disable refused AND enabled=true could not be restored; the document now says disabled while the module runs",
+					slog.String("module", name), slog.String("error", restoreErr.Error()))
+			}
+			return huma.Error409Conflict(err.Error())
+		}
 		// The module is NOT disabled: StopModule returns before clearing
 		// `started`, so the module — and any infra it declared — keeps
 		// running. Persisting enabled=false and answering 200 would state
