@@ -5,9 +5,26 @@
 # Format: one OSV ID per line. Lines starting with `#` are comments.
 # Consumed by `make backend-vulncheck` and the Backend CI workflow.
 
-# (GO-2026-4887 and GO-2026-4883, the daemon-side Moby AuthZ/plugin entries,
-# were dropped in the 2026-11 security audit: govulncheck no longer reports
-# them at any level against github.com/docker/docker v28.5.2.)
+# github.com/docker/docker v28.5.2 — no entry needed, assessed 2026-12-24.
+# v28.5.2 is the last release of this module path, so its advisories have no
+# fixed version here. All of them are bugs of the Docker daemon, fixed by
+# upgrading Docker Engine on the host, not by bumping this module:
+#   GHSA-7cfq-22r6-qp73  insecure-registry fallback on image pull
+#   GHSA-rg2x-37c3-w2rh  docker cp: bind mount redirection (GO-2026-5617)
+#   GHSA-vp62-88p7-qqf5  docker cp: empty files on the host (GO-2026-5668)
+#   GHSA-x86f-5xw2-fm2r  PUT /containers/{id}/archive (GO-2026-5746)
+#   GHSA-6m9p-4h64-m6vh  encrypted Swarm overlay networks (GO-2026-7067)
+#   GHSA-pxq6-2prw-chj9  plugin privilege validation (GO-2026-4883)
+#   GHSA-x744-4wpc-v9h2  AuthZ plugin bypass (GO-2026-4887; GitHub lists it for
+#                        github.com/moby/moby only)
+# Our code imports only the client half (api/types, client, errdefs), and only
+# in internal/shared/container/manager.go, behind the docker_infra build tag:
+# the default binary contains no package of the module, so govulncheck does not
+# report it. With -tags docker_infra it reports the module, never a package or
+# symbol. The gate scans the default build only: whoever ships a docker_infra
+# build must scan it with that tag and re-assess. Read the GitHub advisories
+# too: GHSA-7cfq-22r6-qp73 is not in the Go database, and that build does pull
+# images through the daemon.
 
 # x/crypto/openpgp — unmaintained, unsafe-by-design. Reported at module level
 # only (govulncheck counts that as a finding here); our code imports
