@@ -107,7 +107,10 @@ The SDK is on the path to v1.0 publication. Until then:
   handler pre-checks it before writing `enabled=true` and answers 409
   naming the dependency; if the dependency stopped after the pre-check,
   the start refuses, the handler puts the flag back and answers the same
-  409. Only the runtime enable is checked: `StartAll` (the boot) does not
+  409. The handler runs the enables and disables of one module one at a
+  time, from reading the flag to putting it back (`lockToggle`, taken
+  before the registry's locks), so a rollback never overwrites a later
+  success. Only the runtime enable is checked: `StartAll` (the boot) does not
   go through `StartModule`, starts modules in dependency order and still
   starts an enabled module whose dependency is disabled. Disabling clears
   a module's failed state (it reads "disabled"), and an enable retries

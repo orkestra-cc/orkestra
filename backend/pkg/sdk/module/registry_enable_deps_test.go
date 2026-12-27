@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -163,5 +164,103 @@ func TestEnable_RefusedWhenTheDependencyStopsAfterThePreCheck(t *testing.T) {
 	}
 	if h.registry.IsStarted("child") {
 		t.Error("child is running on a stopped dependency")
+	}
+}
+
+// rollbackGatedRepo holds the first write of enabled=false for a module: the
+// rollback of a refused enable.
+type rollbackGatedRepo struct {
+	*lockedConfigRepo
+	module  string
+	once    sync.Once
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (g *rollbackGatedRepo) UpdateEnabled(ctx context.Context, name string, enabled bool) error {
+	if name == g.module && !enabled {
+		g.once.Do(func() {
+			close(g.entered)
+			<-g.gate
+		})
+	}
+	return g.lockedConfigRepo.UpdateEnabled(ctx, name, enabled)
+}
+
+// A refused enable puts the flag back while the dependency restarts and a
+// second enable of the same module succeeds: the late rollback must not undo
+// it, or the module runs while its document says disabled.
+func TestEnable_ALateRollbackDoesNotUndoASuccessfulEnable(t *testing.T) {
+	dep := newStopGatedModule("base")
+	child := &dependentModule{workerModule: newWorkerModule("child"), deps: []string{"base"}}
+	h, repo := newRaceHandler(t, dep, child)
+	gated := &rollbackGatedRepo{
+		lockedConfigRepo: h.configService.repo.(*lockedConfigRepo), module: "child",
+		entered: make(chan struct{}), gate: make(chan struct{}),
+	}
+	h.configService.repo = gated
+	ctx := context.Background()
+	send := func(name string, on bool) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.UpdateModule(ctx, toggle(name, on))
+			done <- err
+		}()
+		return done
+	}
+	if _, err := h.UpdateModule(ctx, toggle("base", true)); err != nil {
+		t.Fatalf("enable base: %v", err)
+	}
+
+	// base's stop is in flight when child's enable passes its pre-check.
+	stopDone := send("base", false)
+	<-dep.stopEntered
+	first := send("child", true)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if doc, err := gated.FindByName(ctx, "child"); err == nil && doc != nil && doc.Enabled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first enable of child did not write its flag")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(dep.stopGate)
+	if err := <-stopDone; err != nil {
+		t.Fatalf("disable base: %v", err)
+	}
+	select {
+	case <-gated.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first enable did not reach its rollback")
+	}
+
+	// The first request is held in its rollback. The second either waits for
+	// it, or finishes first and is then exposed to the late write.
+	if _, err := h.UpdateModule(ctx, toggle("base", true)); err != nil {
+		t.Fatalf("enable base again: %v", err)
+	}
+	second := send("child", true)
+	var secondErr error
+	finished := false
+	select {
+	case secondErr = <-second:
+		finished = true
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(gated.gate)
+	var status interface{ GetStatus() int }
+	if err := <-first; !errors.As(err, &status) || status.GetStatus() != 409 {
+		t.Fatalf("first enable of child = %v, want a 409", err)
+	}
+	if !finished {
+		secondErr = <-second
+	}
+	if secondErr != nil {
+		t.Fatalf("second enable of child: %v", secondErr)
+	}
+	if !h.registry.IsStarted("child") || !repo.docs["child"].Enabled {
+		t.Errorf("child started=%v, document enabled=%v: want both", h.registry.IsStarted("child"), repo.docs["child"].Enabled)
 	}
 }

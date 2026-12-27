@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,6 +21,30 @@ type ModuleAdminHandler struct {
 	auditSink      iface.AuditSink
 	actorResolver  func(context.Context) AdminActor
 	platformChecks []PlatformCheck
+
+	togglesMu sync.Mutex
+	toggles   map[string]*sync.Mutex // by module name, see lockToggle
+}
+
+// lockToggle makes one enable or disable of a module a single step: reading
+// the enabled flag, writing it, the start or stop, and putting the flag back
+// when that is refused. Otherwise a late rollback could write an old value
+// over the result of a request that succeeded meanwhile. Requests for other
+// modules are not held up. It is taken before any registry lock, one module
+// at a time.
+func (h *ModuleAdminHandler) lockToggle(name string) (unlock func()) {
+	h.togglesMu.Lock()
+	l, ok := h.toggles[name]
+	if !ok {
+		l = &sync.Mutex{}
+		if h.toggles == nil {
+			h.toggles = map[string]*sync.Mutex{}
+		}
+		h.toggles[name] = l
+	}
+	h.togglesMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // PlatformCheck is a non-module dependency shown by the modules health
@@ -294,6 +319,11 @@ func (h *ModuleAdminHandler) GetModule(ctx context.Context, input *GetModuleInpu
 // fails, the config stays changed and the two audit events report those
 // distinct actual results; the response is still an error.
 func (h *ModuleAdminHandler) UpdateModule(ctx context.Context, input *UpdateModuleInput) (*UpdateModuleOutput, error) {
+	// Before the read below: a rollback restores the flag read there. A name
+	// that is not a registered module has nothing to start or stop.
+	if _, known := h.registry.moduleByName[input.Name]; known && input.Body.Enabled != nil {
+		defer h.lockToggle(input.Name)()
+	}
 	existing, err := h.configService.GetConfig(ctx, input.Name)
 	if err != nil {
 		h.auditAborted(ctx, input, err)
